@@ -56,7 +56,13 @@ def install_error_handlers(app: FastAPI) -> None:
     """把上表里的异常都变成同一个封套。"""
 
     async def handle(_: Request, exc: Exception) -> JSONResponse:
-        code, status = _ERROR_MAP[type(exc)]
+        # 按 MRO 找最近的一条：注册一个异常类，Starlette 连它的子类一起交给这里，
+        # 而子类不在表上。用 type(exc) 精确查表会在处理器里抛 KeyError，
+        # 把一个本该 400 的错误变成裸的 500——排查时看不出源头。
+        code, status = next(
+            (_ERROR_MAP[base] for base in type(exc).__mro__ if base in _ERROR_MAP),
+            ("internal_error", 500),
+        )
         return fail(code, str(exc), status_code=status)
 
     for exc_type in _ERROR_MAP:

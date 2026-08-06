@@ -6,19 +6,15 @@ import json
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends
-from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from workbench.deps import get_workspace
 from workbench.envelope import NotFoundError, ok
+from workbench.params import id_param
 from workbench.paths import SAFE_ID, Workspace
 from workbench.review import build_evaluation_view, finalize, reapply, save_overrides
 
 router = APIRouter(prefix="/api", tags=["review"])
-
-
-def _id() -> Any:
-    return PathParam(pattern=SAFE_ID.pattern, min_length=1)
 
 
 class OverridesBody(BaseModel):
@@ -42,7 +38,7 @@ class ReapplyBody(BaseModel):
 
 @router.get("/tasks/{task}/submissions/{submission}/package")
 def get_package(
-    task: str = _id(), submission: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), submission: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     """原文的单元流。读 `packages/`——`artifacts/` 下的同名文件是改造前的遗留物。"""
     path = workspace.package_dir(task, submission) / "package.json"
@@ -53,7 +49,7 @@ def get_package(
 
 @router.get("/tasks/{task}/submissions/{submission}/evaluation")
 def get_evaluation(
-    task: str = _id(), submission: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), submission: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     return ok(build_evaluation_view(workspace, task, submission))
 
@@ -61,8 +57,8 @@ def get_evaluation(
 @router.put("/tasks/{task}/submissions/{submission}/review")
 def put_review(
     body: OverridesBody,
-    task: str = _id(),
-    submission: str = _id(),
+    task: str = id_param(),
+    submission: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     return ok(save_overrides(workspace, task, submission, body.dim, body.overrides))
@@ -71,8 +67,8 @@ def put_review(
 @router.post("/tasks/{task}/submissions/{submission}/review/finalize")
 def post_finalize(
     body: FinalizeBody,
-    task: str = _id(),
-    submission: str = _id(),
+    task: str = id_param(),
+    submission: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     return ok(finalize(workspace, task, submission, body.missing_dims))
@@ -81,8 +77,8 @@ def post_finalize(
 @router.post("/tasks/{task}/submissions/{submission}/review/reapply")
 def post_reapply(
     body: ReapplyBody,
-    task: str = _id(),
-    submission: str = _id(),
+    task: str = id_param(),
+    submission: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     return ok(reapply(workspace, task, submission, body.dim))

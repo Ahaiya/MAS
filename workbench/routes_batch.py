@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
-from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from src.config.compiler import list_task_dimension_ids
@@ -16,16 +15,12 @@ from workbench.batch_runner import BatchRunner
 from workbench.deps import get_runner, get_workspace
 from workbench.envelope import NotFoundError, ok
 from workbench.jobs import make_eval_runner, make_parse_runner
-from workbench.paths import SAFE_ID, Workspace, validate_id
+from workbench.params import id_param
+from workbench.paths import Workspace, validate_id
 from workbench.submissions import list_submissions
 from workbench.uploads import save_upload
 
 router = APIRouter(prefix="/api", tags=["batch"])
-
-
-def _id() -> Any:
-    """见 routes_config._id：每次返回新实例，共用一个会让路径参数互相串味。"""
-    return PathParam(pattern=SAFE_ID.pattern, min_length=1)
 
 
 class NewBatch(BaseModel):
@@ -41,18 +36,20 @@ class NewBatch(BaseModel):
 async def upload(
     submission: str = Form(...),
     files: List[UploadFile] = File(...),
-    task: str = _id(),
+    # 覆盖同名文件要教师显式确认：覆盖之后原来那份材料就找不回来了。
+    replace: bool = Form(False),
+    task: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     """一次传一份提交的全部文件。学号在这里独立复核一遍，不信前端的清单。"""
     validate_id(submission, field="submission")
     blobs = [(file.filename or "", await file.read()) for file in files]
-    return ok(save_upload(workspace, task, submission, blobs))
+    return ok(save_upload(workspace, task, submission, blobs, replace=replace))
 
 
 @router.get("/tasks/{task}/submissions")
 def get_submissions(
-    task: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     """提交列表 + 状态。状态**全部从磁盘现推**，一个字节都不另存。"""
     return ok(list_submissions(workspace, task))
@@ -61,7 +58,7 @@ def get_submissions(
 @router.post("/tasks/{task}/batches")
 def create_batch(
     body: NewBatch,
-    task: str = _id(),
+    task: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
     runner: BatchRunner = Depends(get_runner),
 ) -> Dict[str, Any]:
@@ -96,7 +93,7 @@ def create_batch(
 
 @router.get("/batches/{batch_id}")
 def get_batch(
-    batch_id: str = _id(), runner: BatchRunner = Depends(get_runner)
+    batch_id: str = id_param(), runner: BatchRunner = Depends(get_runner)
 ) -> Dict[str, Any]:
     batch = runner.get(batch_id)
     if batch is None:
@@ -106,7 +103,7 @@ def get_batch(
 
 @router.post("/batches/{batch_id}/cancel")
 def cancel_batch(
-    batch_id: str = _id(), runner: BatchRunner = Depends(get_runner)
+    batch_id: str = id_param(), runner: BatchRunner = Depends(get_runner)
 ) -> Dict[str, Any]:
     """中止。已经在飞的那几条跑完——LLM 调用中途掐断没有意义，钱已经花了。"""
     if not runner.cancel(batch_id):

@@ -264,6 +264,37 @@ def test_reapply_drops_evidence_overrides_after_a_reparse(
     assert set(kept) == {"score", "feedback"}
 
 
+def test_reparsing_only_invalidates_evidence_where_it_was_saved(
+    client: TestClient, workspace: Workspace
+) -> None:
+    """package 指纹逐 dim 记：重新 parse 之后在另一个 dim 上存草稿，
+    **不能**把这个 dim 的旧证据覆盖重新盖成「有效」。"""
+    _write_rubric(workspace)
+    (workspace.configs_root / "tasks" / "t1" / "dimension" / "a3_rubric.yaml").write_text(
+        _RUBRIC_YAML.format(desc="d").replace('"a1"', '"a3"').replace("A1-", "A3-"),
+        encoding="utf-8",
+    )
+    _write_artifacts(workspace, {"A1-1": 3, "A1-2": 4})
+    _write_package(workspace)
+    _override(client, unit_ids=[1, 2, 3])  # a1 上的证据覆盖，盖的是旧包的指纹
+
+    _write_package(workspace, marker="重新解析后的原文")
+    # 在 a3 上存一次草稿（它的产物另写一份，这里借用 a1 的形状即可）
+    dim_dir = workspace.dim_artifact_dir("t1", "s1", "a3")
+    dim_dir.mkdir(parents=True, exist_ok=True)
+    (dim_dir / "feedback.json").write_text(
+        json.dumps({"dimensions": {"A3-1": {"final_score": 3, "source": "consensus"}}}), "utf-8"
+    )
+    client.put(
+        "/api/tasks/t1/submissions/s1/review",
+        json={"dim": "a3", "overrides": {"A3-1": {"score": 4}}},
+    )
+
+    dims = client.get("/api/tasks/t1/submissions/s1/evaluation").json()["data"]["dims"]
+    assert dims["a1"]["evidence_overrides_valid"] is False
+    assert dims["a3"]["evidence_overrides_valid"] is True
+
+
 def test_reapply_keeps_evidence_when_the_package_is_unchanged(
     client: TestClient, workspace: Workspace
 ) -> None:

@@ -42,7 +42,6 @@ def read_review(workspace: Workspace, task: str, submission: str) -> Dict[str, A
             "submission": submission,
             "status": "draft",
             "finalized_at": None,
-            "package_fingerprint": "",
             "dims": {},
             "finalize": None,
         }
@@ -100,13 +99,16 @@ def save_overrides(
             stamped[code] = entry
 
     review = read_review(workspace, task, submission)
-    review["package_fingerprint"] = package_fingerprint(workspace, task, submission)
     review["dims"] = {
         **review.get("dims", {}),
         dim: {
             "run_id": trace.get("run_id", ""),
             # 失效判定的依据：分数与来源没变就继续有效，哪怕重跑过。
             "score_fingerprint": _current_score_fingerprint(artifacts["feedback"]),
+            # **逐 dim 记**，不是提交级的一份：存成一份的话，重新 parse 之后在 dim A
+            # 上存一次草稿就会把整份记录重新盖上新指纹，dim B 那些指着旧编号的证据
+            # 覆盖会静默地又变「有效」——正是这条契约要防的静默生效。
+            "package_fingerprint": package_fingerprint(workspace, task, submission),
             "overrides": stamped,
         },
     }
@@ -148,8 +150,8 @@ def reapply(workspace: Workspace, task: str, submission: str, dim: str) -> Dict[
         raise NotFoundError(f"提交 {submission} 的 {dim} 上没有可重施的改判。")
 
     current_package = package_fingerprint(workspace, task, submission)
-    package_changed = bool(review.get("package_fingerprint")) and (
-        review["package_fingerprint"] != current_package
+    package_changed = bool(entry.get("package_fingerprint")) and (
+        entry["package_fingerprint"] != current_package
     )
 
     dropped: List[str] = []
@@ -165,12 +167,12 @@ def reapply(workspace: Workspace, task: str, submission: str, dim: str) -> Dict[
     if artifacts["feedback"] is None:
         raise NotFoundError(f"提交 {submission} 的 {dim} 现在没有评价结果，无从重施。")
 
-    review["package_fingerprint"] = current_package
     review["dims"] = {
         **review["dims"],
         dim: {
             "run_id": (artifacts["trace"] or {}).get("run_id", ""),
             "score_fingerprint": _current_score_fingerprint(artifacts["feedback"]),
+            "package_fingerprint": current_package,
             "overrides": kept,
         },
     }
@@ -189,16 +191,15 @@ def build_evaluation_view(workspace: Workspace, task: str, submission: str) -> D
     你的改判要重新确认」是教师完全不同的两个动作。"""
     review = read_review(workspace, task, submission)
     current_package = package_fingerprint(workspace, task, submission)
-    evidence_valid = (not review.get("package_fingerprint")) or (
-        review["package_fingerprint"] == current_package
-    )
 
     dims: Dict[str, Any] = {}
     for dim in list_task_dimension_ids(workspace.configs_root, task):
         artifacts = _dim_artifacts(workspace, task, submission, dim)
         if artifacts["feedback"] is None:
             continue
-        dims[dim] = _dim_view(workspace, task, dim, artifacts, (review.get("dims") or {}).get(dim))
+        dims[dim] = _dim_view(
+            workspace, task, dim, artifacts, (review.get("dims") or {}).get(dim), current_package
+        )
 
     return {
         "task": task,
@@ -207,8 +208,6 @@ def build_evaluation_view(workspace: Workspace, task: str, submission: str) -> D
         "finalized_at": review.get("finalized_at"),
         "finalize": review.get("finalize"),
         "package_fingerprint": current_package,
-        # 证据覆盖在重新 parse 之后一律作废，界面必须明说（不静默生效也不静默丢弃）
-        "evidence_overrides_valid": evidence_valid,
         "dims": dims,
     }
 
@@ -219,6 +218,7 @@ def _dim_view(
     dim: str,
     artifacts: Dict[str, Any],
     saved: Optional[Dict[str, Any]],
+    current_package: str,
 ) -> Dict[str, Any]:
     feedback = artifacts["feedback"]
     trace = artifacts["trace"] or {}
@@ -259,6 +259,10 @@ def _dim_view(
         "stale_rubric": bool(trace.get("rubric_fingerprint"))
         and trace["rubric_fingerprint"] != rubric_fingerprint(rubric),
         "stale_scores": bool(saved_fingerprint) and saved_fingerprint != current_fingerprint,
+        # 证据覆盖在重新 parse 之后一律作废，界面必须明说
+        # （不静默生效，也不静默丢弃）。逐 dim 判，因为指纹是逐 dim 记的。
+        "evidence_overrides_valid": (not (saved or {}).get("package_fingerprint"))
+        or (saved or {})["package_fingerprint"] == current_package,
     }
 
 

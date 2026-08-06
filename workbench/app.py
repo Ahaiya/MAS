@@ -15,6 +15,7 @@ from workbench import routes_batch, routes_config, routes_review
 from workbench.batch_record import mark_stale_batches_interrupted
 from workbench.deps import get_workspace
 from workbench.envelope import install_error_handlers
+from workbench.paths import UnsafePathError, safe_join
 
 # 构建产物入库（教师不装 node），路径相对仓库根。
 FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -53,7 +54,14 @@ def _mount_frontend(app: FastAPI, dist: Path) -> None:
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str) -> FileResponse:
-        candidate = dist / full_path
-        if full_path and candidate.is_file() and dist in candidate.resolve().parents:
+        """前端路由（`/review/2025213289`）没有对应文件，回退到 index.html。
+
+        逃出 dist 的路径一律回退，不报错：这里是静态资源，路径穿越的答案是
+        「没有这个页面」。归属断言复用 `paths` 那一份，不在这里手写第二套。"""
+        try:
+            candidate = safe_join(dist, full_path)
+        except UnsafePathError:
+            return FileResponse(index)
+        if full_path and candidate.is_file():
             return FileResponse(candidate)
         return FileResponse(index)

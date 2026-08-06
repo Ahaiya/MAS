@@ -146,7 +146,8 @@ def test_run_chain_produces_rater_chain_result_end_to_end() -> None:
     )
 
     result = rater.run_chain(
-        _package(), "A4-1", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_1"
+        _package(), "A4-1", _rubric(), provider, select_t, extract_t, score_t,
+        rater_id="rater_1", guidance="",
     )
 
     assert result.rater_id == "rater_1"
@@ -170,7 +171,7 @@ def test_run_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
     )
     package = _package()
 
-    result = rater.run_chain(package, "A4-1", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_2")
+    result = rater.run_chain(package, "A4-1", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_2", guidance="")
 
     cited_texts = [package.get_unit(uid).markdown for uid in result.evidence_unit_ids]
     assert cited_texts == ["老年用户经常无法看懂界面文字。", "与本维度无关的一句话。"]
@@ -181,4 +182,4 @@ def test_run_chain_raises_on_unknown_dimension() -> None:
     provider = FakeProvider([])
 
     with pytest.raises(ValueError):
-        rater.run_chain(_package(), "does_not_exist", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_1")
+        rater.run_chain(_package(), "does_not_exist", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_1", guidance="")

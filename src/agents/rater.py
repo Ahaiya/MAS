@@ -172,10 +172,13 @@ def run_chain(
     extraction_template: PromptTemplate,
     scoring_template: PromptTemplate,
     rater_id: str,
-    guidance: str = "",
+    guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
 ) -> RaterChainResult:
-    """跑完一个 Rater 对一个观测点的完整链：select → extract → score。"""
+    """跑完一个 Rater 对一个观测点的完整链：select → extract → score。
+
+    `guidance` **不给默认值**：给了就多一条能静默丢掉教师指引的路径——
+    宁可炸，不要教师写了却没进 prompt。没有指引时显式传空串。"""
     dimension = rubric.get_dimension(code)
     if dimension is None:
         raise ValueError(f"观测点 '{code}' 不在量规里")

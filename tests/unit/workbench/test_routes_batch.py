@@ -233,3 +233,22 @@ def test_cancel_route_reports_the_batch_state(
     assert client.post(f"/api/batches/{batch_id}/cancel").json()["ok"] is True
     # 已经结束或不存在的批次中止不了，说清楚而不是假装成功
     assert client.post("/api/batches/batch-nope/cancel").status_code == 404
+
+
+def test_reupload_of_an_existing_filename_needs_explicit_confirmation(
+    client: TestClient, workspace: Workspace
+) -> None:
+    """第二次传同名文件不能静默覆盖——覆盖之后原来那份材料就找不回来了。"""
+    _upload(client, "s1", ("report.pdf", b"first"))
+
+    again = _upload(client, "s1", ("report.pdf", b"second"))
+    assert again.status_code == 409
+    assert (workspace.source_dir("t1", "s1") / "report.pdf").read_bytes() == b"first"
+
+    forced = client.post(
+        "/api/tasks/t1/uploads",
+        data={"submission": "s1", "replace": "true"},
+        files=[("files", ("report.pdf", b"second", "application/octet-stream"))],
+    )
+    assert forced.json()["ok"] is True
+    assert (workspace.source_dir("t1", "s1") / "report.pdf").read_bytes() == b"second"

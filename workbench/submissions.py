@@ -13,12 +13,16 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.config.compiler import list_task_dimension_ids, load_dimension_rubric
+from src.config.errors import ConfigCompileError
 from src.fingerprints import rubric_fingerprint
 from workbench.paths import Workspace
+
+_log = logging.getLogger(__name__)
 
 # 主状态。评价中/审核中带分数——不带分数的「评价中」在 7 个 dim 完成 3 个时是在撒谎。
 PENDING_PARSE = "待解析"
@@ -32,9 +36,11 @@ FINALIZED = "已定稿"
 def list_submissions(workspace: Workspace, task: str) -> List[Dict[str, Any]]:
     """一个任务下的全部提交及其现推状态，按学号排序。"""
     dim_ids = _dim_ids(workspace, task)
-    fingerprints = _rubric_fingerprints(workspace, task, dim_ids)
+    fingerprints, broken_rubrics = _rubric_fingerprints(workspace, task, dim_ids)
     names = _submission_names(workspace, task)
-    return [_describe(workspace, task, name, dim_ids, fingerprints) for name in names]
+    return [
+        _describe(workspace, task, name, dim_ids, fingerprints, broken_rubrics) for name in names
+    ]
 
 
 def _submission_names(workspace: Workspace, task: str) -> List[str]:
@@ -47,23 +53,30 @@ def _submission_names(workspace: Workspace, task: str) -> List[str]:
 
 
 def _dim_ids(workspace: Workspace, task: str) -> List[str]:
-    try:
-        return list_task_dimension_ids(workspace.configs_root, task)
-    except Exception:
-        return []  # 任务还没建量规目录：提交照列，只是没有可评的二级指标
+    """任务还没建量规目录时返回空：提交照列，只是没有可评的二级指标。"""
+    if not workspace.dimension_dir(task).exists():
+        return []
+    return list_task_dimension_ids(workspace.configs_root, task)
 
 
-def _rubric_fingerprints(workspace: Workspace, task: str, dim_ids: List[str]) -> Dict[str, str]:
-    """当前每份量规的指纹，用来判「这份结果是旧量规跑的」。一次算好，别逐提交重算。"""
+def _rubric_fingerprints(
+    workspace: Workspace, task: str, dim_ids: List[str]
+) -> "tuple[Dict[str, str], List[str]]":
+    """当前每份量规的指纹，用来判「这份结果是旧量规跑的」。一次算好，别逐提交重算。
+
+    坏掉的量规不让整张列表打不开（教师正是要进来修它），但**也不静默**：
+    记一条日志，并把 dim_id 一路带到响应里，界面据此在配置面标红。"""
     result: Dict[str, str] = {}
+    broken: List[str] = []
     for dim_id in dim_ids:
         try:
             result[dim_id] = rubric_fingerprint(
                 load_dimension_rubric(workspace.configs_root, task, dim_id)
             )
-        except Exception:
-            continue  # 量规坏了是配置面的事，列表不该因此打不开
-    return result
+        except ConfigCompileError as exc:
+            _log.warning("任务 %s 的量规 %s 加载失败，指纹比对跳过它：%s", task, dim_id, exc)
+            broken.append(dim_id)
+    return result, broken
 
 
 def _describe(
@@ -72,6 +85,7 @@ def _describe(
     submission: str,
     dim_ids: List[str],
     fingerprints: Dict[str, str],
+    broken_rubrics: List[str],
 ) -> Dict[str, Any]:
     package_dir = workspace.package_dir(task, submission)
     has_source = _has_files(package_dir / "source")
@@ -81,21 +95,23 @@ def _describe(
     adjudicated = False
     failed_codes = 0
     stale_rubric: List[str] = []
+    unreadable: List[str] = []
     for dim_id in dim_ids:
         dim_dir = workspace.dim_artifact_dir(task, submission, dim_id)
-        feedback = _read_json(dim_dir / "feedback.json")
+        feedback = _read_json(dim_dir / "feedback.json", unreadable, dim_id)
         if feedback is None:
             continue
         evaluated.append(dim_id)
         adjudicated = adjudicated or _has_adjudicated(feedback)
-        trace = _read_json(dim_dir / "run_trace.json") or {}
+        trace = _read_json(dim_dir / "run_trace.json", unreadable, dim_id) or {}
         failed_codes += len(trace.get("failed_codes") or [])
         current = fingerprints.get(dim_id)
         if current and trace.get("rubric_fingerprint") and trace["rubric_fingerprint"] != current:
             stale_rubric.append(dim_id)
 
-    review = _read_json(workspace.review_file(task, submission)) or {}
+    review = _read_json(workspace.review_file(task, submission), unreadable, "review") or {}
     reviewed_dims = [d for d in (review.get("dims") or {}) if d in evaluated]
+    stale_review = _stale_review_dims(workspace, task, submission, review, evaluated)
     status = _main_status(parsed, evaluated, dim_ids, review, reviewed_dims)
 
     return {
@@ -112,8 +128,37 @@ def _describe(
             "adjudicated": adjudicated,
             "failed_codes": failed_codes,
             "stale_rubric_dims": stale_rubric,
+            # 教师的改判失效了（重跑过、分数变了），要重新确认——与量规变了是两回事
+            "stale_review_dims": stale_review,
+            # 坏掉的量规与读不出来的产物都要说出来，不静默地当成「没有」
+            "broken_rubric_dims": broken_rubrics,
+            "unreadable_artifacts": sorted(set(unreadable)),
         },
     }
+
+
+def _stale_review_dims(
+    workspace: Workspace,
+    task: str,
+    submission: str,
+    review: Dict[str, Any],
+    evaluated: List[str],
+) -> List[str]:
+    """哪几个 dim 的教师改判已经失效：存下来的分数指纹与当前产物对不上。
+
+    与 `stale_rubric_dims` 分开：「量规改了，需要重跑」和「重跑过了，分数变了，
+    你的改判要重新确认」是教师完全不同的两个动作，列表上要能分别筛。"""
+    stale: List[str] = []
+    for dim_id, entry in (review.get("dims") or {}).items():
+        if dim_id not in evaluated or not entry.get("score_fingerprint"):
+            continue
+        trace = _read_json(
+            workspace.dim_artifact_dir(task, submission, dim_id) / "run_trace.json", [], dim_id
+        )
+        current = (trace or {}).get("score_fingerprint")
+        if current and current != entry["score_fingerprint"]:
+            stale.append(dim_id)
+    return sorted(stale)
 
 
 def _main_status(
@@ -149,11 +194,19 @@ def _has_adjudicated(feedback: Dict[str, Any]) -> bool:
     )
 
 
-def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+def _read_json(path: Path, unreadable: List[str], label: str) -> Optional[Dict[str, Any]]:
+    """半截文件不该让整张列表打不开，但也不能装作它不存在——记一条日志、
+    把 label 塞进 `unreadable`，界面照实说「这份产物读不出来」。"""
     if not path.exists():
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError:
-        return None  # 半截文件不该让整张列表打不开
-    return data if isinstance(data, dict) else None
+    except json.JSONDecodeError as exc:
+        _log.warning("产物 %s 不是合法 JSON，按缺失处理：%s", path, exc)
+        unreadable.append(label)
+        return None
+    if not isinstance(data, dict):
+        _log.warning("产物 %s 的顶层不是对象，按缺失处理。", path)
+        unreadable.append(label)
+        return None
+    return data

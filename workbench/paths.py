@@ -33,7 +33,7 @@ def validate_id(value: str, *, field: str) -> str:
     return value
 
 
-def _under(root: Path, *parts: str) -> Path:
+def safe_join(root: Path, *parts: str) -> Path:
     """在 root 下拼路径，并断言结果确实还在 root 之下。
 
     `resolve()` 会把 `..` 与符号链接都摊平，摊平之后再比——这是正则挡不住的那一层。"""
@@ -58,13 +58,13 @@ class Workspace:
     # ── configs/ ────────────────────────────────────────────────────────────
 
     def task_dir(self, task: str) -> Path:
-        return _under(self.configs_root, "tasks", validate_id(task, field="task"))
+        return safe_join(self.configs_root, "tasks", validate_id(task, field="task"))
 
     def dimension_dir(self, task: str) -> Path:
-        return _under(self.configs_root, "tasks", validate_id(task, field="task"), "dimension")
+        return safe_join(self.configs_root, "tasks", validate_id(task, field="task"), "dimension")
 
     def rubric_file(self, task: str, dim: str) -> Path:
-        return _under(
+        return safe_join(
             self.configs_root,
             "tasks",
             validate_id(task, field="task"),
@@ -73,15 +73,15 @@ class Workspace:
         )
 
     def guidance_file(self, task: str) -> Path:
-        return _under(self.configs_root, "tasks", validate_id(task, field="task"), "guidance.yaml")
+        return safe_join(self.configs_root, "tasks", validate_id(task, field="task"), "guidance.yaml")
 
     def parse_config_file(self) -> Path:
-        return _under(self.configs_root, "parse.yaml")
+        return safe_join(self.configs_root, "parse.yaml")
 
     # ── packages/ ───────────────────────────────────────────────────────────
 
     def package_dir(self, task: str, submission: str) -> Path:
-        return _under(
+        return safe_join(
             self.packages_root,
             validate_id(task, field="task"),
             validate_id(submission, field="submission"),
@@ -94,7 +94,7 @@ class Workspace:
     # ── artifacts/ ──────────────────────────────────────────────────────────
 
     def artifact_dir(self, task: str, submission: str) -> Path:
-        return _under(
+        return safe_join(
             self.artifacts_root,
             validate_id(task, field="task"),
             validate_id(submission, field="submission"),
@@ -109,4 +109,4 @@ class Workspace:
     # ── batches/ ────────────────────────────────────────────────────────────
 
     def batch_file(self, batch_id: str) -> Path:
-        return _under(self.batches_root, f"{validate_id(batch_id, field='batch_id')}.json")
+        return safe_join(self.batches_root, f"{validate_id(batch_id, field='batch_id')}.json")

@@ -9,10 +9,11 @@ task 只做新建：id 同时是 `configs/`、`packages/`、`artifacts/` 三处�
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Body, Depends
-from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from src.config.compiler import list_task_dimension_ids, load_task_guidance
@@ -20,20 +21,12 @@ from src.config.errors import ConfigCompileError
 from src.parse.config import load_parse_config
 from workbench.deps import get_workspace
 from workbench.envelope import ConflictError, NotFoundError, ok
+from workbench.params import id_param
 from workbench.paths import SAFE_ID, Workspace, validate_id
 from workbench.rubrics import delete_rubric, read_rubric, rubric_impact, write_rubric
-from workbench.yaml_io import dump_document, load_document, merge_into, write_preserving
+from workbench.yaml_io import dump_document, load_document, write_preserving
 
 router = APIRouter(prefix="/api", tags=["config"])
-
-def _id() -> Any:
-    """路径参数的格式约束：正则在入口就拒，不靠下游函数碰巧报错
-    （第二道是 Workspace 的归属断言）。不匹配的请求被 FastAPI 变成 422，走同一个封套。
-
-    **每次调用返回新实例**：FastAPI 会往这个对象上写参数名（alias），
-    共用一个实例会让两个路径参数互相串味——`{task}` 拿到 `{dim}` 的值。"""
-    return PathParam(pattern=SAFE_ID.pattern, min_length=1)
-
 
 class NewTask(BaseModel):
     task: str = Field(pattern=SAFE_ID.pattern, min_length=1)
@@ -73,7 +66,7 @@ def create_task(
 
 @router.get("/tasks/{task}/rubrics")
 def list_rubrics(
-    task: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     # 复用引擎的发现逻辑，不在这里另扫一遍目录。
     return ok(list_task_dimension_ids(workspace.configs_root, validate_id(task, field="task")))
@@ -81,7 +74,7 @@ def list_rubrics(
 
 @router.get("/tasks/{task}/rubrics/{dim}")
 def get_rubric(
-    task: str = _id(), dim: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), dim: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     return ok(read_rubric(workspace, task, dim))
 
@@ -89,8 +82,8 @@ def get_rubric(
 @router.put("/tasks/{task}/rubrics/{dim}")
 def put_rubric(
     body: Dict[str, Any] = Body(...),
-    task: str = _id(),
-    dim: str = _id(),
+    task: str = id_param(),
+    dim: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     """先 `validate_rubric()`，过了才写盘；不合法的中文错误原样回显。"""
@@ -100,7 +93,7 @@ def put_rubric(
 
 @router.delete("/tasks/{task}/rubrics/{dim}")
 def remove_rubric(
-    task: str = _id(), dim: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), dim: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     affected = rubric_impact(workspace, task, dim)
     delete_rubric(workspace, task, dim)
@@ -110,7 +103,7 @@ def remove_rubric(
 
 @router.get("/tasks/{task}/rubrics/{dim}/impact")
 def get_rubric_impact(
-    task: str = _id(), dim: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), dim: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     submissions = rubric_impact(workspace, task, dim)
     return ok({"submissions_with_results": submissions, "count": len(submissions)})
@@ -121,7 +114,7 @@ def get_rubric_impact(
 
 @router.get("/tasks/{task}/guidance")
 def get_guidance(
-    task: str = _id(), workspace: Workspace = Depends(get_workspace)
+    task: str = id_param(), workspace: Workspace = Depends(get_workspace)
 ) -> Dict[str, Any]:
     guidance = load_task_guidance(workspace.configs_root, validate_id(task, field="task"))
     return ok({"overall": guidance.overall, "by_dim": dict(guidance.by_dim)})
@@ -130,7 +123,7 @@ def get_guidance(
 @router.put("/tasks/{task}/guidance")
 def put_guidance(
     body: GuidanceBody,
-    task: str = _id(),
+    task: str = id_param(),
     workspace: Workspace = Depends(get_workspace),
 ) -> Dict[str, Any]:
     """写盘前校验 `by_dim` 的键都是真实存在的 dim_id——否则教师以为写了、
@@ -176,13 +169,16 @@ def put_parse_config(
             f"{list(_EDITABLE_PARSE_OPTIONS)}"
         )
 
-    # 只并进 options 这一段，其余（endpoint、超时、轮询）原样不动。
-    # parse.yaml 里那几段解释「关掉这个开关会怎样」的中文注释，正是教师改开关时
-    # 唯一的依据——safe_dump 会把它们全抹掉，所以走 round-trip。
+    # **先校验再落盘**：写坏了再报错的话，教师的 parse.yaml 已经躺在盘上是坏的，
+    # 而错误提示看起来只是「这次保存失败」。校验用 load_parse_config 本身，
+    # 在临时文件上跑一遍——规则的唯一来源仍是解析层自己。
     document = load_document(path)
-    merge_into(document["options"], {**document["options"], **body})
+    for key, value in body.items():
+        document["options"][key] = value  # 逐键就地改：别的开关连同它们的注释原样不动
+    with tempfile.TemporaryDirectory() as tmp:
+        probe = Path(tmp) / "parse.yaml"
+        dump_document(probe, document)
+        load_parse_config(probe)  # 不合法直接抛，下面那行就不会执行
+
     dump_document(path, document)
-    # 立刻回读一次：写出来的东西必须还能被 load_parse_config 吃下去，
-    # 否则下一次解析才炸，而那时教师已经在等结果了。
-    updated = load_parse_config(path)
-    return ok({key: updated.options[key] for key in _EDITABLE_PARSE_OPTIONS})
+    return ok({key: document["options"][key] for key in _EDITABLE_PARSE_OPTIONS})

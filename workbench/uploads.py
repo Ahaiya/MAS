@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -34,20 +35,24 @@ def save_upload(
     task: str,
     submission: str,
     files: Sequence[Tuple[str, bytes]],
+    *,
+    replace: bool = False,
 ) -> Dict[str, object]:
     """把一份提交的文件写进 source/。返回落盘清单与忽略计数。
 
+    `replace=False` 时，盘上已有同名文件即拒绝：这个学号下已经传过东西了，
+    「追加还是覆盖」是要问清楚的事（05），不能替教师默默决定。
+
     Raises:
-        ConflictError: 同一份提交里有同名文件（改名再传）。"""
+        ConflictError: 本次上传里有同名文件，或盘上已存在同名文件而未指定覆盖。"""
     validate_id(task, field="task")
     validate_id(submission, field="submission")
 
     accepted = [(Path(name).name, blob) for name, blob in files if not is_ignored(name)]
     ignored = len(files) - len(accepted)
 
-    duplicates = sorted(
-        {name for name, _ in accepted if [n for n, _ in accepted].count(name) > 1}
-    )
+    counts = Counter(name for name, _ in accepted)
+    duplicates = sorted(name for name, count in counts.items() if count > 1)
     if duplicates:
         raise ConflictError(
             f"提交 {submission} 里有同名文件：{'、'.join(duplicates)}。"
@@ -57,10 +62,23 @@ def save_upload(
         raise ConflictError(f"提交 {submission} 没有可用文件（忽略了 {ignored} 个）。")
 
     source = workspace.source_dir(task, submission)
+    if not replace:
+        existing = sorted(name for name, _ in accepted if (source / name).exists())
+        if existing:
+            raise ConflictError(
+                f"提交 {submission} 下已经有同名文件：{'、'.join(existing)}。"
+                "要覆盖请显式确认——覆盖之后原来那份材料就找不回来了。"
+            )
+
     source.mkdir(parents=True, exist_ok=True)
     written: List[str] = []
     for name, blob in accepted:
         (source / name).write_bytes(blob)
         written.append(name)
 
-    return {"submission": submission, "files": sorted(written), "ignored": ignored}
+    return {
+        "submission": submission,
+        "files": sorted(written),
+        "ignored": ignored,
+        "replaced": replace,
+    }
