@@ -45,3 +45,24 @@ def test_service_entry_boots_far_enough_to_parse_args() -> None:
 
     assert result.returncode == 0
     assert "教师工作台" in result.stdout
+
+
+def test_the_committed_dist_is_actually_servable() -> None:
+    """守「教师不装 node」这条承诺：`frontend/dist/` 入库了、而且后端真能托管它。
+
+    构建产物忘了重新 build 就提交，或者哪天被 .gitignore 吃掉，这条会红。"""
+    from workbench.app import FRONTEND_DIST
+
+    assert (FRONTEND_DIST / "index.html").exists(), (
+        f"{FRONTEND_DIST} 里没有 index.html——前端构建产物是有意入库的，"
+        "改完前端要跑 `npm run build` 再提交。"
+    )
+
+    client = TestClient(create_app())
+    index = client.get("/")
+    assert index.status_code == 200
+    assert 'id="app"' in index.text
+    # 深链接（教师把审核页存成书签）不能 404
+    assert client.get("/t/experiment/review/2025213289").status_code == 200
+    # /api 不被 SPA 的 catch-all 吃掉
+    assert client.get("/api/tasks").json()["ok"] is True

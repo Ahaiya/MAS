@@ -1,7 +1,7 @@
 # 前端·材料与进度页
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 13, 15
 Spec: ../spec.md ｜ 决策: 05-batch-run-contract.md
 

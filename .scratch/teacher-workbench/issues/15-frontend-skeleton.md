@@ -1,7 +1,7 @@
 # 前端·工程骨架、托管与四页签壳
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 12
 Spec: ../spec.md ｜ 决策: 06-backend-api.md, 01-information-architecture.md
 

@@ -1,7 +1,7 @@
 # 前端·配置面（量规编辑器 + 评阅指引 + 解析开关）
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 15
 Spec: ../spec.md ｜ 决策: 04-rubric-editor.md, 03-guidance-contract.md
 

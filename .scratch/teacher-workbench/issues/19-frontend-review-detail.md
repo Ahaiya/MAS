@@ -1,7 +1,7 @@
 # 前端·审核详情页（三栏 + 提交切换栏）
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 18
 Spec: ../spec.md ｜ 决策: 07-review-detail-prototype.md, 02-review-contract.md
 原型: ../prototypes/review-detail.html（`?variant=A`）

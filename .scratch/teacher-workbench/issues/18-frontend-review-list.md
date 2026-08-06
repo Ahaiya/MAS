@@ -1,7 +1,7 @@
 # 前端·审核列表页
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 14, 15
 Spec: ../spec.md ｜ 决策: 01-information-architecture.md
 

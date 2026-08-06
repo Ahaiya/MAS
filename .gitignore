@@ -22,9 +22,12 @@ venv/
 coverage.xml
 htmlcov/
 
-# 构建产物
-dist/
+# 构建产物（Python 打包用的那些）
+/dist/
 build/
+
+# 例外：frontend/dist/ **有意入库**——教师不装 node，`python scripts/service.py`
+# 直接就要能开界面。它标了 linguist-generated，diff 默认折叠。
 *.whl
 
 # IDE
