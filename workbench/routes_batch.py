@@ -4,15 +4,16 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, File, Form, Path as PathParam, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from src.config.compiler import list_task_dimension_ids
 from src.engine_config import load_runtime_config
 from src.parse.config import load_parse_config
 from workbench.batch_record import BatchItem
-from workbench.deps import get_runner, get_workspace
 from workbench.batch_runner import BatchRunner
+from workbench.deps import get_runner, get_workspace
 from workbench.envelope import NotFoundError, ok
 from workbench.jobs import make_eval_runner, make_parse_runner
 from workbench.paths import SAFE_ID, Workspace, validate_id

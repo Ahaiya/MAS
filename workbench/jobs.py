@@ -85,7 +85,8 @@ def make_eval_runner(workspace: Workspace, task: str, *, force: bool) -> ItemRun
 
     def run(submission: str, dim: Optional[str] = None) -> bool:
         assert dim is not None, "评价任务的粒度是（提交, 二级指标），dim 不能为空"
-        if not force and (workspace.dim_artifact_dir(task, submission, dim) / "feedback.json").exists():
+        feedback = workspace.dim_artifact_dir(task, submission, dim) / "feedback.json"
+        if not force and feedback.exists():
             return False
         package = load_package(workspace, task, submission)
         engine = Engine.from_configs(

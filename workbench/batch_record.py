@@ -81,7 +81,7 @@ class Batch:
 
     def progress(self) -> Dict[str, int]:
         """现算的进度。不落盘——它完全由 items 决定，存一份就是第二个真相。"""
-        counts = {state: 0 for state in ITEM_STATES}
+        counts = dict.fromkeys(ITEM_STATES, 0)
         for item in self.items:
             counts[item.state] = counts.get(item.state, 0) + 1
         return {**counts, "total": len(self.items)}

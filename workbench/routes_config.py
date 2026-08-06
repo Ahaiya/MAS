@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from fastapi import APIRouter, Body, Depends, Path as PathParam
+from fastapi import APIRouter, Body, Depends
+from fastapi import Path as PathParam
 from pydantic import BaseModel, Field
 
 from src.config.compiler import list_task_dimension_ids, load_task_guidance

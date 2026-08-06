@@ -19,7 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Protocol
 
-from workbench.batch_record import Batch, BatchItem, now, write_batch
+from workbench.batch_record import Batch, BatchItem, now, read_batch, write_batch
 from workbench.paths import Workspace
 
 
@@ -53,8 +53,6 @@ class BatchRunner:
         path = self._workspace.batch_file(batch_id)
         if not path.exists():
             return None
-        from workbench.batch_record import read_batch
-
         return read_batch(path)
 
     def cancel(self, batch_id: str) -> bool:
@@ -111,7 +109,11 @@ class BatchRunner:
         batch = self.get(batch_id)
         assert batch is not None
         with ThreadPoolExecutor(max_workers=max_workers) as pool:
-            list(pool.map(lambda item: self._run_one(batch_id, item, run_item, cancel), batch.items))
+            list(
+                pool.map(
+                    lambda item: self._run_one(batch_id, item, run_item, cancel), batch.items
+                )
+            )
 
         self._update(
             batch_id,
