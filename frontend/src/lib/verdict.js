@@ -16,7 +16,16 @@ export function describeSource(source, chainScores = []) {
     return { label: '经仲裁', tone: 'ok', hint: '双链分歧触发了仲裁，这个分是仲裁者看完双方证据后判的。' }
   }
   const [first, second] = chainScores
-  if (chainScores.length >= 2 && first === second) {
+  if (chainScores.length < 2) {
+    // 老格式产物（键 dimension_id、分数嵌在对象里）在这里筛不出链。
+    // 那就说「读不到」，不能顺手安一个结论——那是在编。
+    return {
+      label: '双链数据读不到',
+      tone: 'warn',
+      hint: 'rater_chains.json 缺失或是重构前的老格式，无法判断两位评委是否同分。重新评价一次即可。',
+    }
+  }
+  if (first === second) {
     return { label: '双链同分', tone: 'ok', hint: '两位评委各自独立打出了同一个分。' }
   }
   // 分歧存在但没到仲裁阈值——这时候取的就是评委一的分，别说成「一致」。

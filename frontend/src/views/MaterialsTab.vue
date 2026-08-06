@@ -28,6 +28,8 @@ const forceParse = ref(false)
 const forceEval = ref(false)
 const batchId = ref(localStorage.getItem(batchKey()) || '')
 const batch = ref(null)
+// 两个并发上限：解析吃阿里云配额，评价吃 LLM 配额，粗估要用对应的那个。
+const runtime = ref({ eval_max_workers: 8, parse_max_workers: 4 })
 let timer = null
 
 function batchKey() {
@@ -38,18 +40,19 @@ const existingIds = computed(() => submissions.value.map((row) => row.submission
 
 const estimate = computed(() => {
   const count = selected.value.length * (chosenDims.value.length || dims.value.length)
-  const workers = batch.value?.options?.max_workers ?? 8
-  const minutes = Math.ceil((count * MINUTES_PER_DIM) / workers)
-  return { count, minutes }
+  const workers = Math.max(1, runtime.value.eval_max_workers)
+  return { count, minutes: Math.ceil((count * MINUTES_PER_DIM) / workers), workers }
 })
 
 async function load() {
-  const [rows, rubrics] = await Promise.all([
+  const [rows, rubrics, limits] = await Promise.all([
     attempt(api.listSubmissions(props.task), []),
     attempt(api.listRubrics(props.task), []),
+    attempt(api.getRuntime(), runtime.value),
   ])
   submissions.value = rows ?? []
   dims.value = rubrics ?? []
+  runtime.value = limits ?? runtime.value
   if (!chosenDims.value.length) chosenDims.value = [...dims.value]
 }
 
@@ -103,7 +106,16 @@ function pollInterval(current) {
 async function poll() {
   clearTimeout(timer)
   if (!batchId.value) return
-  batch.value = await attempt(api.getBatch(batchId.value))
+  try {
+    batch.value = await api.getBatch(batchId.value)
+  } catch {
+    // 记在浏览器里的批次 id 已经不存在了（清过 batches/、或换了台机器）。
+    // 忘掉它，不要每次进页面都弹一次错。
+    localStorage.removeItem(batchKey())
+    batchId.value = ''
+    batch.value = null
+    return
+  }
   await load()
   const wait = pollInterval(batch.value)
   if (wait) timer = setTimeout(poll, wait)
@@ -166,8 +178,8 @@ onBeforeUnmount(() => clearTimeout(timer))
         评价选中的 {{ selected.length }} 份
       </el-button>
       <span v-if="estimate.count" class="wb-hint">
-        {{ estimate.count }} 个任务，粗估 {{ estimate.minutes }} 分钟（按实测 4.3 分钟/指标 ÷ 并发上限）。
-        默认跳过已有结果。
+        {{ estimate.count }} 个任务，粗估 {{ estimate.minutes }} 分钟（实测 4.3 分钟/指标 ÷ 并发上限
+        {{ estimate.workers }}）。默认跳过已有结果。
       </span>
     </div>
 

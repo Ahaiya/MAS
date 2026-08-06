@@ -69,10 +69,10 @@ function problemsFor(submission, files, existing) {
   return problems
 }
 
+/** 只重算 `blocked`；`ignored` 由调用方带过来（它是文件层面的事，与提交无关）。 */
 function recount(submissions) {
   return {
     submissions,
-    ignored: submissions.ignoredCount ?? 0,
     blocked: submissions.some((entry) =>
       entry.problems.some((problem) => BLOCKING_PROBLEMS.has(problem.kind)),
     ),

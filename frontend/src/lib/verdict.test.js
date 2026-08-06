@@ -24,8 +24,17 @@ describe('最终分的来源文案', () => {
     expect(describeSource('adjudicated', [4, 2]).label).toBe('经仲裁')
   })
 
-  it('拿不到双链分数时不敢断言「同分」', () => {
-    expect(describeSource('consensus', []).label).toBe('未达仲裁阈值 · 采信评委一')
+  it('拿不到双链数据时说「读不到」，不顺手安一个结论', () => {
+    // 老格式产物（键 dimension_id、分数嵌在对象里）在这里筛不出链。
+    // 安一个「未达仲裁阈值」上去，就是在编。
+    const verdict = describeSource('consensus', [])
+
+    expect(verdict.label).toBe('双链数据读不到')
+    expect(verdict.tone).toBe('warn')
+  })
+
+  it('只拿到一条链也算读不到', () => {
+    expect(describeSource('consensus', [4]).label).toBe('双链数据读不到')
   })
 })
 

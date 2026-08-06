@@ -124,7 +124,6 @@ function toggleEvidence(unitId) {
 
 async function finalize() {
   const missing = (rows.value.find((r) => r.submission === props.submission)?.total_dims ?? 0) - dimIds.value.length
-  const missingDims = evaluation.value?.missing_dims ?? []
   try {
     await ElMessageBox.confirm(
       missing > 0

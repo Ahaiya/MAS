@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from src.config.compiler import list_task_dimension_ids, load_task_guidance
 from src.config.errors import ConfigCompileError
+from src.engine_config import load_runtime_config
 from src.parse.config import load_parse_config
 from workbench.deps import get_workspace
 from workbench.envelope import ConflictError, NotFoundError, ok
@@ -146,6 +147,21 @@ def put_guidance(
 # 界面只开这三个开关。endpoint、超时、轮询上限不给教师改——改错了是整批解析失败，
 # 而解析是花真钱的。
 _EDITABLE_PARSE_OPTIONS = ("llm_enhancement", "enhancement_mode", "formula_enhancement")
+
+
+@router.get("/runtime")
+def get_runtime(workspace: Workspace = Depends(get_workspace)) -> Dict[str, Any]:
+    """两个并发上限，界面用来做时长粗估。
+
+    **只读**：模型端点、密钥与这两个旋钮都不进界面——非技术人员改错了会静默跑出
+    一批垃圾结果。要调就去改 yaml。"""
+    eval_workers, _ = load_runtime_config(workspace.configs_root / "model_config.yaml")
+    return ok(
+        {
+            "eval_max_workers": eval_workers,
+            "parse_max_workers": load_parse_config(workspace.parse_config_file()).max_workers,
+        }
+    )
 
 
 @router.get("/parse-config")

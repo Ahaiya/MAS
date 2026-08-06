@@ -9,6 +9,7 @@
  */
 import { computed } from 'vue'
 
+import { ranksOf } from '@/lib/rubric.js'
 import { describeSource } from '@/lib/verdict.js'
 
 const props = defineProps({
@@ -45,11 +46,9 @@ const verdicts = computed(() =>
   ),
 )
 
-/** 可选分值就是量表的档位——不写死 1..5，档数跟着量规走。 */
+/** 可选分值就是量表的档位——不写死 1..5，档数跟着量规走（与编辑器共用 ranksOf）。 */
 function scoreOptions() {
-  const min = Number(props.rubric?.scale?.min ?? 1)
-  const max = Number(props.rubric?.scale?.max ?? 5)
-  return Array.from({ length: max - min + 1 }, (_, i) => max - i)
+  return props.rubric ? ranksOf(props.rubric.scale) : []
 }
 
 function changeScore(point, value) {

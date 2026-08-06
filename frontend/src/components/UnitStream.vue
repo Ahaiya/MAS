@@ -10,7 +10,7 @@
 defineProps({
   units: { type: Array, required: true },
   highlighted: { type: Set, required: true },
-  activeUnit: { type: [Number, null], default: null },
+  activeUnit: { type: Number, default: null },
 })
 defineEmits(['pick', 'toggle-evidence'])
 </script>

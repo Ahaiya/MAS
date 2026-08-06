@@ -18,9 +18,17 @@ defineEmits(['switch'])
 
 const pinned = ref(false)
 const hovering = ref(false)
+const pendingOnly = ref(true) // 与审核列表页同一个默认：进来就是干活的
 const open = computed(() => pinned.value || hovering.value)
 
 const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statusBadge(row) })))
+
+/** 筛掉已定稿的，但**当前这份永远留着**——否则一定稿它就从栏里消失，人会以为切错了。 */
+const listed = computed(() =>
+  decorated.value.filter(
+    (row) => !pendingOnly.value || row.status !== '已定稿' || row.submission === props.current,
+  ),
+)
 </script>
 
 <template>
@@ -32,12 +40,13 @@ const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statu
   >
     <div class="pin">
       <el-button link size="small" @click="pinned = !pinned">{{ pinned ? '取消钉住' : '钉住' }}</el-button>
+      <el-checkbox v-if="open" v-model="pendingOnly" size="small">仅看待审核</el-checkbox>
     </div>
 
     <!-- 收起态：一列状态色点，全班进度一眼可见 -->
     <div v-if="!open" class="dots">
       <span
-        v-for="row in decorated"
+        v-for="row in listed"
         :key="row.submission"
         class="dot"
         :class="[row.badge.tone, { current: row.submission === current }]"
@@ -47,7 +56,7 @@ const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statu
 
     <div v-else class="list">
       <div
-        v-for="row in decorated"
+        v-for="row in listed"
         :key="row.submission"
         class="entry"
         :class="{ current: row.submission === current }"
@@ -55,6 +64,7 @@ const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statu
       >
         <div class="line">
           <strong>{{ row.submission }}</strong>
+          <span class="score">{{ row.score === null ? '未评' : row.score.toFixed(2) }}</span>
           <el-tag size="small" :type="row.badge.tone">{{ row.badge.text }}</el-tag>
         </div>
         <!-- 异常另起一行标橙：不挤进主状态那一行，也不替换它 -->
@@ -87,6 +97,12 @@ const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statu
 }
 
 .pin {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-left: 8px;
+  padding-right: 8px;
   text-align: center;
   padding: 4px 0;
   border-bottom: 1px solid var(--el-border-color-lighter);
@@ -149,6 +165,13 @@ const decorated = computed(() => props.rows.map((row) => ({ ...row, badge: statu
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+}
+
+.score {
+  color: var(--wb-muted);
+  font-size: 12px;
+  margin-left: auto;
+  margin-right: 6px;
 }
 
 .flags {

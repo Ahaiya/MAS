@@ -12,7 +12,7 @@ import { computed } from 'vue'
 const props = defineProps({
   point: { type: Object, default: null },
   units: { type: Array, required: true },
-  activeUnit: { type: [Number, null], default: null },
+  activeUnit: { type: Number, default: null },
   citedBy: { type: Array, default: () => [] },
 })
 defineEmits(['pick-unit'])

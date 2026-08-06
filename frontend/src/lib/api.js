@@ -55,20 +55,24 @@ export async function attempt(promise, fallback = null) {
   }
 }
 
+/** 路径参数来自磁盘目录名与教师输入，一律编码后再拼进 URL。 */
+const seg = encodeURIComponent
+
 export const api = {
   // ── 任务与配置 ──────────────────────────────────────────────────────────
   listTasks: () => request('GET', '/api/tasks'),
   createTask: (task) => request('POST', '/api/tasks', { json: { task } }),
 
-  listRubrics: (task) => request('GET', `/api/tasks/${task}/rubrics`),
-  getRubric: (task, dim) => request('GET', `/api/tasks/${task}/rubrics/${dim}`),
-  saveRubric: (task, dim, rubric) => request('PUT', `/api/tasks/${task}/rubrics/${dim}`, { json: rubric }),
-  deleteRubric: (task, dim) => request('DELETE', `/api/tasks/${task}/rubrics/${dim}`),
-  rubricImpact: (task, dim) => request('GET', `/api/tasks/${task}/rubrics/${dim}/impact`),
+  listRubrics: (task) => request('GET', `/api/tasks/${seg(task)}/rubrics`),
+  getRubric: (task, dim) => request('GET', `/api/tasks/${seg(task)}/rubrics/${seg(dim)}`),
+  saveRubric: (task, dim, rubric) => request('PUT', `/api/tasks/${seg(task)}/rubrics/${seg(dim)}`, { json: rubric }),
+  deleteRubric: (task, dim) => request('DELETE', `/api/tasks/${seg(task)}/rubrics/${seg(dim)}`),
+  rubricImpact: (task, dim) => request('GET', `/api/tasks/${seg(task)}/rubrics/${seg(dim)}/impact`),
 
-  getGuidance: (task) => request('GET', `/api/tasks/${task}/guidance`),
-  saveGuidance: (task, guidance) => request('PUT', `/api/tasks/${task}/guidance`, { json: guidance }),
+  getGuidance: (task) => request('GET', `/api/tasks/${seg(task)}/guidance`),
+  saveGuidance: (task, guidance) => request('PUT', `/api/tasks/${seg(task)}/guidance`, { json: guidance }),
 
+  getRuntime: () => request('GET', '/api/runtime'),
   getParseConfig: () => request('GET', '/api/parse-config'),
   saveParseConfig: (options) => request('PUT', '/api/parse-config', { json: options }),
 
@@ -78,22 +82,22 @@ export const api = {
     form.append('submission', submission)
     form.append('replace', String(replace))
     for (const file of files) form.append('files', file, file.name)
-    return request('POST', `/api/tasks/${task}/uploads`, { form })
+    return request('POST', `/api/tasks/${seg(task)}/uploads`, { form })
   },
-  listSubmissions: (task) => request('GET', `/api/tasks/${task}/submissions`),
-  startBatch: (task, body) => request('POST', `/api/tasks/${task}/batches`, { json: body }),
-  getBatch: (batchId) => request('GET', `/api/batches/${batchId}`),
-  cancelBatch: (batchId) => request('POST', `/api/batches/${batchId}/cancel`),
+  listSubmissions: (task) => request('GET', `/api/tasks/${seg(task)}/submissions`),
+  startBatch: (task, body) => request('POST', `/api/tasks/${seg(task)}/batches`, { json: body }),
+  getBatch: (batchId) => request('GET', `/api/batches/${seg(batchId)}`),
+  cancelBatch: (batchId) => request('POST', `/api/batches/${seg(batchId)}/cancel`),
 
   // ── 审核 ────────────────────────────────────────────────────────────────
-  getPackage: (task, submission) => request('GET', `/api/tasks/${task}/submissions/${submission}/package`),
-  getEvaluation: (task, submission) => request('GET', `/api/tasks/${task}/submissions/${submission}/evaluation`),
+  getPackage: (task, submission) => request('GET', `/api/tasks/${seg(task)}/submissions/${seg(submission)}/package`),
+  getEvaluation: (task, submission) => request('GET', `/api/tasks/${seg(task)}/submissions/${seg(submission)}/evaluation`),
   saveReview: (task, submission, dim, overrides) =>
-    request('PUT', `/api/tasks/${task}/submissions/${submission}/review`, { json: { dim, overrides } }),
+    request('PUT', `/api/tasks/${seg(task)}/submissions/${seg(submission)}/review`, { json: { dim, overrides } }),
   finalize: (task, submission, missingDims) =>
-    request('POST', `/api/tasks/${task}/submissions/${submission}/review/finalize`, {
+    request('POST', `/api/tasks/${seg(task)}/submissions/${seg(submission)}/review/finalize`, {
       json: { missing_dims: missingDims },
     }),
   reapply: (task, submission, dim) =>
-    request('POST', `/api/tasks/${task}/submissions/${submission}/review/reapply`, { json: { dim } }),
+    request('POST', `/api/tasks/${seg(task)}/submissions/${seg(submission)}/review/reapply`, { json: { dim } }),
 }

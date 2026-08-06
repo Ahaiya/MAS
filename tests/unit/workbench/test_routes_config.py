@@ -261,3 +261,14 @@ def test_parse_config_refuses_keys_outside_the_three_switches(
 
     assert response.status_code == 400
     assert "endpoint" in response.json()["error"]["message"]
+
+
+def test_runtime_exposes_both_concurrency_limits(client: TestClient, workspace: Workspace) -> None:
+    """界面靠它做时长粗估。解析与评价是两家的配额，两个数分开给。"""
+    _write_parse_yaml(workspace)
+
+    data = client.get("/api/runtime").json()["data"]
+
+    assert data["parse_max_workers"] == 4
+    # model_config.yaml 不存在时回落默认值——runtime 段本就是可省略的
+    assert data["eval_max_workers"] >= 1

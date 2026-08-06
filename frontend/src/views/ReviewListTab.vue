@@ -7,7 +7,7 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { api, attempt, reportError } from '@/lib/api.js'
 import { needsRerun, statusBadge } from '@/lib/verdict.js'
@@ -40,11 +40,16 @@ const visible = computed(() => {
     // 待审核：评过了、还没定稿的
     return row.evaluated > 0 && row.status !== '已定稿'
   })
-  return [...list].sort((a, b) =>
-    sortBy.value === 'score'
-      ? (a.evaluated || 0) - (b.evaluated || 0) || a.submission.localeCompare(b.submission)
-      : a.submission.localeCompare(b.submission),
-  )
+  if (sortBy.value !== 'score') {
+    return [...list].sort((a, b) => a.submission.localeCompare(b.submission))
+  }
+  // 按分数排序是为了**找极端分**（模型出错最常出在两头），所以没有分的那些
+  // 沉到最后：它们不是「零分」，是「还没评」。
+  return [...list].sort((a, b) => {
+    if (a.score === null) return b.score === null ? 0 : 1
+    if (b.score === null) return -1
+    return a.score - b.score
+  })
 })
 
 async function load() {
@@ -53,9 +58,24 @@ async function load() {
   loading.value = false
 }
 
-/** 「这批需要重跑而不是需要审」——圈上就能一次发起。 */
+/**
+ * 「这批需要重跑而不是需要审」——圈上就能一次发起。
+ *
+ * **覆盖已有结果要问一次**：量规改了的那些必须覆盖才有意义（旧结果还在，不覆盖就被跳过了），
+ * 但分数一变，教师挂在上面的改判就要重新确认。不替他决定。
+ */
 async function rerunSelected() {
   if (!selected.value.length) return
+  try {
+    await ElMessageBox.confirm(
+      `将重新评价 ${selected.value.length} 份提交，覆盖它们已有的结果。` +
+        '量规改过的那些必须这样才能更新；但分数一变，你在上面做过的改判就要重新确认。',
+      '重新评价会覆盖已有结果',
+      { type: 'warning', confirmButtonText: '重新评价', cancelButtonText: '再想想' },
+    )
+  } catch {
+    return
+  }
   try {
     await api.startBatch(props.task, { kind: 'eval', submissions: selected.value, force: true })
     ElMessage.success('已发起重新评价，去「材料与进度」页看进度')
@@ -77,7 +97,7 @@ onMounted(load)
       </el-radio-group>
       <el-select v-model="sortBy" size="small" style="width: 150px">
         <el-option label="按学号" value="submission" />
-        <el-option label="按已评数" value="score" />
+        <el-option label="按分数（找极端分）" value="score" />
       </el-select>
       <span class="wb-spacer" />
       <el-button v-if="filter === 'rerun'" size="small" type="primary" :disabled="!selected.length" @click="rerunSelected">
@@ -103,6 +123,12 @@ onMounted(load)
           <el-tooltip v-for="mark in row.badge.flags" :key="mark.kind" :content="mark.hint" placement="top">
             <el-tag :type="mark.tone" size="small" effect="plain" class="mark">{{ mark.text }}</el-tag>
           </el-tooltip>
+        </template>
+      </el-table-column>
+      <el-table-column label="分数" width="90">
+        <template #default="{ row }">
+          <span v-if="row.score !== null">{{ row.score.toFixed(2) }}</span>
+          <span v-else class="wb-hint">未评</span>
         </template>
       </el-table-column>
       <el-table-column label="已评 / 已审" width="140">

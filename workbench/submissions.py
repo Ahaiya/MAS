@@ -19,7 +19,9 @@ from typing import Any, Dict, List, Optional
 
 from src.config.compiler import list_task_dimension_ids, load_dimension_rubric
 from src.config.errors import ConfigCompileError
+from src.contracts.configuration import RubricSnapshot
 from src.fingerprints import rubric_fingerprint
+from src.policies.aggregation import aggregate_scores
 from workbench.paths import Workspace
 
 _log = logging.getLogger(__name__)
@@ -36,10 +38,12 @@ FINALIZED = "已定稿"
 def list_submissions(workspace: Workspace, task: str) -> List[Dict[str, Any]]:
     """一个任务下的全部提交及其现推状态，按学号排序。"""
     dim_ids = _dim_ids(workspace, task)
-    fingerprints, broken_rubrics = _rubric_fingerprints(workspace, task, dim_ids)
+    rubrics, broken_rubrics = _load_rubrics(workspace, task, dim_ids)
+    fingerprints = {dim_id: rubric_fingerprint(r) for dim_id, r in rubrics.items()}
     names = _submission_names(workspace, task)
     return [
-        _describe(workspace, task, name, dim_ids, fingerprints, broken_rubrics) for name in names
+        _describe(workspace, task, name, dim_ids, rubrics, fingerprints, broken_rubrics)
+        for name in names
     ]
 
 
@@ -59,24 +63,22 @@ def _dim_ids(workspace: Workspace, task: str) -> List[str]:
     return list_task_dimension_ids(workspace.configs_root, task)
 
 
-def _rubric_fingerprints(
+def _load_rubrics(
     workspace: Workspace, task: str, dim_ids: List[str]
-) -> "tuple[Dict[str, str], List[str]]":
-    """当前每份量规的指纹，用来判「这份结果是旧量规跑的」。一次算好，别逐提交重算。
+) -> "tuple[Dict[str, RubricSnapshot], List[str]]":
+    """一次加载全部量规：指纹比对与汇总分都要它，别逐提交重读一遍 yaml。
 
     坏掉的量规不让整张列表打不开（教师正是要进来修它），但**也不静默**：
     记一条日志，并把 dim_id 一路带到响应里，界面据此在配置面标红。"""
-    result: Dict[str, str] = {}
+    loaded: Dict[str, RubricSnapshot] = {}
     broken: List[str] = []
     for dim_id in dim_ids:
         try:
-            result[dim_id] = rubric_fingerprint(
-                load_dimension_rubric(workspace.configs_root, task, dim_id)
-            )
+            loaded[dim_id] = load_dimension_rubric(workspace.configs_root, task, dim_id)
         except ConfigCompileError as exc:
-            _log.warning("任务 %s 的量规 %s 加载失败，指纹比对跳过它：%s", task, dim_id, exc)
+            _log.warning("任务 %s 的量规 %s 加载失败，指纹比对与汇总分跳过它：%s", task, dim_id, exc)
             broken.append(dim_id)
-    return result, broken
+    return loaded, broken
 
 
 def _describe(
@@ -84,6 +86,7 @@ def _describe(
     task: str,
     submission: str,
     dim_ids: List[str],
+    rubrics: Dict[str, RubricSnapshot],
     fingerprints: Dict[str, str],
     broken_rubrics: List[str],
 ) -> Dict[str, Any]:
@@ -96,6 +99,7 @@ def _describe(
     failed_codes = 0
     stale_rubric: List[str] = []
     unreadable: List[str] = []
+    dim_scores: List[float] = []
     for dim_id in dim_ids:
         dim_dir = workspace.dim_artifact_dir(task, submission, dim_id)
         feedback = _read_json(dim_dir / "feedback.json", unreadable, dim_id)
@@ -110,6 +114,14 @@ def _describe(
             stale_rubric.append(dim_id)
 
     review = _read_json(workspace.review_file(task, submission), unreadable, "review") or {}
+    review_dims = review.get("dims") or {}
+    for dim_id in evaluated:
+        feedback = _read_json(
+            workspace.dim_artifact_dir(task, submission, dim_id) / "feedback.json", [], dim_id
+        )
+        score = _effective_dim_score(feedback, rubrics.get(dim_id), review_dims.get(dim_id))
+        if score is not None:
+            dim_scores.append(score)
     reviewed_dims = [d for d in (review.get("dims") or {}) if d in evaluated]
     stale_review = _stale_review_dims(workspace, task, submission, review, evaluated)
     status = _main_status(parsed, evaluated, dim_ids, review, reviewed_dims)
@@ -123,6 +135,9 @@ def _describe(
         "total_dims": len(dim_ids),
         "has_source": has_source,
         "parsed": parsed,
+        # 列表要能「按分数排序找极端分」（模型出错最常出在两头）。
+        # 已含教师改判——展示一个不含改判的分，教师会以为自己白改了。
+        "score": round(sum(dim_scores) / len(dim_scores), 2) if dim_scores else None,
         # 异常是叠加标记，不替换主状态
         "flags": {
             "adjudicated": adjudicated,
@@ -135,6 +150,31 @@ def _describe(
             "unreadable_artifacts": sorted(set(unreadable)),
         },
     }
+
+
+def _effective_dim_score(
+    feedback: Optional[Dict[str, Any]],
+    rubric: Optional[RubricSnapshot],
+    review_entry: Optional[Dict[str, Any]],
+) -> Optional[float]:
+    """一个二级指标的分：**用引擎的加权函数现算**，并叠上教师改判。
+
+    不读 `feedback.json` 里的 `primary_score`——那是改判之前的数。也绝不在这里
+    另写一份加权逻辑：加权是评分策略，属于引擎的知识。"""
+    if feedback is None or rubric is None:
+        return None
+    weights = {str(d["code"]): float(d["weight"]) for d in rubric.dimensions}
+    overrides = (review_entry or {}).get("overrides") or {}
+
+    scores: Dict[str, float] = {}
+    for code, entry in (feedback.get("dimensions") or {}).items():
+        if code not in weights:
+            continue  # 量规删掉的观测点：孤儿，不参与计算
+        override = overrides.get(code) or {}
+        raw = override["score"]["to"] if "score" in override else entry.get("final_score")
+        if raw is not None:
+            scores[code] = float(raw)
+    return aggregate_scores(scores, weights) if scores else None
 
 
 def _stale_review_dims(

@@ -20,6 +20,9 @@ const dims = ref([])
 const current = ref('')
 const rubric = ref(null)
 const loading = ref(false)
+// 新建/复制出来的量规还没落盘，切换到它时不能去后端拉——拉到的是 404，
+// 一个错误提示加上刚填的表单被清空。
+const unsaved = ref(false)
 
 async function loadDims() {
   dims.value = (await attempt(api.listRubrics(props.task), [])) ?? []
@@ -27,6 +30,10 @@ async function loadDims() {
 }
 
 async function loadRubric(dim) {
+  if (unsaved.value) {
+    unsaved.value = false
+    return
+  }
   if (!dim) {
     rubric.value = null
     return
@@ -39,6 +46,7 @@ async function loadRubric(dim) {
 async function createBlank() {
   const dimId = await askDimId('新建空白量规')
   if (!dimId) return
+  unsaved.value = true
   current.value = dimId
   rubric.value = blankRubric(dimId)
   if (!dims.value.includes(dimId)) dims.value = [...dims.value, dimId].sort()
@@ -50,6 +58,7 @@ async function copyFrom() {
   if (!dimId) return
   // 复制的是「一份正在跑的真量规」，只换掉它的身份。
   const copy = { ...rubric.value, dim_id: dimId }
+  unsaved.value = true
   current.value = dimId
   rubric.value = copy
   if (!dims.value.includes(dimId)) dims.value = [...dims.value, dimId].sort()
@@ -99,10 +108,7 @@ async function onSaved() {
 }
 
 watch(current, loadRubric)
-onMounted(async () => {
-  await loadDims()
-  await loadRubric(current.value)
-})
+onMounted(loadDims) // current 从 '' 变成首个 dim，上面的 watch 会把它加载出来
 </script>
 
 <template>

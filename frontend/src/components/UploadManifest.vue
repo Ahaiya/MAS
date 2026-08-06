@@ -6,7 +6,7 @@
  * 教师已经等了半天）。忽略掉的垃圾文件要**报数**，不静默。
  */
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { api, reportError } from '@/lib/api.js'
 import { buildManifest, dropSubmission, renameSubmission } from '@/lib/manifest.js'
@@ -51,13 +51,31 @@ function severity(entry) {
 }
 
 async function upload() {
+  // 覆盖是不可逆的：原来那份材料找不回来。**不替教师决定**，问一次。
+  const existing = manifest.value.submissions.filter((entry) =>
+    entry.problems.some((problem) => problem.kind === 'already-exists'),
+  )
+  let replaceExisting = false
+  if (existing.length) {
+    try {
+      await ElMessageBox.confirm(
+        `这 ${existing.length} 份提交（${existing.map((e) => e.submission).join('、')}）在本任务下已经有材料了。` +
+          '继续会用新文件覆盖同名的那些，原来那份找不回来。确认它们是同一个人的新版材料吗？',
+        '要覆盖已有材料',
+        { type: 'warning', confirmButtonText: '确认覆盖', cancelButtonText: '先剔除这几份' },
+      )
+      replaceExisting = true
+    } catch {
+      return
+    }
+  }
+
   uploading.value = true
   let done = 0
   try {
     for (const entry of manifest.value.submissions) {
-      // 已存在的提交要覆盖同名文件——教师在清单上已经看到这条提示了。
-      const replace = entry.problems.some((p) => p.kind === 'already-exists')
-      await api.upload(props.task, entry.submission, entry.files, replace)
+      const isExisting = entry.problems.some((problem) => problem.kind === 'already-exists')
+      await api.upload(props.task, entry.submission, entry.files, isExisting && replaceExisting)
       done += 1
     }
     ElMessage.success(`已上传 ${done} 份提交的材料`)

@@ -17,6 +17,7 @@ const guidance = ref({ overall: '', by_dim: {} })
 const dims = ref([])
 const parseOptions = ref(null)
 const saving = ref(false)
+const pendingDim = ref('') // 选完就清空，否则那一条会一直留在选择框里
 
 const overallLength = computed(() => guidance.value.overall.length)
 const usedDims = computed(() => Object.keys(guidance.value.by_dim))
@@ -46,8 +47,10 @@ async function load() {
 }
 
 function addDimEntry(dim) {
-  if (!dim || guidance.value.by_dim[dim] !== undefined) return
-  guidance.value.by_dim = { ...guidance.value.by_dim, [dim]: '' }
+  if (dim && guidance.value.by_dim[dim] === undefined) {
+    guidance.value.by_dim = { ...guidance.value.by_dim, [dim]: '' }
+  }
+  pendingDim.value = ''
 }
 
 function removeDimEntry(dim) {
@@ -117,7 +120,7 @@ onMounted(load)
     </el-collapse>
 
     <div class="wb-toolbar" style="margin-top: 12px">
-      <el-select placeholder="添加一个二级指标的指引" style="width: 240px" @change="addDimEntry">
+      <el-select v-model="pendingDim" placeholder="添加一个二级指标的指引" style="width: 240px" @change="addDimEntry">
         <el-option v-for="dim in dims" :key="dim" :label="dim" :value="dim" :disabled="guidance.by_dim[dim] !== undefined" />
       </el-select>
       <span class="wb-spacer" />

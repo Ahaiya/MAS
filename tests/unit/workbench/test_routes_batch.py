@@ -252,3 +252,33 @@ def test_reupload_of_an_existing_filename_needs_explicit_confirmation(
     )
     assert forced.json()["ok"] is True
     assert (workspace.source_dir("t1", "s1") / "report.pdf").read_bytes() == b"second"
+
+
+def test_list_score_is_recomputed_and_includes_teacher_overrides(
+    client: TestClient, workspace: Workspace
+) -> None:
+    """列表要能「按分数排序找极端分」，而那个分必须是**含改判**的现算值——
+    展示一个不含改判的分，教师会以为自己白改了。"""
+    _write_rubric(workspace, "a1", "A1-1")
+    workspace.package_dir("t1", "s1").mkdir(parents=True)
+    (workspace.package_dir("t1", "s1") / "package.json").write_text("{}", encoding="utf-8")
+    _write_feedback(workspace, "s1", "a1", "A1-1", "consensus")  # final_score = 4
+
+    assert client.get("/api/tasks/t1/submissions").json()["data"][0]["score"] == 4.0
+
+    client.put(
+        "/api/tasks/t1/submissions/s1/review",
+        json={"dim": "a1", "overrides": {"A1-1": {"score": 2}}},
+    )
+
+    assert client.get("/api/tasks/t1/submissions").json()["data"][0]["score"] == 2.0
+
+
+def test_list_score_is_none_when_nothing_has_been_evaluated(
+    client: TestClient, workspace: Workspace
+) -> None:
+    """没评过就是没有分。给个 0 会在排序里冒充「最低分」。"""
+    _write_rubric(workspace, "a1", "A1-1")
+    _upload(client, "s1", ("a.pdf", b"1"))
+
+    assert client.get("/api/tasks/t1/submissions").json()["data"][0]["score"] is None
