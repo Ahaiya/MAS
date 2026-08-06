@@ -100,7 +100,9 @@ def parse_submission(
 
     failures: List[Tuple[str, Exception]] = []
     if to_parse:
-        with ThreadPoolExecutor(max_workers=len(to_parse)) as pool:
+        # 上限来自 parse.yaml：一份提交的文件数不该直接当并发数用——批量解析时
+        # 30 份 × 每份 3 个文件就是 90 路怼向阿里云。
+        with ThreadPoolExecutor(max_workers=min(len(to_parse), config.max_workers)) as pool:
             futures = {
                 path.name: pool.submit(
                     parse_file, path, config=config, call=call, sleep=sleep

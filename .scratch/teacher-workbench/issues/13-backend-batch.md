@@ -1,7 +1,7 @@
 # 后端·上传落盘、批次执行与批次记录
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 12
 Spec: ../spec.md ｜ 决策: 05-batch-run-contract.md
 

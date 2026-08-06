@@ -6,7 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from src.parse.config import ParseConfigError, load_parse_config, require_credentials
+from src.parse.config import (
+    DEFAULT_PARSE_MAX_WORKERS,
+    ParseConfigError,
+    load_parse_config,
+    require_credentials,
+)
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
@@ -105,3 +110,26 @@ def test_缺_options_段报错(tmp_path: Path) -> None:
     without_options = "\n".join(lines[: lines.index("options:")])
     with pytest.raises(ParseConfigError, match="options"):
         load_parse_config(_write(tmp_path, without_options))
+
+
+# ── 解析并发上限 ─────────────────────────────────────────────────────────────
+
+
+def test_max_workers_defaults_when_absent(tmp_path: Path) -> None:
+    """老的 parse.yaml 没有这个键，不该因此拒绝加载。"""
+    config = load_parse_config(_write(tmp_path, _OK_YAML))
+
+    assert config.max_workers == DEFAULT_PARSE_MAX_WORKERS
+
+
+def test_max_workers_is_read_when_present(tmp_path: Path) -> None:
+    config = load_parse_config(_write(tmp_path, _OK_YAML + "max_workers: 2\n"))
+
+    assert config.max_workers == 2
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "many"])
+def test_bad_max_workers_fails_loudly(tmp_path: Path, value: str) -> None:
+    """写了却写错要当场报错——静默滑到默认值会让人以为自己调了并发而实际没有。"""
+    with pytest.raises(ParseConfigError):
+        load_parse_config(_write(tmp_path, _OK_YAML + f"max_workers: {value}\n"))

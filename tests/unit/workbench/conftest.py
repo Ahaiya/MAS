@@ -8,7 +8,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from workbench.app import create_app
-from workbench.deps import get_workspace
+from workbench.batch_runner import BatchRunner
+from workbench.deps import get_runner, get_workspace
 from workbench.paths import Workspace
 
 _RUBRIC: Dict[str, Any] = {
@@ -54,5 +55,8 @@ def workspace(tmp_path: Path) -> Workspace:
 @pytest.fixture
 def client(workspace: Workspace) -> TestClient:
     app = create_app(frontend_dist=Path("does-not-exist"))
+    # 两个都要换：批次登记处不换的话，用例会把 batches/*.json 写到真的仓库里。
+    runner = BatchRunner(workspace)
     app.dependency_overrides[get_workspace] = lambda: workspace
+    app.dependency_overrides[get_runner] = lambda: runner
     return TestClient(app, raise_server_exceptions=False)

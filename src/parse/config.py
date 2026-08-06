@@ -20,6 +20,10 @@ _ACCESS_KEY_SECRET_ENV = "ALIBABA_CLOUD_ACCESS_KEY_SECRET"
 
 _OPTION_FIELDS = ("llm_enhancement", "enhancement_mode", "formula_enhancement")
 
+# 解析并发的默认上限。批量解析 30 份 × 每份 3 个文件 = 90 路怼向阿里云，
+# 没有上限就是等着被限流。
+DEFAULT_PARSE_MAX_WORKERS = 4
+
 
 class ParseConfigError(Exception):
     """parse.yaml 缺字段、值非法，或凭证未配置时抛出——不静默降级。"""
@@ -36,6 +40,9 @@ class ParseConfig:
     poll_max_seconds: float
     layout_step_size: int
     options: Dict[str, Any]
+    # 同时在飞的解析请求数上限。独立于 LLM 的 runtime.max_workers——两边是两家的配额。
+    # 整段缺失时回落默认值：老的 parse.yaml 没有这个键，不该因此拒绝加载。
+    max_workers: int = DEFAULT_PARSE_MAX_WORKERS
 
 
 def _require(data: Dict[str, Any], field: str, caster: Callable[[Any], Any], path: Path) -> Any:
@@ -74,12 +81,24 @@ def load_parse_config(path: Path) -> ParseConfig:
         poll_interval_seconds=_require(data, "poll_interval_seconds", float, path),
         poll_max_seconds=_require(data, "poll_max_seconds", float, path),
         layout_step_size=_require(data, "layout_step_size", int, path),
+        max_workers=_positive_int(data, "max_workers", path),
         options={
             "llm_enhancement": bool(raw_options["llm_enhancement"]),
             "enhancement_mode": str(raw_options["enhancement_mode"]),
             "formula_enhancement": bool(raw_options["formula_enhancement"]),
         },
     )
+
+
+def _positive_int(data: Dict[str, Any], field: str, path: Path) -> int:
+    """缺失回落默认值；写了却写错（0、负数、非数字）当场报错——静默滑过去会让人
+    以为自己调了并发而实际没有。"""
+    if field not in data or data[field] is None:
+        return DEFAULT_PARSE_MAX_WORKERS
+    value = _require(data, field, int, path)
+    if value < 1:
+        raise ParseConfigError(f"{path} 的 {field} 必须 ≥ 1，实际为 {value!r}。")
+    return int(value)
 
 
 def require_credentials() -> Tuple[str, str]:

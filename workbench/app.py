@@ -11,7 +11,9 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from workbench import routes_config
+from workbench import routes_batch, routes_config
+from workbench.batch_record import mark_stale_batches_interrupted
+from workbench.deps import get_workspace
 from workbench.envelope import install_error_handlers
 
 # 构建产物入库（教师不装 node），路径相对仓库根。
@@ -22,6 +24,10 @@ def create_app(frontend_dist: Path = FRONTEND_DIST) -> FastAPI:
     app = FastAPI(title="MAS 教师工作台", docs_url="/api/docs", openapi_url="/api/openapi.json")
     install_error_handlers(app)
     app.include_router(routes_config.router)
+    app.include_router(routes_batch.router)
+    # 盘上还写着 running 的批次是上次进程被杀留下的：标为中断，**不自动续跑**——
+    # 解析花的是真钱，不该在教师不在场时自己接着付费。
+    mark_stale_batches_interrupted(get_workspace().batches_root)
     _mount_frontend(app, frontend_dist)
     return app
 

@@ -127,6 +127,7 @@ class Engine:
         model_config_path: "Optional[Path | str]" = None,
         providers: Optional[Dict[str, BaseProvider]] = None,
         output_dir: "Path | str" = "artifacts",
+        max_workers: Optional[int] = None,
     ) -> "Engine":
         """按约定路径读配置：仲裁策略 + prompts + model_config，建出 Engine。
 
@@ -138,6 +139,9 @@ class Engine:
                 model_config 构建的真实 provider，键为 "rater_1"/"rater_2"/
                 "rater_3"（可选）/"feedback"。
             output_dir: 产物落盘根目录，默认 "artifacts"。
+            max_workers: 覆盖 runtime 段里的观测点级并发上限。教师工作台的批量
+                评价传 1——那里的并发打平在（提交, 二级指标）这一层，两层相乘会
+                让「同时几路 LLM 调用」这个数字对不上教师看到的旋钮。
 
         Returns:
             构造完成的 Engine。"""
@@ -156,7 +160,8 @@ class Engine:
         )
         # runtime 段先读：超时/重试要传给 build_provider，并发上限归 Engine 自己用。
         # 注入 providers（测试用）时也照读，好让并发上限在两条路径上保持一致。
-        max_workers, retry_config = load_runtime_config(resolved_model_config_path)
+        runtime_max_workers, retry_config = load_runtime_config(resolved_model_config_path)
+        effective_max_workers = runtime_max_workers if max_workers is None else max_workers
         resolved_providers = (
             providers
             if providers is not None
@@ -172,7 +177,7 @@ class Engine:
             templates=templates,
             providers=resolved_providers,
             output_dir=Path(output_dir),
-            max_workers=max_workers,
+            max_workers=effective_max_workers,
         )
 
     # ── 内部：rubric 发现/加载 ───────────────────────────────────────────────
