@@ -1,7 +1,7 @@
 # 后端·骨架、路径安全与配置面路由
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 10, 11
 Spec: ../spec.md ｜ 决策: 06-backend-api.md, 04-rubric-editor.md
 

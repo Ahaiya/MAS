@@ -39,13 +39,19 @@ dependencies = [
     "alibabacloud-docmind-api20220711>=1.4.14",
     "alibabacloud-tea-openapi>=0.4.5",
     "alibabacloud-tea-util>=0.3.15",
+    # web 栈全进主依赖，不分可选组：分组的代价是「照文档装完却起不了服务」，
+    # 报错还是 ModuleNotFoundError，对非技术用户毫无意义。
+    "fastapi>=0.141.1",
     "jinja2>=3.1.6",
     "openai>=2.49.0",
     "pydantic>=2.13.4",
     # 运行时依赖而非 dev：CLI 靠它读 .env 里的密钥值（模型选择在 yaml，密钥只在 .env）。
     "python-dotenv>=1.2.2",
+    "python-multipart>=0.0.32",
     "pyyaml>=6.0.3",
+    "ruamel-yaml>=0.19.1",
     "typer>=0.27.0",
+    "uvicorn>=0.52.1",
 ]
 
 # 不装 console_scripts：CLI 是 `python scripts/cli.py`，文件头自注入 sys.path。
@@ -54,7 +60,7 @@ dependencies = [
 # 若写成 where = ["src"]，装进去的会是 agents/contracts 等顶层名，`import src` 就没了。
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["src*", "scripts*"]
+include = ["src*", "scripts*", "workbench*"]
 
 [tool.black]
 line-length = 100
@@ -108,6 +114,7 @@ addopts = [
     "--strict-markers",
     "--strict-config",
     "--cov=src",
+    "--cov=workbench",
     "--cov-report=term-missing",
 ]
 markers = [
@@ -119,7 +126,7 @@ markers = [
 asyncio_mode = "auto"
 
 [tool.coverage.run]
-source = ["src"]
+source = ["src", "workbench"]
 omit = [
     "tests/*",
     "*/__init__.py",
@@ -136,6 +143,7 @@ exclude_lines = [
 [dependency-groups]
 dev = [
     "black>=26.5.1",
+    "httpx>=0.28.1",
     "mypy>=2.3.0",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
