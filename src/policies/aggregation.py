@@ -33,6 +33,27 @@ def aggregate_final_decisions(
             KeyError:   某个观测点 code 不在 weights 中（量规与决策对不上）。"""
     if not decisions:
         raise ValueError("aggregate_final_decisions: decisions 不能为空")
-    total_weight = sum(weights[d.code] for d in decisions)
-    weighted = sum(weights[d.code] * d.final_score for d in decisions)
+    return aggregate_scores({d.code: d.final_score for d in decisions}, weights)
+
+
+def aggregate_scores(scores: Mapping[str, float], weights: Mapping[str, float]) -> float:
+    """加权平均的本体：吃 `{观测点 code: 分数}` 与 `{code: weight}`。
+
+        与 `aggregate_final_decisions` 的分工是「有没有 FinalDecision 对象」：
+        引擎手里有，web 侧（教师改判后的裸分）没有。**加权是评分策略，属于引擎的
+        知识**，所以这个入口放在这里而不是 web 侧——两边算出来必须是同一个数。
+
+        归一化按**实际参与聚合的观测点**的权重和来（见上）。
+
+        Args:
+            scores:  {code: 分数}，至少一条。
+            weights: {code: weight}，须覆盖 scores 里的全部观测点。
+
+        Raises:
+            ValueError: scores 为空。
+            KeyError:   某个观测点 code 不在 weights 中（量规与分数对不上）。"""
+    if not scores:
+        raise ValueError("aggregate_scores: scores 不能为空")
+    total_weight = sum(weights[code] for code in scores)
+    weighted = sum(weights[code] * score for code, score in scores.items())
     return weighted / total_weight

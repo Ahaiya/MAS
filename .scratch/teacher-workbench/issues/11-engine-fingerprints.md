@@ -1,7 +1,7 @@
 # 引擎·指纹与聚合薄壳
 
 Type: impl
-Status: open
+Status: closed
 Depends on: —
 Spec: ../spec.md ｜ 决策: 04-rubric-editor.md, 02-review-contract.md
 

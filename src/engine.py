@@ -52,6 +52,7 @@ from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, Rubric
 from src.contracts.package import DataPackage
 from src.contracts.scoring import RaterChainResult, ScoreSource
 from src.contracts.trace import RunTraceSummary, StageTrace
+from src.fingerprints import rubric_fingerprint, score_fingerprint
 from src.engine_config import (
     DEFAULT_MAX_WORKERS,
     EngineConfigError,
@@ -245,6 +246,7 @@ class Engine:
         stage_traces: List[StageTrace],
         failed_codes: List[Dict[str, str]],
         guidance_text: str,
+        rubric: RubricSnapshot,
     ) -> DimensionEvaluation:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
@@ -265,6 +267,9 @@ class Engine:
                 failed_codes=failed_codes,
                 guidance=guidance_text,
                 guidance_fingerprint=self._guidance.fingerprint(dim_id),
+                # 没跑出分，但「这次是拿哪一版量规跑的」照记。
+                rubric_fingerprint=rubric_fingerprint(rubric),
+                score_fingerprint="",
             ),
         )
 
@@ -321,7 +326,9 @@ class Engine:
 
 
         if not chains_a:
-            return self._empty_evaluation(dim_id, self._drain_stage_traces(), failed_codes, guidance_text)
+            return self._empty_evaluation(
+                dim_id, self._drain_stage_traces(), failed_codes, guidance_text, rubric
+            )
 
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
         # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目（带观测点 code），不需要在这里手工插桩。
@@ -348,6 +355,10 @@ class Engine:
             failed_codes=failed_codes,
             guidance=guidance_text,
             guidance_fingerprint=self._guidance.fingerprint(dim_id),
+            rubric_fingerprint=rubric_fingerprint(rubric),
+            score_fingerprint=score_fingerprint(
+                {d.code: (d.final_score, d.source.value) for d in decisions}
+            ),
         )
 
         return DimensionEvaluation(

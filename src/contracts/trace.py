@@ -92,7 +92,13 @@ class RunTraceSummary:
                 而后者恰是教师调指引时唯一想对比的东西。教师不用 git，
                 configs/ 的历史对他们不存在，产物里不记就是真的丢了。
             guidance_fingerprint: 上面那段全文的指纹，用于快速判两次跑是不是同一版；
-                无指引时为空串。"""
+                无指引时为空串。
+            rubric_fingerprint: 这次用的量规的指纹（算在规范化结构上，见
+                `src/fingerprints.py`）。答的是「**评分标准**变没变」。
+            score_fingerprint: 该 dim 下各观测点 final_score + source 的指纹。
+                答的是「**结果**变没变」，是教师改判失效判定的依据。
+                两者都会让界面打上「结果已过期」，但原因必须能分开说。
+                一个观测点都没评出来时为空串。"""
 
     run_id: str
     configs_ref: str
@@ -104,6 +110,8 @@ class RunTraceSummary:
     failed_codes: List[Dict[str, str]] = field(default_factory=list)
     guidance: str = ""
     guidance_fingerprint: str = ""
+    rubric_fingerprint: str = ""
+    score_fingerprint: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -117,4 +125,6 @@ class RunTraceSummary:
             "failed_codes": [dict(fc) for fc in self.failed_codes],
             "guidance": self.guidance,
             "guidance_fingerprint": self.guidance_fingerprint,
+            "rubric_fingerprint": self.rubric_fingerprint,
+            "score_fingerprint": self.score_fingerprint,
         }

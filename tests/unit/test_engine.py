@@ -695,6 +695,49 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
     assert "desc" not in by_stage["score"]
 
 
+# ── 指纹落进 run_trace ───────────────────────────────────────────────────────
+
+
+def test_run_trace_records_rubric_and_score_fingerprints(configs_root: Path) -> None:
+    """界面据这两个指纹分别说「量规改了，需要重跑」与「重跑过了，分数变了，
+    你的改判要重新确认」——教师完全不同的两个动作，原因必须能分开说。"""
+    from src.config.compiler import load_dimension_rubric
+    from src.fingerprints import rubric_fingerprint, score_fingerprint
+
+    engine = _engine(configs_root)
+
+    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+
+    assert trace.rubric_fingerprint == rubric_fingerprint(
+        load_dimension_rubric(configs_root, "testtask", "d1")
+    )
+    assert trace.score_fingerprint == score_fingerprint({"D1-1": (3, "consensus")})
+    assert trace.to_dict()["rubric_fingerprint"] == trace.rubric_fingerprint
+
+
+def test_rerun_with_identical_scores_keeps_the_same_score_fingerprint(configs_root: Path) -> None:
+    """重跑但分数与来源相同 → 分数指纹不变，教师的审核继续有效。"""
+    first = _engine(configs_root).evaluate(_package(), dim="d1")["d1"].run_trace
+    second = _engine(configs_root).evaluate(_package(), dim="d1")["d1"].run_trace
+
+    assert first.run_id != second.run_id  # run_id 每次必新——正因如此它不能当失效判据
+    assert first.score_fingerprint == second.score_fingerprint
+
+
+def test_all_codes_failed_still_records_the_rubric_fingerprint(configs_root: Path) -> None:
+    """全军覆没时没有分数（分数指纹为空），但量规指纹照记——
+    「这次是拿哪一版量规跑的」与跑没跑出分是两回事。"""
+    raters = {
+        "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-1", name="r1"),
+        "rater_2": _StageAwareProvider(score=3, name="r2"),
+    }
+
+    trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"].run_trace
+
+    assert trace.score_fingerprint == ""
+    assert trace.rubric_fingerprint
+
+
 # ── 评阅指引（guidance）的端到端注入 ──────────────────────────────────────────
 
 
