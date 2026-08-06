@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE · 审核详情页三变体</title>
+<!--
+  PROTOTYPE — 一次性代码，不进产品。回答的问题见 .scratch/teacher-workbench/issues/07-*.md
+  三个变体，?variant=A|B|C 切换，底部悬浮条也可切。数据是 2025213289/a1 的真实产物。
+  改判只存在内存里，刷新即失。
+-->
+<style>
+  :root{
+    --bg:#fbfbfa; --panel:#fff; --line:#e4e2dd; --ink:#1f1d1a; --dim:#6b6862;
+    --accent:#1f6feb; --warn:#b45309; --warnbg:#fef6e7; --hit:#fff3bf; --hitline:#f0c000;
+    --r1:#2f6f4f; --r2:#7b3fa0; --adj:#b45309;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#171614; --panel:#1f1e1b; --line:#33312c; --ink:#eceae5; --dim:#9b968d;
+           --accent:#5b9dff; --warnbg:#3a2c12; --hit:#4a3f14; --hitline:#a58500;
+           --r1:#79c9a0; --r2:#c69ae8; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font:14px/1.65 -apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+       background:var(--bg);color:var(--ink)}
+  h1,h2,h3,h4{margin:0;font-weight:600}
+  button{font:inherit;cursor:pointer}
+
+  /* 顶栏（三个变体共用，模拟真实外壳密度） */
+  .top{display:flex;align-items:center;gap:16px;padding:10px 18px;background:var(--panel);
+       border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20;flex-wrap:wrap}
+  .top .who{font-weight:600}
+  .crumb{color:var(--dim);font-size:12.5px}
+  .badge{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);color:var(--dim)}
+  .badge.warn{background:var(--warnbg);color:var(--warn);border-color:transparent}
+  .grow{flex:1}
+  .btn{padding:5px 12px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink)}
+  .btn.primary{background:var(--accent);color:#fff;border-color:transparent}
+
+  /* 单元流 */
+  .unit{display:flex;gap:10px;padding:4px 8px;border-radius:6px;align-items:flex-start}
+  .unit:hover{background:#0000000a}
+  @media (prefers-color-scheme: dark){ .unit:hover{background:#ffffff0d} }
+  .uid{flex:0 0 auto;font:11px/1.8 ui-monospace,Menlo,monospace;color:var(--dim);
+       min-width:30px;text-align:right;padding-top:1px;cursor:pointer;user-select:none}
+  .utext{flex:1;white-space:pre-wrap;word-break:break-word}
+  .unit.ev{background:var(--hit);box-shadow:inset 3px 0 0 var(--hitline)}
+  .unit.sel{box-shadow:inset 3px 0 0 var(--accent)}
+  .utype{font-size:10.5px;color:var(--dim);border:1px solid var(--line);border-radius:4px;
+         padding:0 4px;align-self:flex-start;margin-top:3px}
+
+  /* 观测点卡片 */
+  .pt{border:1px solid var(--line);border-radius:8px;background:var(--panel);margin-bottom:12px}
+  .pt.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .pt > header{display:flex;gap:8px;align-items:baseline;padding:10px 12px;cursor:pointer}
+  .pt .code{font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
+  .pt .body{padding:0 12px 12px}
+  .score{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums}
+  .muted{color:var(--dim)}
+  .small{font-size:12.5px}
+  select,textarea{font:inherit;color:inherit;background:var(--panel);
+                  border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+  textarea{width:100%;min-height:90px;line-height:1.6;resize:vertical}
+  .changed{color:var(--warn);font-weight:600}
+  .anchors{display:grid;gap:4px;margin:8px 0}
+  .anchor{display:flex;gap:8px;font-size:12.5px;padding:3px 6px;border-radius:5px}
+  .anchor.here{background:var(--hit)}
+  .anchor b{flex:0 0 auto}
+  .chainrow{display:flex;gap:10px;font-size:12.5px;align-items:center;padding:3px 0}
+  .dot{width:8px;height:8px;border-radius:99px;flex:0 0 auto}
+  .r1{background:var(--r1)} .r2{background:var(--r2)}
+  .chip{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);
+        border-radius:4px;padding:0 4px;cursor:pointer}
+  .chip.on{background:var(--accent);color:#fff;border-color:transparent}
+
+  /* 切换条 */
+  .switcher{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;
+    display:flex;align-items:center;gap:2px;background:#111;color:#fff;border-radius:99px;
+    padding:5px 6px;box-shadow:0 6px 24px #0005;font-size:13px}
+  .switcher button{background:transparent;border:0;color:#fff;padding:4px 10px;border-radius:99px}
+  .switcher button:hover{background:#ffffff22}
+  .switcher .label{padding:0 10px;white-space:nowrap}
+
+  /* ---- A：三栏并置 ---- */
+  .A{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr) minmax(0,.95fr);
+     gap:0;height:calc(100vh - 49px);padding-right:34px}
+  .notice{grid-column:1/-1;padding:6px 14px;background:var(--warnbg);color:var(--warn);font-size:12.5px}
+  .A > section{overflow:auto;padding:14px 16px;border-right:1px solid var(--line)}
+  .A > section:last-child{border-right:0}
+  .colhead{position:sticky;top:-14px;background:var(--bg);padding:6px 0 10px;margin:-14px 0 4px;
+           display:flex;align-items:baseline;gap:8px;z-index:2}
+
+  /* ---- 右侧提交切换栏：收起是一条，hover 展开 ---- */
+  .rail{position:fixed;right:0;top:49px;bottom:0;z-index:30;display:flex;align-items:stretch}
+  .rail .spine{width:34px;background:var(--panel);border-left:1px solid var(--line);
+    display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0}
+  .rail .spine .vlab{writing-mode:vertical-rl;font-size:11px;color:var(--dim);letter-spacing:.12em;
+    margin-bottom:4px;user-select:none}
+  .pip{width:10px;height:10px;border-radius:99px;border:1px solid var(--line);flex:0 0 auto}
+  .pip.now{outline:2px solid var(--accent);outline-offset:1px}
+  .pip.todo{background:var(--accent)}          /* 待审核 */
+  .pip.doing{background:var(--dim)}            /* 进行中 */
+  .pip.done{background:transparent}            /* 已定稿 */
+  .pip.bad{background:var(--warn)}             /* 有异常 */
+  .rail .panel{width:0;overflow:hidden;transition:width .14s ease;background:var(--panel);
+    border-left:1px solid var(--line);box-shadow:-8px 0 24px #0000000f}
+  .rail:hover .panel, .rail.pin .panel{width:286px}
+  .rail .panel .inner{width:286px;height:100%;overflow:auto;padding:10px 12px}
+  .subrow{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:6px;cursor:pointer}
+  .subrow:hover{background:#0000000a}
+  @media (prefers-color-scheme: dark){ .subrow:hover{background:#ffffff0d} }
+  .subrow.now{background:#1f6feb14;box-shadow:inset 2px 0 0 var(--accent)}
+  .subrow .idc{font:12.5px ui-monospace,Menlo,monospace}
+  .subrow .st{font-size:11.5px;color:var(--dim)}
+  .subrow .sc{margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px}
+  .flagline{font-size:11px;color:var(--warn)}
+
+  /* ---- B：逐个观测点过 ---- */
+  .B{max-width:1180px;margin:0 auto;padding:18px}
+  .steps{display:flex;gap:8px;margin-bottom:16px;flex-wrap:wrap}
+  .step{flex:1;min-width:180px;border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+        background:var(--panel);text-align:left}
+  .step.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+  .step .t{font-size:12.5px;color:var(--dim)}
+  .Bmain{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+  .card{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:14px}
+  details.full{margin-top:16px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+  details.full > summary{padding:10px 14px;cursor:pointer;user-select:none}
+  details.full > div{padding:0 14px 14px;max-height:60vh;overflow:auto}
+
+  /* ---- C：原文为主体 + 边距批注 ---- */
+  .C{max-width:1240px;margin:0 auto;padding:18px;display:grid;
+     grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}
+  .doc .unit{padding:5px 10px}
+  .marks{display:flex;gap:3px;flex:0 0 74px;justify-content:flex-end;padding-top:3px}
+  .mark{font:10.5px/1.5 ui-monospace,Menlo,monospace;border-radius:4px;padding:1px 4px;
+        border:1px solid var(--hitline);background:var(--hit);color:var(--ink);cursor:pointer}
+  .mark.ghost{opacity:.28}
+  .side{position:sticky;top:66px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div class="switcher">
+  <button onclick="cycle(-1)">←</button>
+  <span class="label" id="vlabel"></span>
+  <button onclick="cycle(1)">→</button>
+</div>
+
+<script src="./data.js"></script>
+<script>
+// ─────────────────────────── 通用状态与工具 ───────────────────────────
+const D = window.DATA;
+const POINTS = D.rubric.points;
+const RANKS = (() => { const a=[]; for(let r=D.rubric.scale.max;r>=D.rubric.scale.min;r--) a.push(r); return a; })();
+const unitById = new Map(D.units.map(u => [u.id, u]));
+
+// 改判：只在内存里。{ [code]: {score, feedback, unit_ids} }
+const OV = {};
+const machine = c => D.feedback.dimensions[c];
+const cur = c => ({
+  score:    OV[c]?.score    ?? machine(c).final_score,
+  feedback: OV[c]?.feedback ?? machine(c).feedback,
+  unit_ids: OV[c]?.unit_ids ?? machine(c).unit_ids,
+});
+const touched = (c,k) => OV[c] && OV[c][k] !== undefined && OV[c][k] !== machine(c)[k];
+// 改了分但没改评语 → 评语很可能还写着旧分数（02 定的告警）
+const staleFeedback = c => touched(c,'score') && !touched(c,'feedback');
+
+// 汇总分：按存活权重归一化，等同 src/policies/aggregation.py 的做法
+function dimScore(){
+  const w = Object.fromEntries(POINTS.map(p=>[p.code,p.weight]));
+  let tw=0, acc=0;
+  for(const p of POINTS){ tw += w[p.code]; acc += w[p.code]*cur(p.code).score; }
+  return (acc/tw);
+}
+const anyOverride = () => POINTS.some(p => ['score','feedback','unit_ids'].some(k=>touched(p.code,k)));
+
+// 双链
+const chainOf = (code, rater) => D.chains.find(c => c.code===code && c.rater_id===rater);
+const decisionOf = code => D.final_decisions.find(d => d.code===code);
+
+// 视图状态
+let V = new URLSearchParams(location.search).get('variant') || 'A';
+let activeCode = POINTS[0].code;
+let activeUnit = null;          // 点了哪个单元（反查引用）
+let showChain = null;           // 'rater_1' | 'rater_2' | null —— 看哪条链的证据
+
+function evidenceIds(code){
+  if (showChain) { const ch = chainOf(code, showChain); return new Set(ch ? ch.evidence_unit_ids : []); }
+  return new Set(cur(code).unit_ids);
+}
+function citedBy(unitId){           // 哪些观测点引用了这个单元
+  return POINTS.filter(p => new Set(cur(p.code).unit_ids).has(unitId)).map(p=>p.code);
+}
+function toggleEvidence(code, unitId){
+  const s = new Set(cur(code).unit_ids);
+  s.has(unitId) ? s.delete(unitId) : s.add(unitId);
+  OV[code] = {...(OV[code]||{}), unit_ids:[...s].sort((a,b)=>a-b)};
+  render();
+}
+function setScore(code, v){ OV[code] = {...(OV[code]||{}), score:Number(v)}; render(); }
+function setFeedback(code, v){ OV[code] = {...(OV[code]||{}), feedback:v}; }
+
+const esc = s => String(s).replace(/[&<>]/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[m]));
+const txt = u => esc(u.markdown.replace(/\s+$/,'')) || '<span class="muted">（空）</span>';
+
+// ─────────────────────────── 共用片段 ───────────────────────────
+function topBar(){
+  const st = anyOverride() ? '<span class="badge warn">草稿 · 有未定稿的改判</span>'
+                           : '<span class="badge">待审核</span>';
+  return `<div class="top">
+    <span class="who">${typeof curSub === 'string' ? curSub : D.submission}</span>
+    <span class="crumb">${D.task} / ${D.rubric.dim_name}</span>
+    ${st}
+    <span class="badge">一致 ${D.final_decisions.filter(d=>d.source==='consensus').length}/${POINTS.length}</span>
+    <span class="badge" title="${D.trace.run_id}">二级指标分 <b>${dimScore().toFixed(2)}</b>${anyOverride()?' · 已含改判':''}</span>
+    <span class="grow"></span>
+    <button class="btn">上一份</button><button class="btn">下一份</button>
+    <button class="btn primary">定稿</button>
+  </div>`;
+}
+function anchorList(p, score){
+  return `<div class="anchors">` + RANKS.map(r =>
+    `<div class="anchor ${r===score?'here':''}"><b>${r} ${D.rubric.scale.levels[r]}</b><span>${esc(p.anchors[r])}</span></div>`
+  ).join('') + `</div>`;
+}
+function chainCompare(code){
+  const d = decisionOf(code);
+  const rows = ['rater_1','rater_2'].map(r=>{
+    const ch = chainOf(code,r); if(!ch) return '';
+    const on = showChain===r ? 'on' : '';
+    return `<div class="chainrow">
+      <span class="dot ${r==='rater_1'?'r1':'r2'}"></span>
+      <span class="muted">${r==='rater_1'?'评委一':'评委二'}</span>
+      <b>${ch.score}</b>
+      <span class="muted small">选段 ${ch.selected_unit_ids.length} → 取证 ${ch.evidence_unit_ids.length}</span>
+      <span class="chip ${on}" onclick="showChain=(showChain==='${r}'?null:'${r}');render()">看它的证据</span>
+    </div>`;
+  }).join('');
+  // consensus 不等于「双链一致」：reconcile.py:70 在未触发仲裁时直接取评委一的分。
+  // 两链分数不同却标「一致」会误导教师，所以据实说。
+  const a = chainOf(code,'rater_1'), b = chainOf(code,'rater_2');
+  const agreed = a && b && a.score === b.score;
+  const how = d.source === 'adjudicated' ? '经仲裁'
+            : agreed ? '双链同分'
+            : '<span class="changed">未达仲裁阈值 · 采信评委一</span>';
+  return `${rows}<div class="small muted" style="margin-top:6px">最终 <b>${d.final_score}</b> · ${how}</div>`;
+}
+function scoreEditor(code){
+  const c = cur(code), m = machine(code);
+  return `<label class="small muted">分数 </label>
+    <select onchange="setScore('${code}',this.value)">
+      ${RANKS.map(r=>`<option value="${r}" ${r===c.score?'selected':''}>${r} ${D.rubric.scale.levels[r]}</option>`).join('')}
+    </select>
+    ${touched(code,'score')?`<span class="changed small"> 原判 ${m.final_score} → ${c.score}</span>`:''}`;
+}
+function feedbackEditor(code){
+  const c = cur(code);
+  return `${staleFeedback(code)?`<div class="badge warn small" style="margin:6px 0 4px">
+      评语与新分数不一致——正文里写着原来的分数，请改</div>`:''}
+    <textarea onchange="setFeedback('${code}',this.value)">${esc(c.feedback)}</textarea>`;
+}
+
+// ─────────── 右侧提交切换栏（贴边收起，hover 展开，点击切换）───────────
+let curSub = D.submission;
+let railPinned = false;
+const PIP = s => s==='待审核' ? 'todo' : s==='已定稿' ? 'done' : 'doing';
+
+function submissionRail(){
+  const subs = D.submissions;
+  const pips = subs.map(s=>{
+    const cls = s.flags.length ? 'bad' : PIP(s.state);
+    return `<span class="pip ${cls} ${s.id===curSub?'now':''}" title="${s.id} · ${s.state}"></span>`;
+  }).join('');
+  const rows = subs.map(s=>`
+    <div class="subrow ${s.id===curSub?'now':''}" onclick="curSub='${s.id}';activeUnit=null;render()">
+      <span class="pip ${s.flags.length?'bad':PIP(s.state)}"></span>
+      <span>
+        <span class="idc">${s.id}</span>
+        <div class="st">${s.state}${s.prog?' '+s.prog:''}</div>
+        ${s.flags.map(f=>`<div class="flagline">${f}</div>`).join('')}
+      </span>
+      <span class="sc">${s.score==null?'<span class="muted">—</span>':s.score.toFixed(1)}</span>
+    </div>`).join('');
+  return `<div class="rail ${railPinned?'pin':''}">
+    <div class="spine">
+      <span class="vlab" style="cursor:pointer" onclick="railPinned=!railPinned;render()">本任务 ${subs.length} 份</span>
+      ${pips}
+    </div>
+    <div class="panel"><div class="inner">
+      <div class="small muted" style="display:flex;align-items:center;gap:6px;margin-bottom:6px">
+        <span>仅看待审核</span><input type="checkbox">
+        <span class="grow"></span>
+        <span class="chip" onclick="railPinned=!railPinned;render()">${railPinned?'取消常驻':'常驻'}</span>
+      </div>
+      ${rows}
+    </div></div>
+  </div>`;
+}
+
+// ─────────────────────────── 变体 A：三栏并置 ───────────────────────────
+function VariantA(){
+  const ev = evidenceIds(activeCode);
+  const doc = D.units.map(u=>{
+    const cls = ev.has(u.id) ? 'ev' : (activeUnit===u.id ? 'sel' : '');
+    return `<div class="unit ${cls}" id="u${u.id}">
+      <span class="uid" onclick="activeUnit=${u.id};render()">${u.id}</span>
+      <span class="utext">${txt(u)}</span>
+    </div>`;
+  }).join('');
+
+  const pts = POINTS.map(p=>{
+    const on = p.code===activeCode, c = cur(p.code);
+    return `<div class="pt ${on?'on':''}">
+      <header onclick="activeCode='${p.code}';showChain=null;render()">
+        <span class="code">${p.code}</span><h4>${p.name}</h4>
+        <span class="grow"></span><span class="muted small">权重 ${p.weight}</span>
+        <span class="score">${c.score}</span>
+      </header>
+      ${on?`<div class="body">
+        ${anchorList(p, c.score)}
+        <div>${scoreEditor(p.code)}</div>
+        ${feedbackEditor(p.code)}
+        <div class="small muted" style="margin-top:8px">
+          证据 ${c.unit_ids.length} 条${touched(p.code,'unit_ids')?'<span class="changed">（已改）</span>':''}：
+          ${c.unit_ids.map(i=>`<span class="chip" onclick="activeUnit=${i};document.getElementById('u${i}').scrollIntoView({block:'center'})">${i}</span>`).join(' ')}
+        </div>
+      </div>`:''}
+    </div>`;
+  }).join('');
+
+  const side = (()=> {
+    if(activeUnit!=null){
+      const u = unitById.get(activeUnit), by = citedBy(activeUnit);
+      return `<h4>单元 ${u.id}<span class="utype" style="margin-left:6px">${u.type}</span></h4>
+        <div class="small muted">${u.source_file} · 第 ${u.page+1} 页</div>
+        <div class="card" style="margin:10px 0;white-space:pre-wrap">${txt(u)}</div>
+        <div class="small">被引用于：${by.length?by.map(c=>`<span class="chip" onclick="activeCode='${c}';render()">${c}</span>`).join(' '):'<span class="muted">无</span>'}</div>
+        <div style="margin-top:10px">${POINTS.map(p=>`<button class="btn small" onclick="toggleEvidence('${p.code}',${u.id})">
+          ${new Set(cur(p.code).unit_ids).has(u.id)?'从':'加入'} ${p.code} ${new Set(cur(p.code).unit_ids).has(u.id)?'移出':''}</button>`).join(' ')}</div>`;
+    }
+    return `<h4>双链对照 · ${activeCode}</h4>${chainCompare(activeCode)}
+      <div class="small muted" style="margin-top:12px">${esc(chainOf(activeCode,'rater_1').rationale)}</div>`;
+  })();
+
+  const notice = curSub === D.submission ? '' :
+    `<div class="notice">PROTOTYPE：${curSub} 没有新格式产物，下面仍是 ${D.submission} 的真实数据——这里只演示切换交互。</div>`;
+
+  return topBar() + submissionRail() + `<div class="A">
+    ${notice}
+    <section><div class="colhead"><h4>学生原文</h4><span class="muted small">${D.units.length} 个单元 · ${D.provenance.source_files[0]}</span></div>${doc}</section>
+    <section><div class="colhead"><h4>观测点</h4><span class="muted small">点标题切换</span></div>${pts}</section>
+    <section><div class="colhead"><h4>${activeUnit!=null?'单元详情':'双链与仲裁'}</h4>
+      ${activeUnit!=null?`<span class="chip" onclick="activeUnit=null;render()">返回双链</span>`:''}</div>${side}</section>
+  </div>`;
+}
+
+// ─────────────────────────── 变体 B：逐个观测点过 ───────────────────────────
+function VariantB(){
+  const p = POINTS.find(x=>x.code===activeCode), c = cur(activeCode);
+  const ev = evidenceIds(activeCode);
+  const evUnits = D.units.filter(u=>ev.has(u.id));
+
+  const steps = POINTS.map(x=>{
+    const done = ['score','feedback','unit_ids'].some(k=>touched(x.code,k));
+    return `<button class="step ${x.code===activeCode?'on':''}" onclick="activeCode='${x.code}';showChain=null;render()">
+      <div class="t">${x.code} · 权重 ${x.weight} ${done?'<span class="changed">已改</span>':''}</div>
+      <div><b>${x.name}</b></div>
+      <div class="t">当前 <b style="font-size:16px">${cur(x.code).score}</b> ${decisionOf(x.code).source==='adjudicated'?'· 经仲裁':''}</div>
+    </button>`;
+  }).join('');
+
+  return topBar() + `<div class="B">
+    <div class="steps">${steps}</div>
+    <div class="Bmain">
+      <div class="card">
+        <h4>这个观测点的证据 <span class="muted small">${evUnits.length} 条${showChain?` · 正在看${showChain==='rater_1'?'评委一':'评委二'}的取证`:''}</span></h4>
+        <div style="margin-top:8px">${evUnits.map(u=>`<div class="unit ev">
+          <span class="uid">${u.id}</span><span class="utext">${txt(u)}</span>
+          <button class="btn small" onclick="toggleEvidence('${activeCode}',${u.id})">移出</button>
+        </div>`).join('') || '<div class="muted small">没有证据</div>'}</div>
+      </div>
+      <div>
+        <div class="card">
+          <div class="small muted">${p.code} · ${D.rubric.dim_name}</div>
+          <h4 style="margin:2px 0 8px">${p.name}</h4>
+          ${anchorList(p, c.score)}
+          <div style="margin:10px 0">${scoreEditor(activeCode)}</div>
+          ${chainCompare(activeCode)}
+        </div>
+        <div class="card" style="margin-top:14px">
+          <h4>给学生的评语</h4>
+          ${feedbackEditor(activeCode)}
+        </div>
+      </div>
+    </div>
+    <details class="full">
+      <summary>展开学生原文全文（${D.units.length} 个单元）—— 从这里勾选单元加入证据</summary>
+      <div>${D.units.map(u=>`<div class="unit ${ev.has(u.id)?'ev':''}">
+        <span class="uid" onclick="toggleEvidence('${activeCode}',${u.id})" title="点编号加入/移出证据">${u.id}</span>
+        <span class="utext">${txt(u)}</span></div>`).join('')}</div>
+    </details>
+  </div>`;
+}
+
+// ─────────────────────────── 变体 C：原文为主体，观测点作批注 ───────────────────────────
+function VariantC(){
+  const doc = D.units.map(u=>{
+    const by = citedBy(u.id);
+    const marks = POINTS.map(p=>{
+      const has = new Set(cur(p.code).unit_ids).has(u.id);
+      return has ? `<span class="mark" onclick="activeCode='${p.code}';render()">${p.code}</span>` : '';
+    }).join('');
+    return `<div class="unit ${by.includes(activeCode)?'ev':''}" id="u${u.id}">
+      <span class="uid" onclick="toggleEvidence('${activeCode}',${u.id})" title="点编号：加入/移出当前观测点的证据">${u.id}</span>
+      <span class="utext">${txt(u)}</span>
+      <span class="marks">${marks}</span>
+    </div>`;
+  }).join('');
+
+  const p = POINTS.find(x=>x.code===activeCode), c = cur(activeCode);
+  return topBar() + `<div class="C">
+    <div class="doc">
+      <div class="colhead"><h4>${D.provenance.source_files[0]}</h4>
+        <span class="muted small">右侧色标＝该单元被哪些观测点引为证据</span></div>
+      ${doc}
+    </div>
+    <div class="side">
+      <div class="card">
+        <div class="small muted">正在看</div>
+        <select onchange="activeCode=this.value;render()" style="width:100%;margin:6px 0 10px">
+          ${POINTS.map(x=>`<option value="${x.code}" ${x.code===activeCode?'selected':''}>${x.code} ${x.name}</option>`).join('')}
+        </select>
+        <div class="score">${c.score}<span class="muted small" style="font-size:12px"> / ${D.rubric.scale.max}</span></div>
+        ${anchorList(p, c.score)}
+        <div>${scoreEditor(activeCode)}</div>
+        <div style="margin-top:10px">${chainCompare(activeCode)}</div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <h4 class="small">评语</h4>
+        ${feedbackEditor(activeCode)}
+      </div>
+      <div class="small muted" style="margin-top:10px">
+        证据 ${c.unit_ids.length} 条 · 点左侧编号增删
+      </div>
+    </div>
+  </div>`;
+}
+
+// ─────────────────────────── 切换与渲染 ───────────────────────────
+const VARIANTS = {
+  A: ['三栏并置：原文 | 观测点 | 双链', VariantA],
+  B: ['逐个观测点过完',                 VariantB],
+  C: ['原文为主体，评价作批注',         VariantC],
+};
+function render(){
+  document.getElementById('app').innerHTML = VARIANTS[V][1]();
+  document.getElementById('vlabel').textContent = `${V} — ${VARIANTS[V][0]}`;
+}
+function cycle(d){
+  const ks = Object.keys(VARIANTS);
+  V = ks[(ks.indexOf(V) + d + ks.length) % ks.length];
+  const q = new URLSearchParams(location.search); q.set('variant', V);
+  history.replaceState(null,'',location.pathname+'?'+q);
+  activeUnit = null; showChain = null; render();
+}
+addEventListener('keydown', e=>{
+  if(/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) return;
+  if(e.key==='ArrowLeft') cycle(-1);
+  if(e.key==='ArrowRight') cycle(1);
+});
+render();
+</script>
+</body>
+</html>

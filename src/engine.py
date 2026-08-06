@@ -45,9 +45,10 @@ from src.config.compiler import (
     list_task_dimension_ids,
     load_adjudication_policy,
     load_dimension_rubric,
+    load_task_guidance,
     prompt_path,
 )
-from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import RaterChainResult, ScoreSource
 from src.contracts.trace import RunTraceSummary, StageTrace
@@ -90,6 +91,7 @@ class Engine:
         active_task_id: str,
         configs_root: Path,
         policy: PolicySnapshot,
+        guidance: GuidanceSnapshot,
         templates: Dict[str, PromptTemplate],
         providers: Dict[str, BaseProvider],
         output_dir: Path = Path("artifacts"),
@@ -106,6 +108,7 @@ class Engine:
         self._active_task_id = active_task_id
         self._configs_root = Path(configs_root)
         self._policy = policy
+        self._guidance = guidance
         self._templates = templates
         self._providers: Dict[str, InstrumentedProvider] = {
             name: InstrumentedProvider(p) for name, p in providers.items()
@@ -139,6 +142,8 @@ class Engine:
             构造完成的 Engine。"""
         configs_root = Path(configs_root)
         policy = load_adjudication_policy(configs_root)
+        # 指引可缺省：没有 guidance.yaml 时是一份空快照，注入的就是空串。
+        guidance = load_task_guidance(configs_root, task_id)
 
         loader = PromptLoader()
         templates = {
@@ -162,6 +167,7 @@ class Engine:
             active_task_id=task_id,
             configs_root=configs_root,
             policy=policy,
+            guidance=guidance,
             templates=templates,
             providers=resolved_providers,
             output_dir=Path(output_dir),
@@ -188,14 +194,15 @@ class Engine:
         rubric: RubricSnapshot,
         provider: InstrumentedProvider,
         rater_id: str,
+        guidance: str,
     ) -> RaterChainResult:
         selected = rater.select(
             package, dimension, rubric, provider, self._templates["select"], rater_id,
-            rubric.indicator_description,
+            rubric.indicator_description, guidance,
         )
         evidence = rater.extract(
             package, selected, dimension, rubric, provider, self._templates["extraction"], rater_id,
-            rubric.indicator_description,
+            rubric.indicator_description, guidance,
         )
         dimension_score = rater.score(
             package, evidence, dimension, rubric, provider, self._templates["scoring"], rater_id,
@@ -215,13 +222,14 @@ class Engine:
         rubric: RubricSnapshot,
         rater_1: InstrumentedProvider,
         rater_2: InstrumentedProvider,
+        guidance: str,
     ) -> "tuple[RaterChainResult, RaterChainResult]":
         """一个观测点的双链评价（rater_1 + rater_2），跑在ThreadPoolExecutor 的 worker 线程里。
         异常原样向上抛出，由`_evaluate_one` 捕获并把这一个观测点标记失败。"""
 
         code = str(dimension["code"])
-        chain_a = self._run_rater_chain(package, code, dimension, rubric, rater_1, "rater_1")
-        chain_b = self._run_rater_chain(package, code, dimension, rubric, rater_2, "rater_2")
+        chain_a = self._run_rater_chain(package, code, dimension, rubric, rater_1, "rater_1", guidance)
+        chain_b = self._run_rater_chain(package, code, dimension, rubric, rater_2, "rater_2", guidance)
         return chain_a, chain_b
 
     def _drain_stage_traces(self) -> List[StageTrace]:
@@ -232,7 +240,11 @@ class Engine:
         return sorted(traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or ""))
 
     def _empty_evaluation(
-        self, dim_id: str, stage_traces: List[StageTrace], failed_codes: List[Dict[str, str]]
+        self,
+        dim_id: str,
+        stage_traces: List[StageTrace],
+        failed_codes: List[Dict[str, str]],
+        guidance_text: str,
     ) -> DimensionEvaluation:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
@@ -251,6 +263,8 @@ class Engine:
                 adjudicated_codes=[],
                 stage_traces=stage_traces,
                 failed_codes=failed_codes,
+                guidance=guidance_text,
+                guidance_fingerprint=self._guidance.fingerprint(dim_id),
             ),
         )
 
@@ -258,6 +272,8 @@ class Engine:
 
     def _evaluate_one(self, package: DataPackage, dim_id: str) -> DimensionEvaluation:
         rubric = self._rubric_for(dim_id)
+        # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
+        guidance_text = self._guidance.for_dim(dim_id)
 
         # 上一个二级指标若在 reconcile/feedback 阶段抛错退出，它的记录还留在 provider 里；丢掉，免得算到这个二级指标头上。
         self._drain_stage_traces()
@@ -286,7 +302,9 @@ class Engine:
         failed_codes: List[Dict[str, str]] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             future_to_code = {
-                executor.submit(self._run_dimension_chains, package, dimension, rubric, rater_1, rater_2): str(
+                executor.submit(
+                    self._run_dimension_chains, package, dimension, rubric, rater_1, rater_2, guidance_text
+                ): str(
                     dimension["code"]
                 )
                 for dimension in dimensions
@@ -303,7 +321,7 @@ class Engine:
 
 
         if not chains_a:
-            return self._empty_evaluation(dim_id, self._drain_stage_traces(), failed_codes)
+            return self._empty_evaluation(dim_id, self._drain_stage_traces(), failed_codes, guidance_text)
 
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
         # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目（带观测点 code），不需要在这里手工插桩。
@@ -328,6 +346,8 @@ class Engine:
             adjudicated_codes=adjudicated_codes,
             stage_traces=stage_traces,
             failed_codes=failed_codes,
+            guidance=guidance_text,
+            guidance_fingerprint=self._guidance.fingerprint(dim_id),
         )
 
         return DimensionEvaluation(

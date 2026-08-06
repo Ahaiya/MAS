@@ -57,6 +57,7 @@ def build_rater_select_prompt(
     scale_levels: Dict[int, str],
     template: PromptTemplate,
     indicator_description: str,
+    guidance: str,
     preview_bytes: int = 200,
 ) -> str:
     """
@@ -67,6 +68,7 @@ def build_rater_select_prompt(
         dimension_anchors : 仅当前 dimension 的 anchors [{rank, label, text}]。
         units             : 全部候选单元的预览 [{id, type, preview}]。
         indicator_description : 二级指标的完整解释（只给选段/取证看，见下）。
+        guidance          : 教师写给评委的评阅指引（同样只给选段/取证看）。
 
     Args:
         package      : 待选段的 DataPackage。
@@ -75,6 +77,9 @@ def build_rater_select_prompt(
         template     : 已加载的 select PromptTemplate。
         preview_bytes: 每个单元预览保留的 UTF-8 字节数。
         indicator_description : 二级指标的完整解释（只给选段/取证看）。
+        guidance     : 拼好的评阅指引全文（全局段 + 该 dim 条目），无指引传空串。
+                       必须永远传——模板用 StrictUndefined，漏了这个键会抛错，
+                       这是有意的：宁可炸，不要教师写了却静默没进 prompt。
 
     Returns:
         渲染好准备发送给 provider 的 prompt 字符串。"""
@@ -86,6 +91,7 @@ def build_rater_select_prompt(
         "dimension_name": dimension.get("name", dimension.get("code", "")),
         "dimension_anchors": _dimension_anchor_entries(dimension, scale_levels),
         "indicator_description": indicator_description,
+        "guidance": guidance,
         "units": units,
     }
     return render_template(template, context)
@@ -98,6 +104,7 @@ def build_rater_extraction_prompt(
     scale_levels: Dict[int, str],
     template: PromptTemplate,
     indicator_description: str,
+    guidance: str,
 ) -> str:
     """
     为 extract 阶段构建 prompt：给模型 select 阶段选中unit 的全文，要求返回其中
@@ -108,6 +115,7 @@ def build_rater_extraction_prompt(
         dimension_anchors : 仅当前 dimension 的 anchors [{rank, label, text}]。
         units             : 被选中单元的全文 [{id, type, markdown}]。
         indicator_description : 二级指标的完整解释（只给选段/取证看）。
+        guidance          : 拼好的评阅指引全文，无指引传空串（同 select，必须永远传）。
 
     Returns:
         渲染好准备发送给 provider 的 prompt 字符串。"""
@@ -115,6 +123,7 @@ def build_rater_extraction_prompt(
         "dimension_name": dimension.get("name", dimension.get("code", "")),
         "dimension_anchors": _dimension_anchor_entries(dimension, scale_levels),
         "indicator_description": indicator_description,
+        "guidance": guidance,
         "units": _units_by_ids(package, selected_unit_ids),
     }
     return render_template(template, context)

@@ -86,7 +86,13 @@ class RunTraceSummary:
             stage_traces: 每次 LLM 调用一条（stage/rater/code/llm_calls/tokens/ms），
                 total_tokens/total_ms 是其汇总。
             failed_codes: 评价失败被隔离的观测点，每条 {code, error}；
-                该维度未产出 FinalDecision，其余维度不受影响照常产出。"""
+                该维度未产出 FinalDecision，其余维度不受影响照常产出。
+            guidance: 注入该 dim 的评阅指引**全文**（全局段 + 该 dim 条目），无则空串。
+                存全文而不只存指纹：指纹只能说"变了"，答不了"当时写的是什么"，
+                而后者恰是教师调指引时唯一想对比的东西。教师不用 git，
+                configs/ 的历史对他们不存在，产物里不记就是真的丢了。
+            guidance_fingerprint: 上面那段全文的指纹，用于快速判两次跑是不是同一版；
+                无指引时为空串。"""
 
     run_id: str
     configs_ref: str
@@ -96,6 +102,8 @@ class RunTraceSummary:
     adjudicated_codes: List[str]
     stage_traces: List[StageTrace]
     failed_codes: List[Dict[str, str]] = field(default_factory=list)
+    guidance: str = ""
+    guidance_fingerprint: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -107,4 +115,6 @@ class RunTraceSummary:
             "adjudicated_codes": list(self.adjudicated_codes),
             "stage_traces": [st.to_dict() for st in self.stage_traces],
             "failed_codes": [dict(fc) for fc in self.failed_codes],
+            "guidance": self.guidance,
+            "guidance_fingerprint": self.guidance_fingerprint,
         }

@@ -9,6 +9,11 @@ prompt_template: |
   {{ indicator_description }}
   {% endif %}
 
+  {% if guidance %}
+  ## Teacher Guidance
+  {{ guidance }}
+  {% endif %}
+
   {% if dimension_anchors %}
   ## Rubric Anchors For This Observation Point
   {% for anchor in dimension_anchors %}

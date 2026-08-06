@@ -54,16 +54,21 @@ def select(
     template: PromptTemplate,
     rater_id: str,
     indicator_description: str,
+    guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
 ) -> List[int]:
     """看「unit_id + 每段前若干字节」选出与该观测点相关的unit_id（粗筛）。
 
-    模型幻觉出的编号会被静默过滤——这一步只是缩小候选范围，不是证据主张。"""
+    模型幻觉出的编号会被静默过滤——这一步只是缩小候选范围，不是证据主张。
+
+    `guidance` 是教师写的评阅指引（无则空串），与 `indicator_description` 并列：
+    都是「判相关性」的背景，都不进判档阶段。"""
     code = str(dimension["code"])
     prompt_text = build_rater_select_prompt(
         package, dimension, rubric.scale_levels, template,
         preview_bytes=preview_bytes,
         indicator_description=indicator_description,
+        guidance=guidance,
     )
     data = call_llm(
         provider,
@@ -89,14 +94,17 @@ def extract(
     template: PromptTemplate,
     rater_id: str,
     indicator_description: str,
+    guidance: str,
 ) -> List[int]:
     """选中unit 全文 → 证据，返回其中真正构成证据的unit_id。
 
-    只有 select 阶段展示过的unit 才在有效范围内；越界编号直接拒绝。"""
+    只有 select 阶段展示过的unit 才在有效范围内；越界编号直接拒绝。
+    `guidance` 同 select：教师的评阅指引，无则空串。"""
     code = str(dimension["code"])
     prompt_text = build_rater_extraction_prompt(
         package, selected_unit_ids, dimension, rubric.scale_levels, template,
         indicator_description=indicator_description,
+        guidance=guidance,
     )
     data = call_llm(
         provider,
@@ -164,6 +172,7 @@ def run_chain(
     extraction_template: PromptTemplate,
     scoring_template: PromptTemplate,
     rater_id: str,
+    guidance: str = "",
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
 ) -> RaterChainResult:
     """跑完一个 Rater 对一个观测点的完整链：select → extract → score。"""
@@ -177,10 +186,12 @@ def run_chain(
         package, dimension, rubric, provider, select_template, rater_id,
         preview_bytes=preview_bytes,
         indicator_description=rubric.indicator_description,
+        guidance=guidance,
     )
     evidence_unit_ids = extract(
         package, selected_unit_ids, dimension, rubric, provider, extraction_template, rater_id,
         indicator_description=rubric.indicator_description,
+        guidance=guidance,
     )
     dimension_score = score(package, evidence_unit_ids, dimension, rubric, provider, scoring_template, rater_id)
 

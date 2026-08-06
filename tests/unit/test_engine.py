@@ -693,3 +693,72 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
     assert "desc" in by_stage["select"]
     assert "desc" in by_stage["extract"]
     assert "desc" not in by_stage["score"]
+
+
+# ── 评阅指引（guidance）的端到端注入 ──────────────────────────────────────────
+
+
+def _write_guidance(configs_root: Path, body: str) -> None:
+    (configs_root / "tasks" / "testtask" / "guidance.yaml").write_text(body, encoding="utf-8")
+
+
+def test_guidance_reaches_both_chains_select_and_extract_but_not_score(configs_root: Path) -> None:
+    """指引对两个评委一视同仁——只注入一条链会让分歧不再只反映模型差异，
+    而仲裁触发规则（分差/同向漂移）是真花钱的。"""
+    _write_guidance(configs_root, 'overall: "留意误差分析这一节。"\n')
+    raters = {
+        "rater_1": _StageAwareProvider(score=3, name="r1"),
+        "rater_2": _StageAwareProvider(score=3, name="r2"),
+    }
+    engine = _engine(configs_root, rater_providers=raters)
+
+    engine.evaluate(_package(), dim="d1")
+
+    for provider in raters.values():
+        by_stage = {r.metadata.get("stage_name"): r.prompt for r in provider.requests}
+        assert "留意误差分析这一节。" in by_stage["select"]
+        assert "留意误差分析这一节。" in by_stage["extract"]
+        assert "留意误差分析这一节。" not in by_stage["score"]
+
+
+def test_by_dim_guidance_only_reaches_its_own_dim(configs_root: Path) -> None:
+    _write_guidance(configs_root, 'overall: "全局背景。"\nby_dim:\n  d2: "只给 d2 看的一句。"\n')
+    rater_1 = _StageAwareProvider(score=3, name="r1")
+    engine = _engine(
+        configs_root,
+        rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3, name="r2")},
+    )
+
+    engine.evaluate(_package(), dim="d1")
+
+    select_prompt = next(
+        r.prompt for r in rater_1.requests if r.metadata.get("stage_name") == "select"
+    )
+    assert "全局背景。" in select_prompt
+    assert "只给 d2 看的一句。" not in select_prompt
+
+
+def test_run_trace_records_the_guidance_text_and_fingerprint(configs_root: Path) -> None:
+    """教师不用 git，configs/ 的历史对他们不存在——产物里不记全文就是真的丢了。"""
+    _write_guidance(configs_root, 'overall: "留意误差分析这一节。"\n')
+    engine = _engine(configs_root)
+
+    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+
+    assert trace.guidance == "留意误差分析这一节。"
+    assert trace.guidance_fingerprint
+    assert trace.to_dict()["guidance"] == "留意误差分析这一节。"
+
+
+def test_no_guidance_file_leaves_prompts_and_trace_clean(configs_root: Path) -> None:
+    rater_1 = _StageAwareProvider(score=3, name="r1")
+    engine = _engine(
+        configs_root,
+        rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3, name="r2")},
+    )
+
+    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+
+    assert trace.guidance == ""
+    assert trace.guidance_fingerprint == ""
+    assert all("Teacher Guidance" not in r.prompt for r in rater_1.requests)

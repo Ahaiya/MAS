@@ -4,6 +4,7 @@
 仲裁策略在 `{root}/adjudication.yaml`
 提示词在 `{root}/prompts/{stage}.yaml`
 量规在`{root}/tasks/{task_id}/dimension/{dim_id}_rubric.yaml`
+评阅指引在 `{root}/tasks/{task_id}/guidance.yaml`（可缺省）
 任务由调用现场传入。
 
 """
@@ -17,7 +18,7 @@ import yaml
 
 from src.config.errors import ConfigCompileError
 from src.config.rubric_validation import validate_rubric
-from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
 
 # 提示词阶段名 = 文件名（`{configs_root}/prompts/{stage}.yaml`）。
 PROMPT_STAGES = ("select", "extraction", "scoring", "adjudication", "feedback")
@@ -85,6 +86,39 @@ def list_task_dimension_ids(configs_root: Path | str, task_id: str) -> list[str]
         raise ConfigCompileError(f"Task dimension directory not found: {dimension_dir}")
     suffix = "_rubric.yaml"
     return sorted(p.name[: -len(suffix)] for p in dimension_dir.glob(f"*{suffix}"))
+
+
+def load_task_guidance(configs_root: Path | str, task_id: str) -> GuidanceSnapshot:
+    """读 `{configs_root}/tasks/{task_id}/guidance.yaml` 建 GuidanceSnapshot。
+
+    **文件不存在返回空快照**——指引可缺省，这是它与量规的根本区别（量规缺失必须报错）。
+    `by_dim` 的键校验为该任务真实存在的 dim_id：写错了必须在加载时响，否则教师
+    以为写了、实际一个字都没进 prompt。"""
+
+    path = Path(configs_root) / "tasks" / task_id / "guidance.yaml"
+    if not path.exists():
+        return GuidanceSnapshot()
+
+    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict):
+        raise ConfigCompileError(f"{path} 的顶层不是映射：{type(data).__name__}")
+
+    by_dim_raw = data.get("by_dim") or {}
+    if not isinstance(by_dim_raw, dict):
+        raise ConfigCompileError(f"{path} 的 'by_dim' 不是映射：{type(by_dim_raw).__name__}")
+
+    known_dim_ids = set(list_task_dimension_ids(configs_root, task_id))
+    unknown = sorted(str(key) for key in by_dim_raw if str(key) not in known_dim_ids)
+    if unknown:
+        raise ConfigCompileError(
+            f"{path} 的 'by_dim' 里有任务 '{task_id}' 下不存在的二级指标："
+            f"{unknown}；可用的是 {sorted(known_dim_ids)}"
+        )
+
+    return GuidanceSnapshot(
+        overall=str(data.get("overall") or "").strip(),
+        by_dim={str(key): str(value or "").strip() for key, value in by_dim_raw.items()},
+    )
 
 
 def load_dimension_rubric(configs_root: Path | str, task_id: str, dim_id: str) -> RubricSnapshot:

@@ -391,20 +391,23 @@ def _render_stage_prompts(
     templates: Dict[str, PromptTemplate],
     chains: List[RaterChainResult],
     decision: FinalDecision,
+    guidance: str,
 ) -> Dict[str, str]:
     """按流水线顺序渲染五个阶段的 prompt，用的是各阶段真正调用的那个构造函数。
 
     chains[0] 决定 extract/score 看到的单元（该 Rater 上一步真实选出的编号）；
-    仲裁看两条链，反馈看最终决策——全部来自 rater_chains.json，无一处代填。"""
+    仲裁看两条链，反馈看最终决策——全部来自 rater_chains.json，无一处代填。
+    guidance 同理取自 run_trace.json 里记下的**当时那一版全文**，而不是现在的
+    guidance.yaml——教师改过指引之后，后者已经不是当时发出去的文本了。"""
     levels = rubric.scale_levels
     chain = chains[0]
     return {
         "select": build_rater_select_prompt(
-            package, dimension, levels, templates["select"], rubric.indicator_description
+            package, dimension, levels, templates["select"], rubric.indicator_description, guidance
         ),
         "extract": build_rater_extraction_prompt(
             package, chain.selected_unit_ids, dimension, levels, templates["extraction"],
-            rubric.indicator_description,
+            rubric.indicator_description, guidance,
         ),
         "score": build_rater_scoring_prompt(
             package, chain.evidence_unit_ids, dimension, levels, templates["scoring"]
@@ -489,8 +492,10 @@ def prompt_command(
     if not decisions:
         raise _exit_with_error(f"rater_chains.json 里没有观测点 '{target_code}' 的最终决策。")
 
+    # 老产物没有这个字段——那时还没有指引这回事，空串就是当时的实情。
+    run_trace = _read_json(dim_dir(output_dir, task_id, submission, dim) / "run_trace.json")
     prompts = _render_stage_prompts(
-        package, rubric, dimension, templates, chains, decisions[0]
+        package, rubric, dimension, templates, chains, decisions[0], str(run_trace.get("guidance", ""))
     )
     if stage is not None:
         if stage not in prompts:
