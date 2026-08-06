@@ -1,7 +1,7 @@
 # 后端·审核视图合成与 review 落盘
 
 Type: impl
-Status: open
+Status: closed
 Depends on: 13
 Spec: ../spec.md ｜ 决策: 02-review-contract.md, 01-information-architecture.md
 
