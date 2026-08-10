@@ -14,8 +14,12 @@ from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
 from workbench.envelope import ConflictError
-from workbench.jobs import IGNORED_DIRS, IGNORED_NAMES
 from workbench.paths import Workspace, validate_id
+
+# 不参与解析的垃圾文件。规则只此一份：上传落盘与后来送去解析都用它，
+# 两份写法迟早会分叉成「传上来了但永远不解析」。忽略要**可见**（调用方报数），不静默。
+IGNORED_NAMES = {".DS_Store", "Thumbs.db"}
+IGNORED_DIRS = {"__MACOSX"}
 
 
 def is_ignored(filename: str) -> bool:

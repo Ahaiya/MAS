@@ -18,24 +18,21 @@ from src.parse.pipeline import package_path, parse_submission
 from workbench.batch_runner import ItemRunner
 from workbench.envelope import NotFoundError
 from workbench.paths import Workspace
-
-# 界面上不参与解析的垃圾文件。忽略要**可见**（清单里显示忽略了几个），不静默。
-IGNORED_NAMES = {".DS_Store", "Thumbs.db"}
-IGNORED_DIRS = {"__MACOSX"}
+from workbench.uploads import is_ignored
 
 
 def source_files(workspace: Workspace, task: str, submission: str) -> List[Path]:
-    """一份提交里真正要送去解析的文件（排除垃圾文件与隐藏文件）。"""
+    """一份提交里真正要送去解析的文件。
+
+    垃圾文件与隐藏文件的判定复用上传那一份（`uploads.is_ignored`）——两处各写一份的话，
+    会出现「上传时留下了、解析时又不认」这种查不出来的差集。"""
     source = workspace.source_dir(task, submission)
     if not source.exists():
         return []
     return sorted(
         path
         for path in source.rglob("*")
-        if path.is_file()
-        and path.name not in IGNORED_NAMES
-        and not path.name.startswith(".")
-        and not any(part in IGNORED_DIRS for part in path.parts)
+        if path.is_file() and not is_ignored(str(path.relative_to(source)))
     )
 
 

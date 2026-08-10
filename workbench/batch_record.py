@@ -17,9 +17,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 # 条目状态。取消掉的排队条目记 skipped + 原因，不另造一个状态。
 ITEM_STATES = ("queued", "running", "done", "failed", "skipped")
-# 批次状态。interrupted = 进程重启时发现的半截批次（不自动续跑）；
-# canceled = 教师主动中止。两者对教师是不同的事，不能合并。
-BATCH_STATUSES = ("running", "done", "interrupted", "canceled")
+# 批次状态有四个：running / done / interrupted / canceled。
+# interrupted = 进程重启时发现的半截批次（不自动续跑）；canceled = 教师主动中止。
+# 两者对教师是不同的事，不能合并。
 
 
 def now() -> str:

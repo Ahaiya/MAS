@@ -12,7 +12,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -21,8 +20,8 @@ from src.config.compiler import list_task_dimension_ids, load_dimension_rubric
 from src.config.errors import ConfigCompileError
 from src.contracts.configuration import RubricSnapshot
 from src.fingerprints import rubric_fingerprint
-from src.policies.aggregation import aggregate_scores
 from workbench.paths import Workspace
+from workbench.review import effective_dim_score, read_json
 
 _log = logging.getLogger(__name__)
 
@@ -99,13 +98,16 @@ def _describe(
     failed_codes = 0
     stale_rubric: List[str] = []
     unreadable: List[str] = []
-    dim_scores: List[float] = []
+    # 读到的 feedback 留着：下面算分还要用它，别为同一个文件再读一遍磁盘
+    # （一次列表请求 = 提交数 × 二级指标数 次读，批次跑起来时这个接口在轮询）。
+    feedbacks: Dict[str, Dict[str, Any]] = {}
     for dim_id in dim_ids:
         dim_dir = workspace.dim_artifact_dir(task, submission, dim_id)
         feedback = _read_json(dim_dir / "feedback.json", unreadable, dim_id)
         if feedback is None:
             continue
         evaluated.append(dim_id)
+        feedbacks[dim_id] = feedback
         adjudicated = adjudicated or _has_adjudicated(feedback)
         trace = _read_json(dim_dir / "run_trace.json", unreadable, dim_id) or {}
         failed_codes += len(trace.get("failed_codes") or [])
@@ -115,14 +117,13 @@ def _describe(
 
     review = _read_json(workspace.review_file(task, submission), unreadable, "review") or {}
     review_dims = review.get("dims") or {}
+    dim_scores: List[float] = []
     for dim_id in evaluated:
-        feedback = _read_json(
-            workspace.dim_artifact_dir(task, submission, dim_id) / "feedback.json", [], dim_id
-        )
-        score = _effective_dim_score(feedback, rubrics.get(dim_id), review_dims.get(dim_id))
+        overrides = (review_dims.get(dim_id) or {}).get("overrides")
+        score = effective_dim_score(feedbacks[dim_id], rubrics.get(dim_id), overrides)
         if score is not None:
             dim_scores.append(score)
-    reviewed_dims = [d for d in (review.get("dims") or {}) if d in evaluated]
+    reviewed_dims = [d for d in review_dims if d in evaluated]
     stale_review = _stale_review_dims(workspace, task, submission, review, evaluated)
     status = _main_status(parsed, evaluated, dim_ids, review, reviewed_dims)
 
@@ -150,31 +151,6 @@ def _describe(
             "unreadable_artifacts": sorted(set(unreadable)),
         },
     }
-
-
-def _effective_dim_score(
-    feedback: Optional[Dict[str, Any]],
-    rubric: Optional[RubricSnapshot],
-    review_entry: Optional[Dict[str, Any]],
-) -> Optional[float]:
-    """一个二级指标的分：**用引擎的加权函数现算**，并叠上教师改判。
-
-    不读 `feedback.json` 里的 `primary_score`——那是改判之前的数。也绝不在这里
-    另写一份加权逻辑：加权是评分策略，属于引擎的知识。"""
-    if feedback is None or rubric is None:
-        return None
-    weights = {str(d["code"]): float(d["weight"]) for d in rubric.dimensions}
-    overrides = (review_entry or {}).get("overrides") or {}
-
-    scores: Dict[str, float] = {}
-    for code, entry in (feedback.get("dimensions") or {}).items():
-        if code not in weights:
-            continue  # 量规删掉的观测点：孤儿，不参与计算
-        override = overrides.get(code) or {}
-        raw = override["score"]["to"] if "score" in override else entry.get("final_score")
-        if raw is not None:
-            scores[code] = float(raw)
-    return aggregate_scores(scores, weights) if scores else None
 
 
 def _stale_review_dims(
@@ -237,16 +213,9 @@ def _has_adjudicated(feedback: Dict[str, Any]) -> bool:
 def _read_json(path: Path, unreadable: List[str], label: str) -> Optional[Dict[str, Any]]:
     """半截文件不该让整张列表打不开，但也不能装作它不存在——记一条日志、
     把 label 塞进 `unreadable`，界面照实说「这份产物读不出来」。"""
-    if not path.exists():
-        return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        _log.warning("产物 %s 不是合法 JSON，按缺失处理：%s", path, exc)
+        return read_json(path)
+    except ValueError as exc:  # JSONDecodeError 也是 ValueError
+        _log.warning("产物 %s 读不出来，按缺失处理：%s", path, exc)
         unreadable.append(label)
         return None
-    if not isinstance(data, dict):
-        _log.warning("产物 %s 的顶层不是对象，按缺失处理。", path)
-        unreadable.append(label)
-        return None
-    return data

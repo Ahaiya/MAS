@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.config.compiler import list_task_dimension_ids, load_dimension_rubric
+from src.contracts.configuration import RubricSnapshot
 from src.fingerprints import digest, rubric_fingerprint, score_fingerprint
 from src.policies.aggregation import aggregate_scores
 from workbench.batch_record import now
@@ -63,6 +64,49 @@ def package_fingerprint(workspace: Workspace, task: str, submission: str) -> str
     if not path.exists():
         return ""
     return digest(json.loads(path.read_text(encoding="utf-8")))
+
+
+# ── 现算分数 ─────────────────────────────────────────────────────────────────
+
+
+def effective_point_scores(
+    feedback: Dict[str, Any],
+    weights: Dict[str, float],
+    overrides: Dict[str, Any],
+) -> Dict[str, float]:
+    """各观测点的**有效分**：机器判叠上教师改判。
+
+    量规里已经没有的观测点（孤儿）不参与计算——它们的覆盖项保留、标记，但不算分。
+    审核详情与提交列表共用这一份，两处对同一份提交必须给出同一个分。"""
+    scores: Dict[str, float] = {}
+    for code, entry in (feedback.get("dimensions") or {}).items():
+        if code not in weights:
+            continue
+        override = overrides.get(code) or {}
+        raw = override["score"]["to"] if "score" in override else entry.get("final_score")
+        if raw is not None:
+            scores[code] = float(raw)
+    return scores
+
+
+def effective_dim_score(
+    feedback: Optional[Dict[str, Any]],
+    rubric: Optional[RubricSnapshot],
+    overrides: Optional[Dict[str, Any]],
+) -> Optional[float]:
+    """一个二级指标的分：**用引擎的加权函数现算**，并叠上教师改判。
+
+    不读 `feedback.json` 里的 `primary_score`——那是改判之前的数。也绝不在这里
+    另写一份加权逻辑：加权是评分策略，属于引擎的知识。"""
+    if feedback is None or rubric is None:
+        return None
+    weights = point_weights(rubric)
+    scores = effective_point_scores(feedback, weights, overrides or {})
+    return aggregate_scores(scores, weights) if scores else None
+
+
+def point_weights(rubric: RubricSnapshot) -> Dict[str, float]:
+    return {str(point["code"]): float(point["weight"]) for point in rubric.dimensions}
 
 
 # ── 保存草稿 ─────────────────────────────────────────────────────────────────
@@ -222,26 +266,16 @@ def _dim_view(
 ) -> Dict[str, Any]:
     feedback = artifacts["feedback"]
     trace = artifacts["trace"] or {}
-    machine = feedback.get("dimensions") or {}
 
     rubric = load_dimension_rubric(workspace.configs_root, task, dim)
-    weights = {str(d["code"]): float(d["weight"]) for d in rubric.dimensions}
+    weights = point_weights(rubric)
     overrides = (saved or {}).get("overrides") or {}
 
     # 量规删掉的观测点上的覆盖项：保留、标记、**不参与任何计算**。
     # 不静默丢弃——教师当时那条判断是真实发生过的信息。
     orphans = sorted(code for code in overrides if code not in weights)
 
-    effective: Dict[str, float] = {}
-    for code, entry in machine.items():
-        if code not in weights:
-            continue
-        override = overrides.get(code) or {}
-        effective[code] = float(
-            override.get("score", {}).get("to", entry.get("final_score"))
-            if "score" in override
-            else entry.get("final_score")
-        )
+    effective = effective_point_scores(feedback, weights, overrides)
 
     saved_fingerprint = (saved or {}).get("score_fingerprint")
     current_fingerprint = _current_score_fingerprint(feedback)
@@ -288,9 +322,9 @@ def _dim_artifacts(
 ) -> Dict[str, Any]:
     dim_dir = workspace.dim_artifact_dir(task, submission, dim)
     return {
-        "feedback": _read_json(dim_dir / "feedback.json"),
-        "chains": _read_json(dim_dir / "rater_chains.json"),
-        "trace": _read_json(dim_dir / "run_trace.json"),
+        "feedback": read_json(dim_dir / "feedback.json"),
+        "chains": read_json(dim_dir / "rater_chains.json"),
+        "trace": read_json(dim_dir / "run_trace.json"),
     }
 
 
@@ -302,8 +336,13 @@ def _missing_dims(workspace: Workspace, task: str, submission: str) -> List[str]
     ]
 
 
-def _read_json(path: Path) -> Optional[Dict[str, Any]]:
+def read_json(path: Path) -> Optional[Dict[str, Any]]:
+    """读一份 JSON 产物。不存在返回 None；**读不出来就抛** `ValueError`
+    （`JSONDecodeError` 也是 `ValueError`），由调用方决定是让它冒上去还是
+    当成缺失并记账——提交列表走后者（`submissions._read_json`）。"""
     if not path.exists():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    return data if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        raise ValueError(f"产物 {path} 的顶层不是对象。")
+    return data

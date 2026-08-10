@@ -177,6 +177,21 @@ def test_score_is_recomputed_with_the_engine_weights(
     assert view["dims"]["a1"]["has_overrides"] is True
 
 
+def test_list_and_detail_report_the_same_score(
+    client: TestClient, workspace: Workspace
+) -> None:
+    """列表与详情共用同一份现算逻辑——两处对同一份提交给出不同的分，教师无从判断信哪个。"""
+    _write_rubric(workspace)
+    _write_artifacts(workspace, {"A1-1": 3, "A1-2": 4})
+    _write_package(workspace)
+    _override(client, score=4)
+
+    detail = client.get("/api/tasks/t1/submissions/s1/evaluation").json()["data"]
+    rows = client.get("/api/tasks/t1/submissions").json()["data"]
+
+    assert rows[0]["score"] == round(detail["dims"]["a1"]["score"], 2)
+
+
 def test_review_json_does_not_store_the_aggregate(
     client: TestClient, workspace: Workspace
 ) -> None:
