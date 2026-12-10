@@ -2,8 +2,6 @@
 """MAS 命令行入口——单文件 CLI
 
 用法：
-  python scripts/cli.py parse a.pdf b.pptx --task experiment --submission 2025213223
-                                                                 # 解析一次提交的全部材料
   python scripts/cli.py eval --task experiment --submission 2025213223 --dim a4
                                                                  # 评单个二级指标
   python scripts/cli.py eval --task experiment --submission 2025213223
@@ -57,16 +55,13 @@ from src.engine_config import (
     load_runtime_config,
     validate_model_config,
 )
-from src.parse.config import ParseConfigError, load_parse_config, require_credentials
-from src.parse.docmind import DocMindError, sdk_caller
-from src.parse.pipeline import SubmissionParseError, package_path, parse_submission
 from src.providers.prompt_loader import PromptLoader, PromptTemplate
 
 load_dotenv()
 
 _DEFAULT_CONFIGS_ROOT = _PROJECT_ROOT / "configs"
 _DEFAULT_OUTPUT_DIR = _PROJECT_ROOT / "artifacts"
-# 解析结果是花钱买来的**输入**，与 artifacts/（觉得不对就整个删掉重跑的产出）分开放。
+# 数据包是评价的**输入**，与 artifacts/（觉得不对就整个删掉重跑的产出）分开放。
 _DEFAULT_PACKAGES_ROOT = _PROJECT_ROOT / "packages"
 
 app = typer.Typer(name="mas", help="MAS 评价引擎命令行入口。", add_completion=False)
@@ -80,8 +75,6 @@ app.add_typer(config_app, name="config")
 _USER_FIXABLE_ERRORS = (
     EngineConfigError,
     ConfigCompileError,
-    ParseConfigError,
-    DocMindError,
     FileNotFoundError,
     yaml.YAMLError,
     KeyError,
@@ -144,17 +137,16 @@ def _render_summary(results: Dict[str, DimensionEvaluation]) -> str:
     return "\n".join(lines)
 
 
-def _load_package(packages_root: Path, task: str, submission: str) -> DataPackage:
-    """按约定去 `packages/{task}/{submission}/package.json` 找包——不做引用解析。
+def _package_path(packages_root: Path, task: str, submission: str) -> Path:
+    """数据包的约定位置：`packages/{task}/{submission}/package.json`。"""
+    return Path(packages_root) / task / submission / "package.json"
 
-    包不存在就是「还没解析过」，报一行人话让人先跑 parse；不在这里顺手替他解析：
-    那会把网络/配额失败请回评价链路，还藏起「这一步要花钱」这个事实。"""
-    path = package_path(packages_root, task, submission)
+
+def _load_package(packages_root: Path, task: str, submission: str) -> DataPackage:
+    """按约定去 `packages/{task}/{submission}/package.json` 找包——不做引用解析。"""
+    path = _package_path(packages_root, task, submission)
     if not path.exists():
-        raise _exit_with_error(
-            f"找不到数据包：{path}。先解析这次提交："
-            f"`python scripts/cli.py parse <文件...> --task {task} --submission {submission}`"
-        )
+        raise _exit_with_error(f"找不到数据包：{path}。")
     return DataPackage.from_dict(json.loads(path.read_text(encoding="utf-8")))
 
 
@@ -178,7 +170,7 @@ def eval_command(
     ] = None,
     packages: Annotated[
         Path,
-        typer.Option("--packages", help="解析结果根目录（parse 的产出）。"),
+        typer.Option("--packages", help="数据包根目录。"),
     ] = _DEFAULT_PACKAGES_ROOT,
     output_dir: Annotated[
         Path,
@@ -203,74 +195,6 @@ def eval_command(
     # 一个分都没评出来时退非零：脚本/CI 才能发现这次"跑完了"其实什么都没产出。
     if all(not r.feedback_report["dimensions"] for r in results.values()):
         raise _exit_with_error("本次评价没有产出任何观测点分数——见上方各观测点失败原因。")
-
-
-# ── parse ────────────────────────────────────────────────────────────────────
-
-
-@app.command("parse")
-def parse_command(
-    files: Annotated[
-        List[Path],
-        typer.Argument(metavar="FILES...", help="这次提交的**全部**源文件（PDF/Word/PPT/图片…）。"),
-    ],
-    task: Annotated[
-        Optional[str],
-        typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
-    ] = None,
-    submission: Annotated[
-        Optional[str],
-        typer.Option("--submission", help="提交标识（学号），产出落在 packages/<task>/<submission>/。"),
-    ] = None,
-    configs: Annotated[
-        Path,
-        typer.Option("--configs", help="配置根目录（解析配置读 <configs>/parse.yaml）。"),
-    ] = _DEFAULT_CONFIGS_ROOT,
-    packages: Annotated[
-        Path,
-        typer.Option("--packages", help="解析结果根目录。"),
-    ] = _DEFAULT_PACKAGES_ROOT,
-    force: Annotated[
-        bool,
-        typer.Option("--force", help="已有解析原件也重新解析（会重新付费）。"),
-    ] = False,
-) -> None:
-    """解析一次提交的全部材料，产出 packages/{task}/{submission}/{raw/,package.json}。
-
-    一次提交的所有文件共享同一编号空间；**任一文件失败则整个提交失败**，不产出数据包"""
-    task_id = _require_task(configs, task)
-    if not submission:
-        raise _exit_with_error("必须用 --submission 指定这批材料属于哪份提交。")
-
-    missing = [str(f) for f in files if not Path(f).exists()]
-    if missing:
-        raise _exit_with_error(f"源文件不存在：{'、'.join(missing)}")
-
-    try:
-        parse_config = load_parse_config(configs / "parse.yaml")
-        credentials = require_credentials()  # 密钥缺失当场报错，不等到传完文件才失败
-        package = parse_submission(
-            files,
-            task=task_id,
-            submission=submission,
-            packages_root=packages,
-            config=parse_config,
-            call=sdk_caller(parse_config, credentials),
-            force=force,
-        )
-    except SubmissionParseError as exc:
-        raise _exit_with_error(str(exc)) from exc
-    except ValueError as exc:  # 同名文件等输入问题，改个文件名就能修
-        raise _exit_with_error(str(exc)) from exc
-    except _USER_FIXABLE_ERRORS as exc:
-        raise _exit_with_error(f"{type(exc).__name__}: {exc}") from exc
-
-    excluded = package.provenance["excluded_layouts"]
-    typer.echo(f"解析完成：{len(package.units)} 个单元，来自 {len(files)} 个文件。")
-    if excluded:
-        detail = "、".join(f"{name}×{count}" for name, count in sorted(excluded.items()))
-        typer.echo(f"已剔除的版面块（页眉页脚等，不产生单元）：{detail}")
-    typer.echo(f"数据包已写入：{package_path(packages, task_id, submission)}")
 
 
 # ── config validate ──────────────────────────────────────────────────────────
@@ -450,7 +374,7 @@ def prompt_command(
     ] = _DEFAULT_CONFIGS_ROOT,
     packages: Annotated[
         Path,
-        typer.Option("--packages", help="解析结果根目录，单元全文从这里读。"),
+        typer.Option("--packages", help="数据包根目录，单元全文从这里读。"),
     ] = _DEFAULT_PACKAGES_ROOT,
     output_dir: Annotated[
         Path,

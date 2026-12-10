@@ -5,8 +5,8 @@
 一份。纯 IO，无 LLM、无业务逻辑——内容组装在 agents/feedback.py 与 engine.py，本模块
 只管写盘。
 
-`package.json` **不在这里**：它是 parse 花钱买来的输入，住在
-`packages/{task}/{submission}/`（见 src/parse/pipeline.py）。往 artifacts/ 里再存
+`package.json` **不在这里**：它是评价的输入，住在 `packages/{task}/{submission}/`。
+往 artifacts/ 里再存
 一份运行时副本，只会让同一份包评 N 次就多出 N 份一模一样的文件。"""
 
 from __future__ import annotations

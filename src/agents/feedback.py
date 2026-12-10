@@ -18,7 +18,7 @@ from src.providers.prompt_loader import PromptTemplate
 
 
 def build_radar_data(decisions: Sequence[FinalDecision]) -> List[Dict[str, Any]]:
-    """雷达图数据：各观测点分数数组，按 code 排序，供前端渲染。"""
+    """雷达图数据：各观测点分数数组，按 code 排序，供下游渲染。"""
     return [
         {"code": d.code, "score": d.final_score}
         for d in sorted(decisions, key=lambda d: d.code)

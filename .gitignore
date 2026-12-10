@@ -25,9 +25,6 @@ htmlcov/
 # 构建产物（Python 打包用的那些）
 /dist/
 build/
-
-# 例外：frontend/dist/ **有意入库**——教师不装 node，`python scripts/service.py`
-# 直接就要能开界面。它标了 linguist-generated，diff 默认折叠。
 *.whl
 
 # IDE
@@ -39,19 +36,11 @@ build/
 .env.*
 !.env.example
 
-# Claude Code：本地个人配置与 worktree 不入库
-.claude/settings.local.json
-.claude/worktrees/
-
 # 学生材料：以学号命名的原始文本，隐私敏感，一律不入库
-# 必须锚定：不带斜杠的 data/ 会连 frontend/src/data/ 的源码一起吃掉。
 /data/
 
 # 评测运行产物
 /artifacts/
 
-# 解析结果（原件 + 数据包）：学生材料的完整内容，隐私敏感，一律不入库
+# 数据包：学生材料的完整内容，隐私敏感，一律不入库
 /packages/
-
-# 批次执行记录：本机跑批的运行日志，换台机器毫无意义
-/batches/

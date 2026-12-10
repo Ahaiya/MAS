@@ -4,7 +4,7 @@ Engine Facade：`Engine.from_configs(root, task_id).evaluate(package, dim)` 跑�
 流水线：rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback.
 同一 submission 下各观测点的双链评价用 ThreadPoolExecutor 并发跑（provider IO 密集，GIL 不碍事）
 上限 `max_workers` 从 model_config.yaml 的 runtime 段读取，默认 8。
-解析（parse）阶段发生在 Engine.evaluate() 之外，engine 只认「量规 + 数据包」，
+数据包由外部产生（发生在 Engine.evaluate() 之外），engine 只认「量规 + 数据包」，
 数据包从哪来不是它的关心范围。
 
 model_config.yaml 是模型/参数的唯一来源：`providers` 缺 rater_1/rater_2/feedback
@@ -139,9 +139,8 @@ class Engine:
                 model_config 构建的真实 provider，键为 "rater_1"/"rater_2"/
                 "rater_3"（可选）/"feedback"。
             output_dir: 产物落盘根目录，默认 "artifacts"。
-            max_workers: 覆盖 runtime 段里的观测点级并发上限。教师工作台的批量
-                评价传 1——那里的并发打平在（提交, 二级指标）这一层，两层相乘会
-                让「同时几路 LLM 调用」这个数字对不上教师看到的旋钮。
+            max_workers: 覆盖 runtime 段里的观测点级并发上限。外层自己做并发调度时
+                传 1，避免两层相乘让「同时几路 LLM 调用」失控。
 
         Returns:
             构造完成的 Engine。"""
@@ -256,7 +255,7 @@ class Engine:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
         `primary_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
-        两者对前端和教师是完全不同的意思，不能混。"""
+        两者对下游和教师是完全不同的意思，不能混。"""
         return DimensionEvaluation(
             dim_id=dim_id,
             feedback_report={"primary_score": None, "radar": [], "dimensions": {}},
@@ -380,12 +379,12 @@ class Engine:
         同一二级指标下各观测点的 rate 阶段并发执行，其余阶段串行。
 
         Args:
-            package: 解析好的 DataPackage（parse 阶段在此之外完成）。
+            package: DataPackage（由外部产生）。
             dim: 指定单个二级指标；缺省评当前任务下全部二级指标。
 
         写盘：feedback.json/rater_chains.json/run_trace.json 到每个评价过的
-        dim 层。package.json **不**在这里另存一份——它是 parse 落在
-        `packages/{task}/{submission}/` 的输入，同一份包评多次会存出多份
+        dim 层。package.json **不**在这里另存一份——它是输入，住在
+        `packages/{task}/{submission}/`，同一份包评多次会存出多份
         一模一样的副本。
 
         Returns:

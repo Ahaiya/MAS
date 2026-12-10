@@ -39,9 +39,9 @@ def aggregate_final_decisions(
 def aggregate_scores(scores: Mapping[str, float], weights: Mapping[str, float]) -> float:
     """加权平均的本体：吃 `{观测点 code: 分数}` 与 `{code: weight}`。
 
-        与 `aggregate_final_decisions` 的分工是「有没有 FinalDecision 对象」：
-        引擎手里有，web 侧（教师改判后的裸分）没有。**加权是评分策略，属于引擎的
-        知识**，所以这个入口放在这里而不是 web 侧——两边算出来必须是同一个数。
+        与 `aggregate_final_decisions` 的分工是「有没有 FinalDecision 对象」：引擎内部有，
+        从产物读回的裸分（如叠加人工改判后）没有。**加权是评分策略，属于引擎的
+        知识**，所以入口都放在这里——两边算出来必须是同一个数。
 
         归一化按**实际参与聚合的观测点**的权重和来（见上）。
 

@@ -1,20 +1,19 @@
 """
-datapackage schema，定义解析后的单元与数据包结构。
+datapackage schema，定义引擎输入：带编号的单元与数据包。
 
-Unit 是解析层（src/parse/）产出的最小可引用片段——**一个进白名单的版面块（layout）
-就是一个 Unit**，不做字符串拼接、不做句级细分。证据链（RaterChainResult/
-DimensionScore）以 unit_ids 引用它而非复述原文。
+Unit 是最小可引用片段——**一个版面块（layout）就是一个 Unit**，不做字符串
+拼接、不做句级细分。证据链（RaterChainResult/DimensionScore）以 unit_ids 引用它
+而非复述原文。
 
 DataPackage 是引擎的最小输入单元：量规 + DataPackage → 评价。引擎不关心数据包
-从哪来。
+从哪来（由外部的文档解析服务产出）。
 
 设计不变式：
 - Unit / DataPackage 均为冻结（不可变）dataclass。
 - Unit.id 全局唯一；跨多文件共享同一编号空间。
-- Unit.type 是解析服务的原值，本系统不维护取值表——哪些 type 进包由解析层的
-  白名单决定（src/parse/package.py），契约只存值。
-- DataPackage.provenance 记「这份包是怎么来的」：解析时间、源文件清单、解析
-  开关、各类型被剔除了多少。"""
+- Unit.type 是解析服务的原值，本系统不维护取值表，契约只存值。
+- DataPackage.provenance 记「这份包是怎么来的」（如解析时间、源文件清单），
+  引擎只透传不解读。"""
 
 from __future__ import annotations
 
@@ -72,7 +71,7 @@ class DataPackage:
     Attributes：
         package_id: `"{task}/{submission}"`。
         units: 全局连续编号的 Unit 列表。
-        provenance: 溯源信息——parsed_at / source_files / options / excluded_layouts。"""
+        provenance: 溯源信息（由产出方填写，引擎不解读）。"""
 
     package_id: str
     units: List[Unit]

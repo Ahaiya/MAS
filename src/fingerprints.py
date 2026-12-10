@@ -69,8 +69,8 @@ def rubric_fingerprint(rubric: "RubricSnapshot") -> str:
 def score_fingerprint(scores: Mapping[str, Tuple[int, str]]) -> str:
     """分数层指纹：`{观测点 code: (final_score, source)}`。
 
-    吃裸数据而不是 `FinalDecision`：web 侧从 `feedback.json` 读回来的就是裸数据，
-    让两边算的是同一个指纹，而不是各自维护一套。
+    吃裸数据而不是 `FinalDecision`：从 `feedback.json` 读回来的就是裸数据，
+    让引擎内外算的是同一个指纹，而不是各自维护一套。
 
     只盖分数与来源。评语与证据**不进**指纹：feedback provider 温度 0.1，评语几乎
     每跑必变，纳进来就退化成「重跑必失效」。source 要进——分没变但这次是仲裁出来的，

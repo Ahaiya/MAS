@@ -1,4 +1,0 @@
-# 前端构建产物入库是有意的（教师不装 node），但它不是人写的代码：
-# 标成 generated 让 diff 默认折叠、也不计进语言统计。
-frontend/dist/** linguist-generated=true -diff
-frontend/package-lock.json linguist-generated=true -diff

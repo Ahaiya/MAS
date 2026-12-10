@@ -1,5 +1,0 @@
-# 依赖装在本机，不入库
-node_modules/
-
-# 注意：**dist/ 是有意入库的**（教师不装 node，`python scripts/service.py` 直接就能开）。
-# 别把它加到这里来。

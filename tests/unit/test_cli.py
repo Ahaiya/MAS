@@ -272,14 +272,14 @@ def test_eval_拒绝不存在的任务(
 # ── eval：找不到包 ───────────────────────────────────────────────────────────
 
 
-def test_eval_找不到包时提示先跑_parse(
+def test_eval_找不到包时报错且不调引擎(
     configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
 ) -> None:
-    """包不存在 = 还没解析过。报人话，并且**不**顺手替他解析（那一步要花钱）。"""
+    """包不存在：报人话，不调引擎。"""
     result = _run_eval(packages_root, configs_root, submission="没解析过的人")
 
     assert result.exit_code == 1
-    assert "parse" in result.output
+    assert "找不到数据包" in result.output
     assert "没解析过的人" in result.output
     assert recorded["engine"].evaluate_calls == []
 
@@ -338,128 +338,6 @@ def test_eval_一个分都没评出来时退非零(
     assert result.exit_code == 1
     assert "全部观测点评价失败" in result.output
     assert "401 unauthorized" in result.output
-
-
-# ── parse ────────────────────────────────────────────────────────────────────
-
-
-@pytest.fixture
-def fake_docmind(monkeypatch: pytest.MonkeyPatch, configs_root: Path) -> Dict[str, Any]:
-    """注入假的「发起调用」函数——parse 的测试一律零网络、零密钥。"""
-    shutil.copy(_PROJECT_ROOT / "configs" / "parse.yaml", configs_root / "parse.yaml")
-    box: Dict[str, Any] = {"submitted": []}
-
-    def _call(op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        if op == "submit":
-            box["submitted"].append(payload["file_name"])
-            return {"id": f"job-{payload['file_name']}"}
-        if op == "status":
-            return {"Status": "success"}
-        return {
-            "layouts": [
-                {"index": 0, "type": "title", "markdownContent": "# 标题", "pageNum": 0},
-                {"index": 1, "type": "text", "markdownContent": "正文一句。", "pageNum": 0},
-                {"index": 2, "type": "foot", "markdownContent": "第 1 页", "pageNum": 0},
-            ]
-        }
-
-    monkeypatch.setattr(cli, "require_credentials", lambda: ("ak", "sk"))
-    monkeypatch.setattr(cli, "sdk_caller", lambda _config, _credentials: _call)
-    return box
-
-
-def _material(tmp_path: Path, name: str) -> Path:
-    path = tmp_path / name
-    path.write_bytes(b"x")
-    return path
-
-
-def test_parse_解析一次提交的全部文件(
-    configs_root: Path, tmp_path: Path, fake_docmind: Dict[str, Any]
-) -> None:
-    files = [_material(tmp_path, "报告.pdf"), _material(tmp_path, "答辩.pptx")]
-    packages = tmp_path / "packages"
-
-    result = runner.invoke(
-        cli.app,
-        ["parse", *[str(f) for f in files], "--configs", str(configs_root),
-         "--task", "testtask", "--submission", "2025213223", "--packages", str(packages)],
-    )
-
-    assert result.exit_code == 0, result.output
-    assert fake_docmind["submitted"] == ["报告.pdf", "答辩.pptx"]
-    package_json = packages / "testtask" / "2025213223" / "package.json"
-    assert package_json.exists()
-    package = DataPackage.from_dict(json.loads(package_json.read_text(encoding="utf-8")))
-    # 黑名单当前为空：foot 也进包（宁可多一个噪音单元，也不静默扔掉整段材料）。
-    assert [u.id for u in package.units] == [0, 1, 2, 3, 4, 5]
-    assert "第 1 页" in [u.markdown for u in package.units]
-
-
-def test_parse_必须给_submission(configs_root: Path, tmp_path: Path, fake_docmind: Dict[str, Any]) -> None:
-    result = runner.invoke(
-        cli.app,
-        ["parse", str(_material(tmp_path, "a.pdf")), "--configs", str(configs_root),
-         "--task", "testtask"],
-    )
-    assert result.exit_code == 1
-    assert "--submission" in result.output
-
-
-def test_parse_源文件不存在时报错(configs_root: Path, tmp_path: Path, fake_docmind: Dict[str, Any]) -> None:
-    result = runner.invoke(
-        cli.app,
-        ["parse", str(tmp_path / "没有这个.pdf"), "--configs", str(configs_root),
-         "--task", "testtask", "--submission", "s1"],
-    )
-    assert result.exit_code == 1
-    assert "没有这个.pdf" in result.output
-    assert fake_docmind["submitted"] == []
-
-
-def test_parse_解析失败时非零退出且不产出数据包(
-    configs_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_docmind: Dict[str, Any]
-) -> None:
-    """解析类错误打一行人话，不甩 traceback。"""
-
-    def _boom(op: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        if op == "submit":
-            return {"id": "job-1"}
-        return {"Status": "Fail", "message": "服务内部错误"}
-
-    monkeypatch.setattr(cli, "sdk_caller", lambda _config, _credentials: _boom)
-    packages = tmp_path / "packages"
-
-    result = runner.invoke(
-        cli.app,
-        ["parse", str(_material(tmp_path, "a.pdf")), "--configs", str(configs_root),
-         "--task", "testtask", "--submission", "s1", "--packages", str(packages)],
-    )
-
-    assert result.exit_code == 1
-    assert "a.pdf" in result.output and "服务内部错误" in result.output
-    assert "Traceback" not in result.output
-    assert not (packages / "testtask" / "s1" / "package.json").exists()
-
-
-def test_parse_之后_eval_能直接跑起来(
-    configs_root: Path, tmp_path: Path, fake_docmind: Dict[str, Any], recorded: Dict[str, Any]
-) -> None:
-    """两条命令串起来：parse 落包 → eval 按约定找到它。"""
-    packages = tmp_path / "packages"
-    parse_result = runner.invoke(
-        cli.app,
-        ["parse", str(_material(tmp_path, "a.pdf")), "--configs", str(configs_root),
-         "--task", "testtask", "--submission", "s1", "--packages", str(packages)],
-    )
-    assert parse_result.exit_code == 0, parse_result.output
-
-    eval_result = _run_eval(packages, configs_root, submission="s1")
-
-    assert eval_result.exit_code == 0, eval_result.output
-    package, _dim = recorded["engine"].evaluate_calls[0]
-    assert package.package_id == "testtask/s1"
-    assert [u.markdown for u in package.units] == ["# 标题", "正文一句。", "第 1 页"]
 
 
 # ── 打印 ──────────────────────────────────────────────────────────────────────
