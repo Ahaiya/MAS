@@ -1,6 +1,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from src.agents import feedback
 from src.agents.feedback import FeedbackInput
 from src.artifacts import (
@@ -153,3 +155,56 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     assert [unit_text_by_id[uid] for uid in consensus_entry["unit_ids"]] == ["text 0", "text 1"]
     assert [unit_text_by_id[uid] for uid in adjudicated_entry["unit_ids"]] == ["text 3"]
     assert on_disk_feedback["dim_score"] == 3.5
+
+
+def test_artifact_sink_writes_result_with_explicit_task_and_submission(tmp_path: Path) -> None:
+    from src.artifacts import ArtifactSink
+    from src.contracts.evaluation import DimEvaluation, EvaluationResult
+    from src.contracts.trace import RunTrace
+
+    dim_eval = DimEvaluation(
+        dim_id="D1",
+        feedback_report=FeedbackReport(dim_score=3.5, radar=[], points={}),
+        rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
+        run_trace=RunTrace(
+            run_id="run-123456789abc",
+            configs_ref="configs",
+            dim_id="D1",
+            total_tokens=10,
+            total_ms=12.0,
+            adjudicated_points=[],
+            stage_traces=[],
+        ),
+    )
+    result = EvaluationResult(package_id="other/pkg", rubric_id="r1", dims={"D1": dim_eval})
+    sink = ArtifactSink(tmp_path)
+
+    written_dirs = sink.write_result(result, task="experiment", submission="20250001")
+
+    assert sink.base_dir == tmp_path
+    assert written_dirs == [tmp_path / "experiment" / "20250001" / "D1"]
+    files = sorted(p.name for p in written_dirs[0].iterdir())
+    assert files == ["feedback.json", "rater_chains.json", "run_trace.json"]
+
+
+def test_atomic_write_preserves_existing_file_and_cleans_tmp_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    target = write_feedback_artifact(
+        tmp_path, "task1", "s1", "D1", FeedbackReport(dim_score=4.0, radar=[], points={})
+    )
+    original_text = target.read_text(encoding="utf-8")
+
+    def _boom(_src: object, _dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", _boom)
+    with pytest.raises(OSError, match="disk full"):
+        write_feedback_artifact(
+            tmp_path, "task1", "s1", "D1", FeedbackReport(dim_score=1.0, radar=[], points={})
+        )
+
+    assert target.read_text(encoding="utf-8") == original_text
+    assert [p.name for p in target.parent.iterdir()] == ["feedback.json"]

@@ -46,11 +46,7 @@ from src.agents.feedback import FeedbackInput
 from src.agents.rater import RaterInput, RaterTemplates
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.agents.tracing import CallTraceCollector
-from src.artifacts import (
-    write_feedback_artifact,
-    write_rater_chains_artifact,
-    write_run_trace_artifact,
-)
+from src.artifacts import ArtifactSink
 from src.config.compiler import (
     PROMPT_STAGES,
     load_adjudication_policy,
@@ -391,18 +387,7 @@ class Engine:
 
         # package_id 是 "{task}/{submission}"，产物目录只用后半段。
         submission = package.package_id.split("/")[-1]
-        for dim_id, evaluation in result.dims.items():
-            write_feedback_artifact(
-                binding.output_dir, binding.task_id, submission, dim_id, evaluation.feedback_report
-            )
-            write_rater_chains_artifact(
-                binding.output_dir,
-                binding.task_id,
-                submission,
-                dim_id,
-                evaluation.rater_chains_report,
-            )
-            write_run_trace_artifact(
-                binding.output_dir, binding.task_id, submission, dim_id, evaluation.run_trace
-            )
+        ArtifactSink(binding.output_dir).write_result(
+            result, task=binding.task_id, submission=submission
+        )
         return result.dims
