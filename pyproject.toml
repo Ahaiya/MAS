@@ -80,19 +80,44 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 
 [tool.mypy]
 python_version = "3.11"
-warn_return_any = true
-warn_unused_configs = true
-disallow_untyped_defs = true
-disallow_any_generics = true
-check_untyped_defs = true
-no_implicit_optional = true
-warn_redundant_casts = true
-warn_unused_ignores = true
-strict_equality = true
+files = ["src"]
+strict = true
+warn_unreachable = true
 
-[[tool.mypy.overrides]]
-module = "tests.*"
-disallow_untyped_defs = false
+[tool.importlinter]
+root_packages = ["src", "scripts"]
+
+[[tool.importlinter.contracts]]
+name = "分层：contracts ← policies ← agents ← engine ← cli"
+type = "layers"
+layers = [
+    "scripts.cli",
+    "src.engine",
+    "src.engine_config | src.artifacts",
+    "src.agents | src.config",
+    "src.policies | src.fingerprints",
+    "src.contracts",
+]
+
+[[tool.importlinter.contracts]]
+name = "providers 不知道任何领域概念"
+type = "forbidden"
+source_modules = ["src.providers"]
+forbidden_modules = [
+    "src.contracts",
+    "src.policies",
+    "src.fingerprints",
+    "src.agents",
+    "src.config",
+    "src.engine",
+    "src.engine_config",
+    "src.artifacts",
+]
+# 存量违规：这两个模块在重构阶段 1 换成 LangChain 时删除，届时去掉这里的豁免。
+ignore_imports = [
+    "src.providers.instrumented -> src.contracts.trace",
+    "src.providers.factory -> src.contracts.configuration",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -123,6 +148,7 @@ omit = [
 ]
 
 [tool.coverage.report]
+fail_under = 85
 exclude_lines = [
     "pragma: no cover",
     "def __repr__",
@@ -132,9 +158,11 @@ exclude_lines = [
 
 [dependency-groups]
 dev = [
+    "import-linter>=2.17",
     "mypy>=2.3.0",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "ruff>=0.16.0",
     "syrupy>=7.0.4",
+    "types-pyyaml>=6.0.12.20261206",
 ]

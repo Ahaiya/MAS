@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 
@@ -43,7 +43,10 @@ _RUNTIME_FIELDS = (
 )
 
 
-def _coerce(runtime: dict[str, Any], field: str, default: Any, caster: Callable[[Any], Any]) -> Any:
+_T = TypeVar("_T")
+
+
+def _coerce(runtime: dict[str, Any], field: str, default: Any, caster: Callable[[Any], _T]) -> _T:
     """按字段逐个转换，失败时报出**是哪个字段、值是什么**。
 
     整段 try 起来的写法只会吐一句 `invalid literal for int()`——不告诉人该改哪一行。"""

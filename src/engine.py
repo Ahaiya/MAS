@@ -41,13 +41,13 @@ from src.artifacts import (
 )
 from src.config.compiler import (
     PROMPT_STAGES,
-    ConfigCompileError,
     list_task_dimension_ids,
     load_adjudication_policy,
     load_dimension_rubric,
     load_task_guidance,
     prompt_path,
 )
+from src.config.errors import ConfigCompileError
 from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import RaterChainResult, ScoreSource

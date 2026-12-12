@@ -23,13 +23,15 @@ MAS 是一个量规化的评价引擎：输入「量规 + 数据包（DataPackag
 
 ```bash
 uv sync                                                # 安装依赖
-uv run pytest                                          # 测试
+uv run pytest                                          # 测试（含快照，覆盖率低于 85% 即失败）
 uv run ruff check . && uv run ruff format --check .    # lint 与格式
-uv run mypy src                                        # 类型检查
+uv run mypy src                                        # 类型检查（strict）
+uv run lint-imports                                    # 分层约束
 uv run scripts/cli.py config validate --task experiment
+uv run python -m tests.bench.bench_engine              # 性能基准，对照重构计划里的基线表
 ```
 
-提交前，上面四项检查必须全部通过。例外：重构计划阶段 0 整理完工具链之前，ruff 和 mypy 的存量问题不阻塞提交，但不得新增问题。
+提交前，前五项检查必须全部通过。快照需要有意更新时运行 `uv run pytest tests/snapshot --snapshot-update`，并在提交说明里写明影响。
 
 ## 编码规范
 
