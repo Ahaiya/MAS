@@ -28,6 +28,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 import yaml
 from dotenv import load_dotenv
+from langchain_core.prompts import ChatPromptTemplate
 
 from src.agents.prompt_builders import (
     build_adjudication_prompt,
@@ -55,7 +56,7 @@ from src.engine_config import (
     load_runtime_config,
     validate_model_config,
 )
-from src.providers.prompt_loader import PromptLoader, PromptTemplate
+from src.providers.prompt_loader import load_prompt
 
 load_dotenv()
 
@@ -213,13 +214,11 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
         f"OK  adjudication   : score_gap>{policy.score_gap_threshold} "
         f"drift>={policy.drift_min_dimensions}"
     )
-
-    loader = PromptLoader()
     for stage in PROMPT_STAGES:
         path = prompt_path(configs_root, stage)
         if not path.exists():
             raise ConfigCompileError(f"提示词文件不存在：{path}")
-        loader.load(path)  # 顺带校验 prompt yaml 的结构
+        load_prompt(path)  # 顺带校验 prompt yaml 的结构
         lines.append(f"OK  prompt         : {stage}")
 
     dim_ids = list_task_dimension_ids(configs_root, task_id)
@@ -315,7 +314,7 @@ def _render_stage_prompts(
     package: DataPackage,
     rubric: RubricSnapshot,
     dimension: dict[str, Any],
-    templates: dict[str, PromptTemplate],
+    templates: dict[str, ChatPromptTemplate],
     chains: list[RaterChainResult],
     decision: FinalDecision,
     guidance: str,
@@ -399,8 +398,7 @@ def prompt_command(
         raise _exit_with_error("必须用 --submission 指定看的是哪份提交。")
     try:
         rubric = load_dimension_rubric(configs, task_id, dim)
-        loader = PromptLoader()
-        templates = {s: loader.load(prompt_path(configs, s)) for s in PROMPT_STAGES}
+        templates = {s: load_prompt(prompt_path(configs, s)) for s in PROMPT_STAGES}
     except _USER_FIXABLE_ERRORS as exc:
         raise _exit_with_error(str(exc)) from exc
 

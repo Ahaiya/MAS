@@ -4,7 +4,7 @@ from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
 from src.providers.base import LLMResponse, TokenUsage
 from src.providers.fake import FakeProvider
-from src.providers.prompt_loader import PromptLoader
+from src.providers.prompt_loader import load_prompt
 
 _DIMENSIONS = [
     {
@@ -74,7 +74,7 @@ def _text_response(text: str) -> LLMResponse:
 
 
 def _feedback_template():
-    return PromptLoader().load("configs/prompts/feedback.yaml")
+    return load_prompt("configs/prompts/feedback.yaml")
 
 
 # ── build_radar_data ─────────────────────────────────────────────────────────

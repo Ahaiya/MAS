@@ -12,7 +12,7 @@ from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import FinalDecision, ScoreSource
 from src.providers.base import LLMResponse, TokenUsage
 from src.providers.fake import FakeProvider
-from src.providers.prompt_loader import PromptLoader
+from src.providers.prompt_loader import load_prompt
 
 
 def _package() -> DataPackage:
@@ -122,7 +122,7 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
             ),
         ]
     )
-    template = PromptLoader().load("configs/prompts/feedback.yaml")
+    template = load_prompt("configs/prompts/feedback.yaml")
 
     feedback_report = feedback.build_feedback_report(package, decisions, rubric, provider, template)
     write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", feedback_report)

@@ -11,6 +11,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
 from src.agents.prompt_builders import (
     build_rater_extraction_prompt,
@@ -21,7 +23,6 @@ from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
 from src.providers.base import BaseProvider
-from src.providers.prompt_loader import PromptTemplate
 
 _SELECT_OUTPUT_SCHEMA = {
     "type": "object",
@@ -52,7 +53,7 @@ def select(
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     rater_id: str,
     indicator_description: str,
     guidance: str,
@@ -82,7 +83,6 @@ def select(
         stage_name="select",
         code=code,
         rater_id=rater_id,
-        template=template,
     )
     candidate_ids = coerce_int_ids(data.get("selected_unit_ids"))
     valid_ids = {unit.id for unit in package.units}
@@ -95,7 +95,7 @@ def extract(
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     rater_id: str,
     indicator_description: str,
     guidance: str,
@@ -122,7 +122,6 @@ def extract(
         stage_name="extract",
         code=code,
         rater_id=rater_id,
-        template=template,
     )
     evidence_ids = coerce_int_ids(data.get("evidence_unit_ids"))
     reject_out_of_bounds(evidence_ids, set(selected_unit_ids), rater_id=rater_id, stage="extract")
@@ -135,7 +134,7 @@ def score(
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     rater_id: str,
 ) -> DimensionScore:
     """证据 + 锚点 → DimensionScore。
@@ -153,7 +152,6 @@ def score(
         stage_name="score",
         code=code,
         rater_id=rater_id,
-        template=template,
     )
 
     scale_min, scale_max = rubric.scale_min, rubric.scale_max
@@ -178,9 +176,9 @@ def run_chain(
     code: str,
     rubric: RubricSnapshot,
     provider: BaseProvider,
-    select_template: PromptTemplate,
-    extraction_template: PromptTemplate,
-    scoring_template: PromptTemplate,
+    select_template: ChatPromptTemplate,
+    extraction_template: ChatPromptTemplate,
+    scoring_template: ChatPromptTemplate,
     rater_id: str,
     guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,

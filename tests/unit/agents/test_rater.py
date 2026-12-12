@@ -4,7 +4,7 @@ from src.agents import rater
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.providers.fake import FakeProvider, fake_response
-from src.providers.prompt_loader import PromptLoader
+from src.providers.prompt_loader import load_prompt
 
 _INDICATOR = "二级指标的完整解释（供选段/取证判断相关性）"
 
@@ -39,11 +39,10 @@ def _package() -> DataPackage:
 
 
 def _templates():
-    loader = PromptLoader()
     return (
-        loader.load("configs/prompts/select.yaml"),
-        loader.load("configs/prompts/extraction.yaml"),
-        loader.load("configs/prompts/scoring.yaml"),
+        load_prompt("configs/prompts/select.yaml"),
+        load_prompt("configs/prompts/extraction.yaml"),
+        load_prompt("configs/prompts/scoring.yaml"),
     )
 
 

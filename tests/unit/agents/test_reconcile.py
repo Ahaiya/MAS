@@ -5,7 +5,7 @@ from src.contracts.configuration import PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult, ScoreSource
 from src.providers.fake import FakeProvider, fake_response
-from src.providers.prompt_loader import PromptLoader
+from src.providers.prompt_loader import load_prompt
 
 _DIMENSIONS = [
     {"code": f"A4-{i}", "name": f"dim{i}", "anchors": {r: f"level {r}" for r in range(1, 6)}}
@@ -52,7 +52,7 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
 
 
 def _adjudication_template():
-    return PromptLoader().load("configs/prompts/adjudication.yaml")
+    return load_prompt("configs/prompts/adjudication.yaml")
 
 
 # ── 一致：不触发 Rater3 ──────────────────────────────────────────────────────

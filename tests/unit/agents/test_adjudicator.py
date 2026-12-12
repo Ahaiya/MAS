@@ -5,7 +5,7 @@ from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult
 from src.providers.fake import FakeProvider, fake_response
-from src.providers.prompt_loader import PromptLoader
+from src.providers.prompt_loader import load_prompt
 
 _DIMENSION = {
     "code": "A4-1",
@@ -57,7 +57,7 @@ def _chain(
 
 
 def _template():
-    return PromptLoader().load("configs/prompts/adjudication.yaml")
+    return load_prompt("configs/prompts/adjudication.yaml")
 
 
 def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:

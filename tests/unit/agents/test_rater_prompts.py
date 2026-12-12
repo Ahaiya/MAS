@@ -1,5 +1,4 @@
 import pytest
-from jinja2 import UndefinedError
 
 from src.agents.prompt_builders import (
     build_adjudication_prompt,
@@ -10,7 +9,7 @@ from src.agents.prompt_builders import (
 )
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
-from src.providers.prompt_loader import PromptLoader, render_template
+from src.providers.prompt_loader import load_prompt, render_prompt
 
 _DIMENSION = {
     "code": "A4-1",
@@ -37,7 +36,7 @@ def _package() -> DataPackage:
 
 
 def test_select_prompt_shows_unit_id_and_truncated_preview() -> None:
-    template = PromptLoader().load("configs/prompts/select.yaml")
+    template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(
         _package(), _DIMENSION, _SCALE_LEVELS, template, "", "", preview_bytes=15
     )
@@ -50,7 +49,7 @@ def test_select_prompt_shows_unit_id_and_truncated_preview() -> None:
 
 
 def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
-    template = PromptLoader().load("configs/prompts/select.yaml")
+    template = load_prompt("configs/prompts/select.yaml")
     # 每个中文字符在 UTF-8 下占 3 字节；6 字节应恰好截到前 2 个字符
     prompt = build_rater_select_prompt(
         _package(), _DIMENSION, _SCALE_LEVELS, template, "", "", preview_bytes=6
@@ -61,14 +60,14 @@ def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
 
 
 def test_select_prompt_includes_dimension_anchors() -> None:
-    template = PromptLoader().load("configs/prompts/select.yaml")
+    template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(_package(), _DIMENSION, _SCALE_LEVELS, template, "", "")
 
     assert "能识别多类用户" in prompt
 
 
 def test_extraction_prompt_shows_full_text_of_selected_units_only() -> None:
-    template = PromptLoader().load("configs/prompts/extraction.yaml")
+    template = load_prompt("configs/prompts/extraction.yaml")
     prompt = build_rater_extraction_prompt(
         _package(), [0], _DIMENSION, _SCALE_LEVELS, template, "", ""
     )
@@ -78,7 +77,7 @@ def test_extraction_prompt_shows_full_text_of_selected_units_only() -> None:
 
 
 def test_scoring_prompt_shows_full_text_of_evidence_units_and_anchors() -> None:
-    template = PromptLoader().load("configs/prompts/scoring.yaml")
+    template = load_prompt("configs/prompts/scoring.yaml")
     prompt = build_rater_scoring_prompt(_package(), [1], _DIMENSION, _SCALE_LEVELS, template)
 
     assert _UNITS[1].markdown in prompt
@@ -93,7 +92,7 @@ def test_scoring_prompt_shows_full_text_of_evidence_units_and_anchors() -> None:
 
 
 def test_select_prompt_includes_indicator_description() -> None:
-    template = PromptLoader().load("configs/prompts/select.yaml")
+    template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(
         _package(),
         _DIMENSION,
@@ -107,7 +106,7 @@ def test_select_prompt_includes_indicator_description() -> None:
 
 
 def test_extraction_prompt_includes_indicator_description() -> None:
-    template = PromptLoader().load("configs/prompts/extraction.yaml")
+    template = load_prompt("configs/prompts/extraction.yaml")
     prompt = build_rater_extraction_prompt(
         _package(),
         [0],
@@ -122,14 +121,14 @@ def test_extraction_prompt_includes_indicator_description() -> None:
 
 
 def test_scoring_prompt_excludes_indicator_description() -> None:
-    template = PromptLoader().load("configs/prompts/scoring.yaml")
+    template = load_prompt("configs/prompts/scoring.yaml")
     prompt = build_rater_scoring_prompt(_package(), [1], _DIMENSION, _SCALE_LEVELS, template)
 
     assert _INDICATOR_DESCRIPTION not in prompt
 
 
 def test_adjudication_prompt_excludes_indicator_description() -> None:
-    template = PromptLoader().load("configs/prompts/adjudication.yaml")
+    template = load_prompt("configs/prompts/adjudication.yaml")
     prompt = build_adjudication_prompt(
         _package(), _DIMENSION, _SCALE_LEVELS, _chain("rater_1"), _chain("rater_2"), template
     )
@@ -138,7 +137,7 @@ def test_adjudication_prompt_excludes_indicator_description() -> None:
 
 
 def test_feedback_prompt_excludes_indicator_description() -> None:
-    template = PromptLoader().load("configs/prompts/feedback.yaml")
+    template = load_prompt("configs/prompts/feedback.yaml")
     prompt = build_feedback_prompt(_package(), _decision(), _DIMENSION, _SCALE_LEVELS, template)
 
     assert _INDICATOR_DESCRIPTION not in prompt
@@ -151,7 +150,7 @@ def test_feedback_prompt_excludes_indicator_description() -> None:
 
 
 def test_select_prompt_includes_guidance() -> None:
-    template = PromptLoader().load("configs/prompts/select.yaml")
+    template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(
         _package(), _DIMENSION, _SCALE_LEVELS, template, "", guidance=_GUIDANCE
     )
@@ -160,7 +159,7 @@ def test_select_prompt_includes_guidance() -> None:
 
 
 def test_extraction_prompt_includes_guidance() -> None:
-    template = PromptLoader().load("configs/prompts/extraction.yaml")
+    template = load_prompt("configs/prompts/extraction.yaml")
     prompt = build_rater_extraction_prompt(
         _package(), [0], _DIMENSION, _SCALE_LEVELS, template, "", guidance=_GUIDANCE
     )
@@ -170,15 +169,15 @@ def test_extraction_prompt_includes_guidance() -> None:
 
 def test_scoring_prompt_has_no_guidance_variable_at_all() -> None:
     """判档模板里根本没有这个变量，不是「传了空串」——没有指引可绕过的通道。"""
-    template = PromptLoader().load("configs/prompts/scoring.yaml")
+    template = load_prompt("configs/prompts/scoring.yaml")
 
-    assert "guidance" not in template.template_text
+    assert "guidance" not in template.input_variables
 
 
 @pytest.mark.parametrize("stage", ["select", "extraction"])
 def test_empty_guidance_leaves_no_dangling_heading(stage: str) -> None:
     """没有指引时不能渲染出一个空标题——教师看不到，但模型会当成一段空指令。"""
-    template = PromptLoader().load(f"configs/prompts/{stage}.yaml")
+    template = load_prompt(f"configs/prompts/{stage}.yaml")
     prompt = (
         build_rater_select_prompt(_package(), _DIMENSION, _SCALE_LEVELS, template, "", guidance="")
         if stage == "select"
@@ -192,12 +191,12 @@ def test_empty_guidance_leaves_no_dangling_heading(stage: str) -> None:
 
 @pytest.mark.parametrize("stage", ["select", "extraction"])
 def test_missing_guidance_key_raises_rather_than_rendering_silently(stage: str) -> None:
-    """StrictUndefined：context 漏了 guidance 键会炸。守住这条，免得真跑时才发现
+    """context 漏了 guidance 键会炸。守住这条，免得真跑时才发现
     指引一个字都没进 prompt——那是这个仓库一直在防的静默降级。"""
-    template = PromptLoader().load(f"configs/prompts/{stage}.yaml")
+    template = load_prompt(f"configs/prompts/{stage}.yaml")
 
-    with pytest.raises(UndefinedError):
-        render_template(
+    with pytest.raises(KeyError, match="guidance"):
+        render_prompt(
             template,
             {
                 "dimension_name": "x",
@@ -211,7 +210,7 @@ def test_missing_guidance_key_raises_rather_than_rendering_silently(stage: str) 
 def test_feedback_prompt_includes_the_rationale_behind_the_score() -> None:
     """反馈必须建立在定分理由上，而不是从证据二次臆测——否则反馈会和
     rater_chains.json 里记下的理由互相矛盾。"""
-    template = PromptLoader().load("configs/prompts/feedback.yaml")
+    template = load_prompt("configs/prompts/feedback.yaml")
 
     prompt = build_feedback_prompt(_package(), _decision(), _DIMENSION, _SCALE_LEVELS, template)
 
@@ -250,23 +249,22 @@ def _decision() -> FinalDecision:
 
 
 def _render_all_stages() -> dict:
-    loader = PromptLoader()
     package = _package()
     return {
         "select": build_rater_select_prompt(
-            package, _DIMENSION, _SCALE_LEVELS, loader.load("configs/prompts/select.yaml"), "", ""
+            package, _DIMENSION, _SCALE_LEVELS, load_prompt("configs/prompts/select.yaml"), "", ""
         ),
         "extraction": build_rater_extraction_prompt(
             package,
             [0],
             _DIMENSION,
             _SCALE_LEVELS,
-            loader.load("configs/prompts/extraction.yaml"),
+            load_prompt("configs/prompts/extraction.yaml"),
             "",
             "",
         ),
         "scoring": build_rater_scoring_prompt(
-            package, [1], _DIMENSION, _SCALE_LEVELS, loader.load("configs/prompts/scoring.yaml")
+            package, [1], _DIMENSION, _SCALE_LEVELS, load_prompt("configs/prompts/scoring.yaml")
         ),
         "adjudication": build_adjudication_prompt(
             package,
@@ -274,14 +272,14 @@ def _render_all_stages() -> dict:
             _SCALE_LEVELS,
             _chain("rater_1"),
             _chain("rater_2"),
-            loader.load("configs/prompts/adjudication.yaml"),
+            load_prompt("configs/prompts/adjudication.yaml"),
         ),
         "feedback": build_feedback_prompt(
             package,
             _decision(),
             _DIMENSION,
             _SCALE_LEVELS,
-            loader.load("configs/prompts/feedback.yaml"),
+            load_prompt("configs/prompts/feedback.yaml"),
         ),
     }
 
@@ -294,7 +292,7 @@ def test_every_stage_anchor_line_carries_the_level_label() -> None:
 
 def test_anchor_line_without_a_label_falls_back_to_bare_rank() -> None:
     dimension = {**_DIMENSION, "anchors": {5: "能识别多类用户"}}
-    template = PromptLoader().load("configs/prompts/scoring.yaml")
+    template = load_prompt("configs/prompts/scoring.yaml")
 
     prompt = build_rater_scoring_prompt(_package(), [1], dimension, {}, template)
 

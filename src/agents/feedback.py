@@ -9,13 +9,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.agents.prompt_builders import build_feedback_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.policies.aggregation import aggregate_final_decisions
 from src.providers.base import BaseProvider, LLMRequest
-from src.providers.prompt_loader import PromptTemplate
 
 
 def build_radar_data(decisions: Sequence[FinalDecision]) -> list[dict[str, Any]]:
@@ -31,7 +32,7 @@ def generate_feedback_text(
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
 ) -> str:
     """调用 LLM，基于最终分 + 引用证据全文，为一个观测点生成学生可读的文字反馈。"""
     prompt_text = build_feedback_prompt(package, decision, dimension, scale_levels, template)
@@ -42,7 +43,6 @@ def generate_feedback_text(
                 "node_id": "node_feedback",
                 "stage_name": "feedback",
                 "code": decision.code,
-                "template_source": template.source_path,
             },
         )
     )
@@ -54,7 +54,7 @@ def build_feedback_report(
     decisions: Sequence[FinalDecision],
     rubric: RubricSnapshot,
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
 ) -> dict[str, Any]:
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点
     final_score/source/证据 unit_ids/文字反馈（证据存 unit_ids，不存复述原文）。"""

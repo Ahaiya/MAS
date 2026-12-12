@@ -12,13 +12,14 @@ from __future__ import annotations
 
 from typing import Any
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
 from src.agents.prompt_builders import build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
 from src.providers.base import BaseProvider
-from src.providers.prompt_loader import PromptTemplate
 
 _ADJUDICATION_OUTPUT_SCHEMA = {
     "type": "object",
@@ -41,7 +42,7 @@ def adjudicate(
     chain_a: RaterChainResult,
     chain_b: RaterChainResult,
     provider: BaseProvider,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
 ) -> DimensionScore:
     """Rater3 复议一个观测点：看双链各自的证据 unit_ids 与判档理由 + 完整原文 +
@@ -60,7 +61,6 @@ def adjudicate(
         stage_name="adjudicate",
         code=code,
         rater_id=rater_id,
-        template=template,
     )
 
     scale_min, scale_max = rubric.scale_min, rubric.scale_max

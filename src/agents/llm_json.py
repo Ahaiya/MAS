@@ -11,7 +11,6 @@ from __future__ import annotations
 from typing import Any
 
 from src.providers.base import BaseProvider, LLMRequest, LLMResponse
-from src.providers.prompt_loader import PromptTemplate
 from src.providers.structured_output import normalize_structured_output
 
 
@@ -30,7 +29,6 @@ def call_llm(
     stage_name: str,
     code: str,
     rater_id: str,
-    template: PromptTemplate,
 ) -> dict[str, Any]:
     """构造带 metadata 的 LLMRequest、调用 provider、解析结构化输出为 dict。"""
     request = LLMRequest(
@@ -41,7 +39,6 @@ def call_llm(
             "stage_name": stage_name,
             "code": code,
             "rater_id": rater_id,
-            "template_source": template.source_path,
         },
     )
     response = provider.complete(request)

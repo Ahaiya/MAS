@@ -33,6 +33,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.agents import feedback, rater, reconcile
 from src.artifacts import (
     write_feedback_artifact,
@@ -61,7 +63,7 @@ from src.engine_config import (
 from src.fingerprints import rubric_fingerprint, score_fingerprint
 from src.providers.base import BaseProvider
 from src.providers.instrumented import InstrumentedProvider
-from src.providers.prompt_loader import PromptLoader, PromptTemplate
+from src.providers.prompt_loader import load_prompt
 
 _REQUIRED_PROVIDERS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
@@ -93,7 +95,7 @@ class Engine:
         configs_root: Path,
         policy: PolicySnapshot,
         guidance: GuidanceSnapshot,
-        templates: dict[str, PromptTemplate],
+        templates: dict[str, ChatPromptTemplate],
         providers: dict[str, BaseProvider],
         output_dir: Path = Path("artifacts"),
         max_workers: int = DEFAULT_MAX_WORKERS,
@@ -148,9 +150,7 @@ class Engine:
         policy = load_adjudication_policy(configs_root)
         # 指引可缺省：没有 guidance.yaml 时是一份空快照，注入的就是空串。
         guidance = load_task_guidance(configs_root, task_id)
-
-        loader = PromptLoader()
-        templates = {name: loader.load(prompt_path(configs_root, name)) for name in PROMPT_STAGES}
+        templates = {name: load_prompt(prompt_path(configs_root, name)) for name in PROMPT_STAGES}
 
         resolved_model_config_path = (
             Path(model_config_path)

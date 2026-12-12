@@ -7,13 +7,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.agents import adjudicator
 from src.contracts.configuration import PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 from src.policies.adjudication import needs_adjudication
 from src.providers.base import BaseProvider
-from src.providers.prompt_loader import PromptTemplate
 
 
 def _by_code(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResult]:
@@ -27,7 +28,7 @@ def reconcile(
     rubric: RubricSnapshot,
     policy: PolicySnapshot,
     rater_3_provider: BaseProvider | None = None,
-    adjudication_template: PromptTemplate | None = None,
+    adjudication_template: ChatPromptTemplate | None = None,
 ) -> list[FinalDecision]:
     """比较两条 Rater 链，逐观测点产出唯一 FinalDecision。
 
@@ -41,7 +42,7 @@ def reconcile(
         rubric  : 用于 dimension/scale 查找的 RubricSnapshot。
         policy  : 带两个仲裁触发阈值的 PolicySnapshot。
         rater_3_provider     : Rater3 用的 provider；有分歧时才需要。
-        adjudication_template: 已加载的 adjudication PromptTemplate；有分歧时才需要。
+        adjudication_template: 已加载的 adjudication ChatPromptTemplate；有分歧时才需要。
 
     Returns:
         按观测点 code 排序的 FinalDecision 列表，每个观测点恰好一条。"""

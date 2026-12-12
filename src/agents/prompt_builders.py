@@ -3,7 +3,7 @@ Prompt 构造器：把 typed contract 映射为各阶段模板可渲染的 Jinja
 
 每个构造器接收 typed contract（DataPackage / dimension / RubricSnapshot /
 RaterChainResult / FinalDecision），提取模板期望的上下文变量，调用
-render_template() 返回渲染后的字符串。
+render_prompt() 返回渲染后的字符串。
 
 此处不硬编码任何 rubric trait 名称、dimension code、分数值或 policy 阈值——所有
 domain 值都来自 contract 对象与运行时从 configs/ 解析出的 RubricSnapshot。"""
@@ -13,9 +13,11 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.prompts import ChatPromptTemplate
+
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult
-from src.providers.prompt_loader import PromptTemplate, render_template
+from src.providers.prompt_loader import render_prompt
 
 
 def _dimension_anchor_entries(
@@ -56,7 +58,7 @@ def build_rater_select_prompt(
     package: DataPackage,
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     indicator_description: str,
     guidance: str,
     preview_bytes: int = 200,
@@ -75,11 +77,11 @@ def build_rater_select_prompt(
         package      : 待选段的 DataPackage。
         dimension    : rubric.dimensions 中的单个观测点 dict。
         scale_levels : 量表档位标签 {档位: 名称}，与 anchors 合成锚点行。
-        template     : 已加载的 select PromptTemplate。
+        template     : 已加载的 select ChatPromptTemplate。
         preview_bytes: 每个单元预览保留的 UTF-8 字节数。
         indicator_description : 二级指标的完整解释（只给选段/取证看）。
         guidance     : 拼好的评阅指引全文（全局段 + 该 dim 条目），无指引传空串。
-                       必须永远传——模板用 StrictUndefined，漏了这个键会抛错，
+                       必须永远传——渲染时会检查模板变量是否齐全，漏了这个键会抛错，
                        这是有意的：宁可炸，不要教师写了却静默没进 prompt。
 
     Returns:
@@ -99,7 +101,7 @@ def build_rater_select_prompt(
         "guidance": guidance,
         "units": units,
     }
-    return render_template(template, context)
+    return render_prompt(template, context)
 
 
 def build_rater_extraction_prompt(
@@ -107,7 +109,7 @@ def build_rater_extraction_prompt(
     selected_unit_ids: Sequence[int],
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
     indicator_description: str,
     guidance: str,
 ) -> str:
@@ -131,7 +133,7 @@ def build_rater_extraction_prompt(
         "guidance": guidance,
         "units": _units_by_ids(package, selected_unit_ids),
     }
-    return render_template(template, context)
+    return render_prompt(template, context)
 
 
 def build_rater_scoring_prompt(
@@ -139,7 +141,7 @@ def build_rater_scoring_prompt(
     evidence_unit_ids: Sequence[int],
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
 ) -> str:
     """
     为 score 阶段构建 prompt：给模型 extract 阶段确认的证据单元全文 + rubric anchors，
@@ -157,7 +159,7 @@ def build_rater_scoring_prompt(
         "dimension_anchors": _dimension_anchor_entries(dimension, scale_levels),
         "units": _units_by_ids(package, evidence_unit_ids),
     }
-    return render_template(template, context)
+    return render_prompt(template, context)
 
 
 def build_adjudication_prompt(
@@ -166,7 +168,7 @@ def build_adjudication_prompt(
     scale_levels: dict[int, str],
     chain_a: RaterChainResult,
     chain_b: RaterChainResult,
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
 ) -> str:
     """
     为 adjudicate 阶段构建 prompt：Rater3 看双链各自引用的证据编号与判档理由 +
@@ -203,7 +205,7 @@ def build_adjudication_prompt(
             for chain in (chain_a, chain_b)
         ],
     }
-    return render_template(template, context)
+    return render_prompt(template, context)
 
 
 def build_feedback_prompt(
@@ -211,7 +213,7 @@ def build_feedback_prompt(
     decision: FinalDecision,
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
-    template: PromptTemplate,
+    template: ChatPromptTemplate,
 ) -> str:
     """
     为 feedback 阶段构建 prompt：给模型某观测点的最终分 + 引用证据全文 + 量规
@@ -233,4 +235,4 @@ def build_feedback_prompt(
         "rationale": decision.rationale,
         "units": _units_by_ids(package, decision.unit_ids),
     }
-    return render_template(template, context)
+    return render_prompt(template, context)
