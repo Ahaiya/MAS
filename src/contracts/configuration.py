@@ -1,13 +1,13 @@
 """
 configuration schema：量规 / 指引 / 裁决策略。
 
-  RubricSnapshot      —— 一个二级指标的完整量规
-  GuidanceSnapshot    —— 一个任务的评阅指引（教师写给评委的定向，可缺省）
-  PolicySnapshot      —— 仲裁触发阈值等策略配置
+  RubricSnapshot      —— 一个二级指标的完整量规（留到阶段 3 按新结构重写）
+  Guidance            —— 一个任务的评阅指引（教师写给评委的定向，可缺省）
+  AdjudicationPolicy  —— 仲裁触发阈值等策略配置
 
 设计不变式：
-- 全部为冻结（不可变）的 dataclass，编译后不再改动。
-
+- `Guidance` 与 `AdjudicationPolicy` 为冻结的 pydantic 模型，禁止未声明字段。
+- `RubricSnapshot` 为冻结 dataclass，加载后不再改动。
 """
 
 from __future__ import annotations
@@ -15,6 +15,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
 @dataclass(frozen=True)
@@ -47,9 +49,8 @@ class RubricSnapshot:
         return next((d for d in self.dimensions if d["code"] == code), None)
 
 
-@dataclass(frozen=True)
-class GuidanceSnapshot:
-    """一个任务的评阅指引快照（`configs/tasks/<task>/guidance.yaml`）。
+class Guidance(BaseModel):
+    """一个任务的评阅指引（`configs/tasks/<task>/guidance.yaml`）。
 
     **不塞进 RubricSnapshot**：量规是跨轮次复用的官方标准，指引是本轮次的临时
     定向，混在一起量规就不再可复用。整份可缺省——这是它与量规的根本区别。
@@ -58,8 +59,29 @@ class GuidanceSnapshot:
         overall: 全局段，进该任务下每一个二级指标的 select / extract prompt。
         by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时校验。"""
 
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
     overall: str = ""
-    by_dim: dict[str, str] = field(default_factory=dict)
+    by_dim: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("overall", mode="before")
+    @classmethod
+    def _normalize_overall(cls, value: Any) -> Any:
+        if value is None:
+            return ""
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator("by_dim", mode="before")
+    @classmethod
+    def _normalize_by_dim(cls, value: Any) -> Any:
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            return value
+        return {
+            key: ("" if text is None else text.strip() if isinstance(text, str) else text)
+            for key, text in value.items()
+        }
 
     def for_dim(self, dim_id: str) -> str:
         """拼出注入该二级指标的指引全文：全局段 + 该 dim 的条目。
@@ -77,16 +99,17 @@ class GuidanceSnapshot:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16] if text else ""
 
 
-@dataclass(frozen=True)
-class PolicySnapshot:
-    """从 configs/adjudication.yaml 读出的、运行期只读的仲裁策略快照。
+class AdjudicationPolicy(BaseModel):
+    """从 `configs/adjudication.yaml` 读出的仲裁策略。
 
-    两条触发规则各由一个数决定，没有通用规则引擎——加规则一定要改代码，
+    两条触发规则各由一个整数决定，没有通用规则引擎——加规则一定要改代码。
 
     Attributes:
         score_gap_threshold : 任意观测点上两位评委分差 > 此值即触发仲裁。
         drift_min_dimensions: 分差恰为 1 且同向的观测点数 ≥ 此值时，
-                              这些观测点全部触发仲裁。"""
+                              这些观测点全部触发仲裁（≤ 0 表示关闭该规则）。"""
 
-    score_gap_threshold: int
-    drift_min_dimensions: int
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    score_gap_threshold: StrictInt
+    drift_min_dimensions: StrictInt

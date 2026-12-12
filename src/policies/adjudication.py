@@ -10,7 +10,7 @@
 
 from __future__ import annotations
 
-from src.contracts.configuration import PolicySnapshot
+from src.contracts.configuration import AdjudicationPolicy
 from src.contracts.scoring import RaterChainResult
 
 # 规则 2 只看"相邻"分歧：分差恰为此值的观测点才计入同向漂移的统计。
@@ -40,14 +40,14 @@ def _drift_triggered_dims(
 def needs_adjudication(
     chains_a: list[RaterChainResult],
     chains_b: list[RaterChainResult],
-    policy: PolicySnapshot,
+    policy: AdjudicationPolicy,
 ) -> set[str]:
     """比较两条 Rater 链的分数，返回需要 Rater3 仲裁的观测点集合。
 
     Args:
         chains_a: rater_1（或任一方）在各观测点上的 RaterChainResult。
         chains_b: rater_2（另一方）在各观测点上的 RaterChainResult。
-        policy  : 带两个触发阈值的 PolicySnapshot。
+        policy  : 带两个触发阈值的 AdjudicationPolicy。
 
     Returns:
         触发仲裁的观测点标识符集合；未触发的视为一致（consensus）。"""

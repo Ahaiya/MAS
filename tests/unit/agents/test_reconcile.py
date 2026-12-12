@@ -2,7 +2,7 @@ import pytest
 
 from src.agents import reconcile
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
-from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import AdjudicationPolicy, RubricSnapshot
 from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult, ScoreSource
@@ -27,8 +27,8 @@ def _rubric() -> RubricSnapshot:
     )
 
 
-def _policy() -> PolicySnapshot:
-    return PolicySnapshot(score_gap_threshold=1, drift_min_dimensions=2)
+def _policy() -> AdjudicationPolicy:
+    return AdjudicationPolicy(score_gap_threshold=1, drift_min_dimensions=2)
 
 
 def _package() -> DataPackage:

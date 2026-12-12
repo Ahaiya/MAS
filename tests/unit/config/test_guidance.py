@@ -114,3 +114,61 @@ def test_fingerprint_tracks_the_text_injected_into_that_dim(tmp_path: Path) -> N
 
     _write_guidance(configs_root, 'overall: "全局背景改了。"\n')
     assert load_task_guidance(configs_root, "t1").fingerprint("a1") != guidance.fingerprint("a1")
+
+
+def test_unknown_field_raises_chinese_validation_error(tmp_path: Path) -> None:
+    configs_root = _task(tmp_path)
+    _write_guidance(configs_root, 'by_dims:\n  a1: "拼错了键名"\n')
+
+    with pytest.raises(ConfigCompileError) as exc:
+        load_task_guidance(configs_root, "t1")
+
+    msg = str(exc.value)
+    assert "guidance.yaml" in msg
+    assert "by_dims：无法识别的字段" in msg
+
+
+def test_non_mapping_top_level_raises_chinese_validation_error(tmp_path: Path) -> None:
+    configs_root = _task(tmp_path)
+    _write_guidance(configs_root, "- not a mapping\n")
+
+    with pytest.raises(ConfigCompileError) as exc:
+        load_task_guidance(configs_root, "t1")
+
+    msg = str(exc.value)
+    assert "guidance.yaml" in msg
+    assert "应是一组键值对" in msg
+
+
+def test_non_string_overall_or_by_dim_value_raises_chinese_validation_error(
+    tmp_path: Path,
+) -> None:
+    configs_root = _task(tmp_path)
+    _write_guidance(configs_root, "overall: 123\nby_dim:\n  a1: [1, 2]\n")
+
+    with pytest.raises(ConfigCompileError) as exc:
+        load_task_guidance(configs_root, "t1")
+
+    msg = str(exc.value)
+    assert "guidance.yaml" in msg
+    assert "overall：必须是字符串" in msg
+    assert "by_dim.a1：必须是字符串" in msg
+
+
+def test_invalid_yaml_raises_config_compile_error(tmp_path: Path) -> None:
+    configs_root = _task(tmp_path)
+    _write_guidance(configs_root, "overall: [unclosed\n")
+
+    with pytest.raises(ConfigCompileError, match="YAML"):
+        load_task_guidance(configs_root, "t1")
+
+
+def test_null_fields_normalize_to_empty_and_non_dict_by_dim_fails(tmp_path: Path) -> None:
+    configs_root = _task(tmp_path)
+    _write_guidance(configs_root, "overall:\nby_dim:\n")
+    assert load_task_guidance(configs_root, "t1").for_dim("a1") == ""
+
+    _write_guidance(configs_root, "by_dim:\n  - a1\n")
+    with pytest.raises(ConfigCompileError) as exc:
+        load_task_guidance(configs_root, "t1")
+    assert "by_dim：应是一组键值对" in str(exc.value)

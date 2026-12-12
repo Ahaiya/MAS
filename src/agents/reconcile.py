@@ -14,7 +14,7 @@ from langchain_core.runnables import RunnableConfig
 
 from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
-from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import AdjudicationPolicy, RubricSnapshot
 from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
@@ -37,7 +37,7 @@ class ReconcileInput:
     chains_a: Sequence[RaterChainResult]
     chains_b: Sequence[RaterChainResult]
     rubric: RubricSnapshot
-    policy: PolicySnapshot
+    policy: AdjudicationPolicy
 
 
 def _by_code(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResult]:

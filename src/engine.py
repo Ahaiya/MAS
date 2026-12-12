@@ -53,7 +53,7 @@ from src.config.compiler import (
     load_stage_prompt,
     load_task_guidance,
 )
-from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import AdjudicationPolicy, Guidance, RubricSnapshot
 from src.contracts.errors import ConfigCompileError, EngineConfigError
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
@@ -94,8 +94,8 @@ class Engine:
         configs_ref: str,
         active_task_id: str,
         configs_root: Path,
-        policy: PolicySnapshot,
-        guidance: GuidanceSnapshot,
+        policy: AdjudicationPolicy,
+        guidance: Guidance,
         templates: dict[str, ChatPromptTemplate],
         models: dict[str, BaseChatModel],
         output_dir: Path = Path("artifacts"),

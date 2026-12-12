@@ -16,10 +16,11 @@ from typing import Any
 
 import yaml
 from langchain_core.prompts import ChatPromptTemplate
+from pydantic import ValidationError
 
-from src.config.errors import ConfigCompileError
+from src.config.errors import ConfigCompileError, format_validation_error
 from src.config.rubric_validation import validate_rubric
-from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
+from src.contracts.configuration import AdjudicationPolicy, Guidance, RubricSnapshot
 from src.providers.prompt_loader import load_prompt
 
 # 提示词阶段名 = 文件名（`{configs_root}/prompts/{stage}.yaml`）。
@@ -79,22 +80,18 @@ def load_stage_prompt(configs_root: Path | str, stage: str) -> ChatPromptTemplat
         raise ConfigCompileError(str(exc)) from exc
 
 
-def load_adjudication_policy(configs_root: Path | str) -> PolicySnapshot:
-    """读 `{configs_root}/adjudication.yaml` 建 PolicySnapshot。"""
+def load_adjudication_policy(configs_root: Path | str) -> AdjudicationPolicy:
+    """读 `{configs_root}/adjudication.yaml` 建 `AdjudicationPolicy`。"""
 
     path = Path(configs_root) / "adjudication.yaml"
     if not path.exists():
         raise ConfigCompileError(f"仲裁策略文件不存在：{path}")
-    data = _read_yaml(path) or {}
-
-    values: dict[str, int] = {}
-    for key in ("score_gap_threshold", "drift_min_dimensions"):
-        raw = data.get(key)
-        if not isinstance(raw, int) or isinstance(raw, bool):
-            raise ConfigCompileError(f"{path} 的 '{key}' 缺失或不是整数：{raw!r}")
-        values[key] = raw
-
-    return PolicySnapshot(**values)
+    raw = _read_yaml(path)
+    data = {} if raw is None else raw
+    try:
+        return AdjudicationPolicy.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigCompileError(format_validation_error(str(path), exc)) from exc
 
 
 def list_task_dimension_ids(configs_root: Path | str, task_id: str) -> list[str]:
@@ -106,37 +103,34 @@ def list_task_dimension_ids(configs_root: Path | str, task_id: str) -> list[str]
     return sorted(p.name[: -len(suffix)] for p in dimension_dir.glob(f"*{suffix}"))
 
 
-def load_task_guidance(configs_root: Path | str, task_id: str) -> GuidanceSnapshot:
-    """读 `{configs_root}/tasks/{task_id}/guidance.yaml` 建 GuidanceSnapshot。
+def load_task_guidance(configs_root: Path | str, task_id: str) -> Guidance:
+    """读 `{configs_root}/tasks/{task_id}/guidance.yaml` 建 `Guidance`。
 
-    **文件不存在返回空快照**——指引可缺省，这是它与量规的根本区别（量规缺失必须报错）。
+    **文件不存在返回空指引**——指引可缺省，这是它与量规的根本区别（量规缺失必须报错）。
     `by_dim` 的键校验为该任务真实存在的 dim_id：写错了必须在加载时响，否则教师
     以为写了、实际一个字都没进 prompt。"""
 
     path = Path(configs_root) / "tasks" / task_id / "guidance.yaml"
     if not path.exists():
-        return GuidanceSnapshot()
+        return Guidance()
 
-    data = _read_yaml(path) or {}
-    if not isinstance(data, dict):
-        raise ConfigCompileError(f"{path} 的顶层不是映射：{type(data).__name__}")
-
-    by_dim_raw = data.get("by_dim") or {}
-    if not isinstance(by_dim_raw, dict):
-        raise ConfigCompileError(f"{path} 的 'by_dim' 不是映射：{type(by_dim_raw).__name__}")
+    raw = _read_yaml(path)
+    data = {} if raw is None else raw
+    try:
+        guidance = Guidance.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigCompileError(format_validation_error(str(path), exc)) from exc
 
     known_dim_ids = set(list_task_dimension_ids(configs_root, task_id))
-    unknown = sorted(str(key) for key in by_dim_raw if str(key) not in known_dim_ids)
+    unknown = sorted(key for key in guidance.by_dim if key not in known_dim_ids)
     if unknown:
         raise ConfigCompileError(
-            f"{path} 的 'by_dim' 里有任务 '{task_id}' 下不存在的二级指标："
-            f"{unknown}；可用的是 {sorted(known_dim_ids)}"
+            f"{path} 校验失败：\n"
+            f"  by_dim：包含任务 '{task_id}' 下不存在的二级指标 {unknown}，"
+            f"可用的是 {sorted(known_dim_ids)}"
         )
 
-    return GuidanceSnapshot(
-        overall=str(data.get("overall") or "").strip(),
-        by_dim={str(key): str(value or "").strip() for key, value in by_dim_raw.items()},
-    )
+    return guidance
 
 
 def load_dimension_rubric(configs_root: Path | str, task_id: str, dim_id: str) -> RubricSnapshot:

@@ -1,4 +1,4 @@
-from src.contracts.configuration import PolicySnapshot
+from src.contracts.configuration import AdjudicationPolicy
 from src.contracts.scoring import DimensionScore, RaterChainResult
 from src.policies.adjudication import needs_adjudication
 
@@ -20,8 +20,8 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
     )
 
 
-def _policy(score_gap_threshold: int = 1, drift_min_dimensions: int = 2) -> PolicySnapshot:
-    return PolicySnapshot(
+def _policy(score_gap_threshold: int = 1, drift_min_dimensions: int = 2) -> AdjudicationPolicy:
+    return AdjudicationPolicy(
         score_gap_threshold=score_gap_threshold,
         drift_min_dimensions=drift_min_dimensions,
     )
