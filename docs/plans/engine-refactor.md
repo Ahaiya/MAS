@@ -70,6 +70,16 @@ flowchart LR
 - **行为变化要单独提交**：现在模型漏给分数时，代码默认按最低分算；改完后会直接报错，该观测点记为失败（符合 ADR-0001）。
 - **快照接缝**：快照和基准只依赖 `tests/support/fake_llm.py` 的 `Responder` 接口，1.6 时只改写其中的 `ScriptedProvider` 适配层。快照里的失败都是「调用成功、校验失败」，所以 1.5 开始记录失败调用不会动快照。
 
+**阶段 1 实施记录**（与上表的出入）：
+
+| 项 | 实际做法 | 原因 |
+|---|---|---|
+| 1.2 | provider 条目新增必填字段 `client`（`deepseek` / `openai`）；`runtime.retry_delay_seconds` 删除 | 选哪个集成包要显式写；重试间隔由 openai SDK 指数退避，旧字段写着却不生效会误导人 |
+| 1.2 | 密钥用 `pydantic-settings` 按 `api_key_env` 动态建模型读取 | 变量名来自 yaml，无法写死成固定字段 |
+| 1.4 | 渲染走 `ChatPromptTemplate.invoke`，漏传变量报 `KeyError` | LangChain 的 jinja2 用 `SandboxedEnvironment`、不是 `StrictUndefined`；`invoke` 会先检查顶层变量是否齐全 |
+| 1.6 | 测试替身是 `tests/support/fake_llm.py` 里的 `ScriptedChatModel`（`BaseChatModel` 子类，约 60 行） | 自带的 fake chat model 没有 `bind_tools`，也拿不到调用 metadata，适配层比直接继承还厚 |
+| 行为 | 两个单独提交：失败的调用也记入 `stage_traces`；漏给分数时报错 | 计划要求行为变化与重构分开 |
+
 ## 阶段 2：内核重整 🅱【内部】
 
 | 项 | 内容 |
@@ -135,7 +145,7 @@ flowchart LR
 | 0.3 性能基准 | ☑ | `d115cd1` |
 | 0.4 工具链 | ☑ | `5267ef7` `274f0f8` `6f60677` `68ccc8f` |
 | 0.5 真实接口实测 | ☑ | `c3b1753`（rater_2 接入地址 `354b375`） |
-| 1.1–1.6 模型接入换成 LangChain | ☐ | |
+| 1.1–1.6 模型接入换成 LangChain | ☑ | `1f70998` `c831743` `110aa18` `4e47e99` `560daba` `d0ac3f7` |
 | 2.1–2.4 内核重整 | ☐ | |
 | 3.1–3.5 量规结构迁移 | ☐ | |
 | 4.1–4.6 接口重塑与并发 | ☐ | |
