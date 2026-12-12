@@ -10,7 +10,7 @@ Rater3 复议：双链分歧时触发。
 
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
 from src.agents.prompt_builders import build_adjudication_prompt
@@ -36,7 +36,7 @@ DEFAULT_ADJUDICATOR_RATER_ID = "rater_3"
 
 def adjudicate(
     package: DataPackage,
-    dimension: Dict[str, Any],
+    dimension: dict[str, Any],
     rubric: RubricSnapshot,
     chain_a: RaterChainResult,
     chain_b: RaterChainResult,

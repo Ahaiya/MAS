@@ -12,10 +12,9 @@ BOUNDARY RULE：本模块只做 ProviderEntryConfig → BaseProvider 的桥接�
 from __future__ import annotations
 
 import os
-from typing import Any, Dict
+from typing import Any
 
 from src.contracts.configuration import ProviderEntryConfig
-from src.providers.base import BaseProvider
 from src.providers.guards import GuardedProvider, RetryConfig
 from src.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -52,7 +51,7 @@ def build_provider(entry: ProviderEntryConfig, retry_config: RetryConfig) -> Gua
 
     # RetryConfig.timeout_seconds 为 None 表示"不做挂钟超时强制"（GuardedProvider
     # 那一层的语义）。HTTP 客户端自身仍需要一个数字，此时交给 provider 用它的默认值。
-    inner_kwargs: Dict[str, Any] = {}
+    inner_kwargs: dict[str, Any] = {}
     if retry_config.timeout_seconds is not None:
         inner_kwargs["timeout"] = retry_config.timeout_seconds
 

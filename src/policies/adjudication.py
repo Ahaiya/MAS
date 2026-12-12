@@ -10,8 +10,6 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
-
 from src.contracts.configuration import PolicySnapshot
 from src.contracts.scoring import RaterChainResult
 
@@ -20,7 +18,7 @@ _ADJACENT_GAP = 1
 
 
 def _drift_triggered_dims(
-    scores_a: Dict[str, int], scores_b: Dict[str, int], min_dimensions: int
+    scores_a: dict[str, int], scores_b: dict[str, int], min_dimensions: int
 ) -> set[str]:
     """分差恰为 1 且同向的观测点数达标时，返回这些观测点；否则空集。
 
@@ -28,7 +26,7 @@ def _drift_triggered_dims(
     if min_dimensions <= 0:
         return set()
 
-    by_direction: Dict[int, set[str]] = {-1: set(), 1: set()}
+    by_direction: dict[int, set[str]] = {-1: set(), 1: set()}
     for code in sorted(set(scores_a) & set(scores_b)):
         signed_diff = scores_b[code] - scores_a[code]
         if abs(signed_diff) == _ADJACENT_GAP:
@@ -43,8 +41,8 @@ def _drift_triggered_dims(
 
 
 def needs_adjudication(
-    chains_a: List[RaterChainResult],
-    chains_b: List[RaterChainResult],
+    chains_a: list[RaterChainResult],
+    chains_b: list[RaterChainResult],
     policy: PolicySnapshot,
 ) -> set[str]:
     """比较两条 Rater 链的分数，返回需要 Rater3 仲裁的观测点集合。

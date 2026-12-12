@@ -8,14 +8,14 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
 from src.config.compiler import ConfigCompileError
 from src.config.rubric_validation import validate_rubric
 
-_VALID: Dict[str, Any] = {
+_VALID: dict[str, Any] = {
     "dim_id": "f2",
     "dim_name": "F2 工程伦理与社会责任",
     "indicator_description": "在工程实践中，能够理解并遵守相关法律与伦理规范。",
@@ -41,13 +41,13 @@ _VALID: Dict[str, Any] = {
 }
 
 
-def _rubric(**overrides: Any) -> Dict[str, Any]:
+def _rubric(**overrides: Any) -> dict[str, Any]:
     data = copy.deepcopy(_VALID)
     data.update(overrides)
     return data
 
 
-def _without(mapping: Dict[str, Any], key: str) -> Dict[str, Any]:
+def _without(mapping: dict[str, Any], key: str) -> dict[str, Any]:
     out = copy.deepcopy(mapping)
     out.pop(key)
     return out

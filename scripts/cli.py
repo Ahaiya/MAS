@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any
 
 import typer
 
@@ -29,14 +29,6 @@ if str(_PROJECT_ROOT) not in sys.path:
 import yaml
 from dotenv import load_dotenv
 
-from src.config.compiler import (
-    PROMPT_STAGES,
-    ConfigCompileError,
-    list_task_dimension_ids,
-    load_adjudication_policy,
-    load_dimension_rubric,
-    prompt_path,
-)
 from src.agents.prompt_builders import (
     build_adjudication_prompt,
     build_feedback_prompt,
@@ -45,6 +37,14 @@ from src.agents.prompt_builders import (
     build_rater_select_prompt,
 )
 from src.artifacts import dim_dir
+from src.config.compiler import (
+    PROMPT_STAGES,
+    ConfigCompileError,
+    list_task_dimension_ids,
+    load_adjudication_policy,
+    load_dimension_rubric,
+    prompt_path,
+)
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
@@ -87,7 +87,7 @@ def _exit_with_error(message: str) -> typer.Exit:
     return typer.Exit(code=1)
 
 
-def _available_tasks(configs_root: Path) -> List[str]:
+def _available_tasks(configs_root: Path) -> list[str]:
     """列出 `{configs_root}/tasks/` 下的任务 id（有 dimension 子目录的才算）。"""
     tasks_dir = configs_root / "tasks"
     if not tasks_dir.is_dir():
@@ -95,7 +95,7 @@ def _available_tasks(configs_root: Path) -> List[str]:
     return sorted(p.name for p in tasks_dir.iterdir() if (p / "dimension").is_dir())
 
 
-def _require_task(configs_root: Path, task: Optional[str]) -> str:
+def _require_task(configs_root: Path, task: str | None) -> str:
     """任务必须显式指定——没有默认值，也不沿用任何配置文件里的值。"""
     if not configs_root.is_dir():
         raise _exit_with_error(f"配置目录不存在：{configs_root}")
@@ -113,12 +113,12 @@ def _require_task(configs_root: Path, task: Optional[str]) -> str:
 # ── eval ─────────────────────────────────────────────────────────────────────
 
 
-def _render_summary(results: Dict[str, DimensionEvaluation]) -> str:
+def _render_summary(results: dict[str, DimensionEvaluation]) -> str:
     """把 evaluate() 的返回渲染成给人看的摘要。
 
     失败隔离 下被跳过的观测点必须一并打印——否则用户会以为所有观测点都评过，
     而实际上 feedback.json 里少了几个观测点。"""
-    lines: List[str] = []
+    lines: list[str] = []
     for dim_id in sorted(results):
         evaluation = results[dim_id]
         report = evaluation.feedback_report
@@ -153,11 +153,11 @@ def _load_package(packages_root: Path, task: str, submission: str) -> DataPackag
 @app.command("eval")
 def eval_command(
     task: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
     ] = None,
     submission: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--submission", help="提交标识（学号），对应 packages/<task>/<submission>/。"),
     ] = None,
     configs: Annotated[
@@ -165,7 +165,7 @@ def eval_command(
         typer.Option("--configs", help="配置根目录。"),
     ] = _DEFAULT_CONFIGS_ROOT,
     dim: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--dim", help="二级指标（如 a4）；缺省评该任务下全部二级指标。"),
     ] = None,
     packages: Annotated[
@@ -200,7 +200,7 @@ def eval_command(
 # ── config validate ──────────────────────────────────────────────────────────
 
 
-def _validate_configs(configs_root: Path, task_id: str) -> List[str]:
+def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     """按约定路径走一遍全部配置，返回给人看的 OK 行；任何一处解析不了就抛错。
 
     刻意不建 provider：配置是否自洽与密钥是否就位是两件事，`config validate` 只答
@@ -252,7 +252,7 @@ def _validate_configs(configs_root: Path, task_id: str) -> List[str]:
 @config_app.command("validate")
 def config_validate(
     task: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
     ] = None,
     configs: Annotated[
@@ -276,13 +276,13 @@ def config_validate(
 # ── prompt show ──────────────────────────────────────────────────────────────
 
 
-def _read_json(path: Path) -> Dict[str, Any]:
+def _read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise _exit_with_error(f"产物不存在：{path}——先跑一次 `cli.py eval` 再看 prompt。")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _chain_from_dict(data: Dict[str, Any]) -> RaterChainResult:
+def _chain_from_dict(data: dict[str, Any]) -> RaterChainResult:
     """把 rater_chains.json 里的一条链读回 RaterChainResult（to_dict 的逆操作）。"""
     return RaterChainResult(
         rater_id=str(data["rater_id"]),
@@ -298,7 +298,7 @@ def _chain_from_dict(data: Dict[str, Any]) -> RaterChainResult:
     )
 
 
-def _decision_from_dict(data: Dict[str, Any]) -> FinalDecision:
+def _decision_from_dict(data: dict[str, Any]) -> FinalDecision:
     return FinalDecision(
         code=str(data["code"]),
         final_score=int(data["final_score"]),
@@ -311,12 +311,12 @@ def _decision_from_dict(data: Dict[str, Any]) -> FinalDecision:
 def _render_stage_prompts(
     package: DataPackage,
     rubric: RubricSnapshot,
-    dimension: Dict[str, Any],
-    templates: Dict[str, PromptTemplate],
-    chains: List[RaterChainResult],
+    dimension: dict[str, Any],
+    templates: dict[str, PromptTemplate],
+    chains: list[RaterChainResult],
     decision: FinalDecision,
     guidance: str,
-) -> Dict[str, str]:
+) -> dict[str, str]:
     """按流水线顺序渲染五个阶段的 prompt，用的是各阶段真正调用的那个构造函数。
 
     chains[0] 决定 extract/score 看到的单元（该 Rater 上一步真实选出的编号）；
@@ -349,19 +349,19 @@ def _render_stage_prompts(
 def prompt_command(
     dim: Annotated[str, typer.Option("--dim", help="二级指标（如 d1）。")],
     task: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
     ] = None,
     submission: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--submission", help="提交标识（学号），如 2025213223。"),
     ] = None,
     code: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--code", help="观测点 code（如 D1-1）；缺省取该二级指标下第一个。"),
     ] = None,
     stage: Annotated[
-        Optional[str],
+        str | None,
         typer.Option("--stage", help="只看某个阶段：select/extract/score/adjudicate/feedback。"),
     ] = None,
     rater: Annotated[

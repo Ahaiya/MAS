@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,7 @@ class ProviderEntryConfig:
     api_key_env: str
     model: str = ""
     api_base: str = ""
-    params: Dict[str, Any] = field(default_factory=dict)
+    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -57,12 +57,12 @@ class RubricSnapshot:
     dim_id: str
     dim_name: str
     indicator_description: str
-    dimensions: List[Dict[str, Any]]
+    dimensions: list[dict[str, Any]]
     scale_min: int
     scale_max: int
-    scale_levels: Dict[int, str] = field(default_factory=dict)
+    scale_levels: dict[int, str] = field(default_factory=dict)
 
-    def get_dimension(self, code: str) -> Optional[Dict[str, Any]]:
+    def get_dimension(self, code: str) -> dict[str, Any] | None:
         """按观测点 code 取定义；没有就返回 None。一份量规不过十来个观测点，
         线性扫足够，不额外维护一张查找表。"""
         return next((d for d in self.dimensions if d["code"] == code), None)
@@ -79,7 +79,7 @@ class GuidanceSnapshot:
             by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时校验。"""
 
     overall: str = ""
-    by_dim: Dict[str, str] = field(default_factory=dict)
+    by_dim: dict[str, str] = field(default_factory=dict)
 
     def for_dim(self, dim_id: str) -> str:
         """拼出注入该二级指标的指引全文：全局段 + 该 dim 的条目。

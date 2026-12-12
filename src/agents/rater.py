@@ -8,7 +8,8 @@ select 阶段越界编号静默过滤（只是候选范围，不是证据主张�
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
 from src.agents.prompt_builders import (
@@ -48,7 +49,7 @@ DEFAULT_SELECT_PREVIEW_BYTES = 200
 
 def select(
     package: DataPackage,
-    dimension: Dict[str, Any],
+    dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
     template: PromptTemplate,
@@ -56,7 +57,7 @@ def select(
     indicator_description: str,
     guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
-) -> List[int]:
+) -> list[int]:
     """看「unit_id + 每段前若干字节」选出与该观测点相关的unit_id（粗筛）。
 
     模型幻觉出的编号会被静默过滤——这一步只是缩小候选范围，不是证据主张。
@@ -88,14 +89,14 @@ def select(
 def extract(
     package: DataPackage,
     selected_unit_ids: Sequence[int],
-    dimension: Dict[str, Any],
+    dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
     template: PromptTemplate,
     rater_id: str,
     indicator_description: str,
     guidance: str,
-) -> List[int]:
+) -> list[int]:
     """选中unit 全文 → 证据，返回其中真正构成证据的unit_id。
 
     只有 select 阶段展示过的unit 才在有效范围内；越界编号直接拒绝。
@@ -124,7 +125,7 @@ def extract(
 def score(
     package: DataPackage,
     evidence_unit_ids: Sequence[int],
-    dimension: Dict[str, Any],
+    dimension: dict[str, Any],
     rubric: RubricSnapshot,
     provider: BaseProvider,
     template: PromptTemplate,

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import List, Optional
 
 from src.contracts.trace import StageTrace
 from src.providers.base import BaseProvider, LLMRequest, LLMResponse, ProviderCapability
@@ -26,14 +25,14 @@ class InstrumentedProvider(BaseProvider):
     def __init__(self, inner: BaseProvider) -> None:
         self._inner = inner
         self._lock = threading.Lock()
-        self._traces: List[StageTrace] = []
+        self._traces: list[StageTrace] = []
 
     @property
     def name(self) -> str:
         return self._inner.name
 
     @property
-    def capabilities(self) -> "frozenset[ProviderCapability]":
+    def capabilities(self) -> frozenset[ProviderCapability]:
         return self._inner.capabilities
 
     def complete(self, request: LLMRequest) -> LLMResponse:
@@ -53,12 +52,12 @@ class InstrumentedProvider(BaseProvider):
             self._traces.append(trace)
         return response
 
-    def drain_traces(self) -> List[StageTrace]:
+    def drain_traces(self) -> list[StageTrace]:
         """取走并清空已记录的 StageTrace（按调用完成顺序）。"""
         with self._lock:
             traces, self._traces = self._traces, []
         return traces
 
 
-def _optional_str(value: object) -> Optional[str]:
+def _optional_str(value: object) -> str | None:
     return str(value) if value else None

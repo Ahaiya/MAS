@@ -13,8 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List
-
+from typing import Any
 
 # ── ScoreSource ──────────────────────────────────────────────────────────────
 
@@ -45,7 +44,7 @@ class DimensionScore:
             confidence: 评分者的置信度，范围 [0.0, 1.0]。"""
 
     score: int
-    supporting_unit_ids: List[int]
+    supporting_unit_ids: list[int]
     rationale: str
     confidence: float
 
@@ -53,7 +52,7 @@ class DimensionScore:
         if not (0.0 <= self.confidence <= 1.0):
             raise ValueError(f"confidence must be in [0.0, 1.0], got {self.confidence}.")
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "score": self.score,
             "supporting_unit_ids": list(self.supporting_unit_ids),
@@ -80,11 +79,11 @@ class RaterChainResult:
 
     rater_id: str
     code: str
-    selected_unit_ids: List[int]
-    evidence_unit_ids: List[int]
+    selected_unit_ids: list[int]
+    evidence_unit_ids: list[int]
     score: DimensionScore
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """产物里把 DimensionScore 摊平进这条链，不再多一层嵌套。"""
         return {
             "rater_id": self.rater_id,
@@ -113,10 +112,10 @@ class FinalDecision:
     code: str
     final_score: int
     source: ScoreSource
-    unit_ids: List[int]
+    unit_ids: list[int]
     rationale: str
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "code": self.code,
             "final_score": self.final_score,

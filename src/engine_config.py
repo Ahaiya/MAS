@@ -15,8 +15,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Tuple
+from typing import Any
 
 import yaml
 
@@ -42,7 +43,7 @@ _RUNTIME_FIELDS = (
 )
 
 
-def _coerce(runtime: Dict[str, Any], field: str, default: Any, caster: Callable[[Any], Any]) -> Any:
+def _coerce(runtime: dict[str, Any], field: str, default: Any, caster: Callable[[Any], Any]) -> Any:
     """按字段逐个转换，失败时报出**是哪个字段、值是什么**。
 
     整段 try 起来的写法只会吐一句 `invalid literal for int()`——不告诉人该改哪一行。"""
@@ -65,13 +66,13 @@ class EngineConfigError(Exception):
     """model_config 缺失必需配置时抛出——不静默降级。"""
 
 
-def _load(model_config_path: Path) -> Dict[str, Any]:
+def _load(model_config_path: Path) -> dict[str, Any]:
     if not model_config_path.exists():
         raise EngineConfigError(f"model_config not found: {model_config_path}")
     return yaml.safe_load(model_config_path.read_text(encoding="utf-8")) or {}
 
 
-def _entry_from_dict(raw: Dict[str, Any], *, label: str) -> ProviderEntryConfig:
+def _entry_from_dict(raw: dict[str, Any], *, label: str) -> ProviderEntryConfig:
     """把一个 provider 条目转成 ProviderEntryConfig，三个必填字段缺一不可。"""
     for field in _REQUIRED_ENTRY_FIELDS:
         if not raw.get(field):
@@ -84,7 +85,7 @@ def _entry_from_dict(raw: Dict[str, Any], *, label: str) -> ProviderEntryConfig:
     )
 
 
-def validate_model_config(model_config_path: Path) -> Dict[str, ProviderEntryConfig]:
+def validate_model_config(model_config_path: Path) -> dict[str, ProviderEntryConfig]:
     """只校验结构、不建 provider、不读密钥，因此没有 .env 也能在 CI 里跑。
 
         Returns:
@@ -113,7 +114,7 @@ def validate_model_config(model_config_path: Path) -> Dict[str, ProviderEntryCon
 
 def load_providers_from_model_config(
     model_config_path: Path, retry_config: RetryConfig
-) -> Dict[str, BaseProvider]:
+) -> dict[str, BaseProvider]:
     """校验结构后逐个建 provider。
 
         rater_3 允许缺失——它只在真正触发仲裁时才需要，报错时机在 reconcile.py。
@@ -128,7 +129,7 @@ def load_providers_from_model_config(
         raise EngineConfigError(str(exc)) from exc
 
 
-def _runtime_section(model_config_path: Path) -> Dict[str, Any]:
+def _runtime_section(model_config_path: Path) -> dict[str, Any]:
     """读出 runtime 段并校验形状与字段名（值的转换由各调用方按字段做）。"""
     runtime = _load(model_config_path).get("runtime") or {}
     if not isinstance(runtime, dict):
@@ -159,7 +160,7 @@ def load_context_budget_tokens(model_config_path: Path) -> int:
     return budget
 
 
-def load_runtime_config(model_config_path: Path) -> Tuple[int, RetryConfig]:
+def load_runtime_config(model_config_path: Path) -> tuple[int, RetryConfig]:
     """读 runtime 段，返回 (max_workers, RetryConfig)。
 
         「整段缺失 → 用默认值」是有意为之：runtime 是性能与健壮性旋钮而非必需配置，

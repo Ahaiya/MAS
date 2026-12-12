@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-from typing import List, Mapping
+from collections.abc import Mapping
 
 from src.contracts.scoring import FinalDecision
 
 
 def aggregate_final_decisions(
-    decisions: List[FinalDecision], weights: Mapping[str, float]
+    decisions: list[FinalDecision], weights: Mapping[str, float]
 ) -> float:
     """二级指标分 = 各观测点 final_score 按 `weight` 的加权平均。
 

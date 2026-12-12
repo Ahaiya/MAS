@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 import yaml
 
+from src.contracts.configuration import ProviderEntryConfig
 from src.engine_config import (
     DEFAULT_CONTEXT_BUDGET_TOKENS,
     DEFAULT_MAX_WORKERS,
@@ -22,7 +23,6 @@ from src.engine_config import (
 )
 from src.providers.factory import build_provider
 from src.providers.guards import RetryConfig
-from src.contracts.configuration import ProviderEntryConfig
 
 _ENV_KEYS = ("DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "LLM_API_KEY", "LLM_MODEL", "LLM_API_BASE")
 
@@ -35,7 +35,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _entry(**overrides: Any) -> ProviderEntryConfig:
-    base: Dict[str, Any] = {
+    base: dict[str, Any] = {
         "api_key_env": "DEEPSEEK_API_KEY",
         "model": "deepseek-chat",
         "api_base": "https://api.deepseek.com/v1",
@@ -45,13 +45,13 @@ def _entry(**overrides: Any) -> ProviderEntryConfig:
     return ProviderEntryConfig(**base)
 
 
-def _write(tmp_path: Path, data: Dict[str, Any]) -> Path:
+def _write(tmp_path: Path, data: dict[str, Any]) -> Path:
     path = tmp_path / "model_config.yaml"
     path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
     return path
 
 
-def _provider_entry(api_key_env: str = "DEEPSEEK_API_KEY") -> Dict[str, Any]:
+def _provider_entry(api_key_env: str = "DEEPSEEK_API_KEY") -> dict[str, Any]:
     return {
         "model": "deepseek-chat",
         "api_base": "https://api.deepseek.com/v1",
@@ -60,8 +60,8 @@ def _provider_entry(api_key_env: str = "DEEPSEEK_API_KEY") -> Dict[str, Any]:
     }
 
 
-def _minimal_config(**extra: Any) -> Dict[str, Any]:
-    data: Dict[str, Any] = {
+def _minimal_config(**extra: Any) -> dict[str, Any]:
+    data: dict[str, Any] = {
         "providers": {
             "rater_1": _provider_entry(),
             "rater_2": _provider_entry("DASHSCOPE_API_KEY"),

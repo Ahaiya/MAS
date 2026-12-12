@@ -31,7 +31,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from src.agents import feedback, rater, reconcile
 from src.artifacts import (
@@ -52,13 +52,13 @@ from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, Rubric
 from src.contracts.package import DataPackage
 from src.contracts.scoring import RaterChainResult, ScoreSource
 from src.contracts.trace import RunTraceSummary, StageTrace
-from src.fingerprints import rubric_fingerprint, score_fingerprint
 from src.engine_config import (
     DEFAULT_MAX_WORKERS,
     EngineConfigError,
     load_providers_from_model_config,
     load_runtime_config,
 )
+from src.fingerprints import rubric_fingerprint, score_fingerprint
 from src.providers.base import BaseProvider
 from src.providers.instrumented import InstrumentedProvider
 from src.providers.prompt_loader import PromptLoader, PromptTemplate
@@ -77,8 +77,8 @@ class DimensionEvaluation:
     """一次二级指标评价的完整产物（同时也是落盘到 dim 层的三份 JSON 的内容）。"""
 
     dim_id: str
-    feedback_report: Dict[str, Any]
-    rater_chains_report: Dict[str, Any]
+    feedback_report: dict[str, Any]
+    rater_chains_report: dict[str, Any]
     run_trace: RunTraceSummary
 
 
@@ -93,8 +93,8 @@ class Engine:
         configs_root: Path,
         policy: PolicySnapshot,
         guidance: GuidanceSnapshot,
-        templates: Dict[str, PromptTemplate],
-        providers: Dict[str, BaseProvider],
+        templates: dict[str, PromptTemplate],
+        providers: dict[str, BaseProvider],
         output_dir: Path = Path("artifacts"),
         max_workers: int = DEFAULT_MAX_WORKERS,
     ) -> None:
@@ -111,24 +111,24 @@ class Engine:
         self._policy = policy
         self._guidance = guidance
         self._templates = templates
-        self._providers: Dict[str, InstrumentedProvider] = {
+        self._providers: dict[str, InstrumentedProvider] = {
             name: InstrumentedProvider(p) for name, p in providers.items()
         }
         self._output_dir = Path(output_dir)
         self._max_workers = max_workers
-        self._rubric_cache: Dict[str, RubricSnapshot] = {}
+        self._rubric_cache: dict[str, RubricSnapshot] = {}
 
     @classmethod
     def from_configs(
         cls,
-        configs_root: "Path | str",
+        configs_root: Path | str,
         task_id: str,
         *,
-        model_config_path: "Optional[Path | str]" = None,
-        providers: Optional[Dict[str, BaseProvider]] = None,
-        output_dir: "Path | str" = "artifacts",
-        max_workers: Optional[int] = None,
-    ) -> "Engine":
+        model_config_path: Path | str | None = None,
+        providers: dict[str, BaseProvider] | None = None,
+        output_dir: Path | str = "artifacts",
+        max_workers: int | None = None,
+    ) -> Engine:
         """按约定路径读配置：仲裁策略 + prompts + model_config，建出 Engine。
 
         Args:
@@ -186,7 +186,7 @@ class Engine:
             self._rubric_cache[dim_id] = load_dimension_rubric(self._configs_root, self._active_task_id, dim_id)
         return self._rubric_cache[dim_id]
 
-    def _discover_dim_ids(self) -> List[str]:
+    def _discover_dim_ids(self) -> list[str]:
         return list_task_dimension_ids(self._configs_root, self._active_task_id)
 
     # ── 内部：单个 Rater 完整链（带 trace） ──────────────────────────────────
@@ -195,7 +195,7 @@ class Engine:
         self,
         package: DataPackage,
         code: str,
-        dimension: Dict[str, Any],
+        dimension: dict[str, Any],
         rubric: RubricSnapshot,
         provider: InstrumentedProvider,
         rater_id: str,
@@ -223,12 +223,12 @@ class Engine:
     def _run_dimension_chains(
         self,
         package: DataPackage,
-        dimension: Dict[str, Any],
+        dimension: dict[str, Any],
         rubric: RubricSnapshot,
         rater_1: InstrumentedProvider,
         rater_2: InstrumentedProvider,
         guidance: str,
-    ) -> "tuple[RaterChainResult, RaterChainResult]":
+    ) -> tuple[RaterChainResult, RaterChainResult]:
         """一个观测点的双链评价（rater_1 + rater_2），跑在ThreadPoolExecutor 的 worker 线程里。
         异常原样向上抛出，由`_evaluate_one` 捕获并把这一个观测点标记失败。"""
 
@@ -237,7 +237,7 @@ class Engine:
         chain_b = self._run_rater_chain(package, code, dimension, rubric, rater_2, "rater_2", guidance)
         return chain_a, chain_b
 
-    def _drain_stage_traces(self) -> List[StageTrace]:
+    def _drain_stage_traces(self) -> list[StageTrace]:
         """取走所有 provider 记下的 StageTrace。
         并发下各条记录的产生顺序不确定，按 观测点 → 阶段 → rater 排序，让 run_trace.json 在同样地输入下逐行可比。"""
 
@@ -247,8 +247,8 @@ class Engine:
     def _empty_evaluation(
         self,
         dim_id: str,
-        stage_traces: List[StageTrace],
-        failed_codes: List[Dict[str, str]],
+        stage_traces: list[StageTrace],
+        failed_codes: list[dict[str, str]],
         guidance_text: str,
         rubric: RubricSnapshot,
     ) -> DimensionEvaluation:
@@ -294,7 +294,7 @@ class Engine:
         rater_3 = self._providers.get("rater_3")
         feedback_provider = self._providers["feedback"]
 
-        dimensions: List[Dict[str, Any]] = []
+        dimensions: list[dict[str, Any]] = []
         for code in codes:
             dimension = rubric.get_dimension(code)
             if dimension is None:
@@ -306,9 +306,9 @@ class Engine:
         # ThreadPoolExecutor（GIL 不碍事）。失败隔离落在这一层——一个观测点
         # 抛错（LLM 报错/超时/越界证据）只把它计入 failed_codes，其余
         # 观测点不受影响照常产出；不在这里重试或降级。
-        chains_a: List[RaterChainResult] = []
-        chains_b: List[RaterChainResult] = []
-        failed_codes: List[Dict[str, str]] = []
+        chains_a: list[RaterChainResult] = []
+        chains_b: list[RaterChainResult] = []
+        failed_codes: list[dict[str, str]] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             future_to_code = {
                 executor.submit(
@@ -374,7 +374,7 @@ class Engine:
 
     # ── Facade ─────────────────────────────────────────────────────────────────
 
-    def evaluate(self, package: DataPackage, dim: Optional[str] = None) -> Dict[str, DimensionEvaluation]:
+    def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimensionEvaluation]:
         """执行 rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback；
         同一二级指标下各观测点的 rate 阶段并发执行，其余阶段串行。
 
@@ -394,7 +394,7 @@ class Engine:
         # package_id 是 "{task}/{submission}"，产物目录只用后半段。
         submission = package.package_id.split("/")[-1]
 
-        results: Dict[str, DimensionEvaluation] = {}
+        results: dict[str, DimensionEvaluation] = {}
         for dim_id in dim_ids:
             evaluation = self._evaluate_one(package, dim_id)
             write_feedback_artifact(self._output_dir, task, submission, dim_id, evaluation.feedback_report)

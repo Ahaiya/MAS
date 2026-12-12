@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -117,11 +117,11 @@ class _RecordingEngine:
     """记录 evaluate() 收到什么的假 Engine。"""
 
     def __init__(self) -> None:
-        self.evaluate_calls: List[Any] = []
+        self.evaluate_calls: list[Any] = []
 
     def evaluate(
-        self, package: DataPackage, dim: Optional[str] = None
-    ) -> Dict[str, DimensionEvaluation]:
+        self, package: DataPackage, dim: str | None = None
+    ) -> dict[str, DimensionEvaluation]:
         self.evaluate_calls.append((package, dim))
         return {"d1": _evaluation("d1")}
 
@@ -129,7 +129,7 @@ class _RecordingEngine:
 def _evaluation(
     dim_id: str,
     *,
-    failed_codes: Optional[List[Dict[str, str]]] = None,
+    failed_codes: list[dict[str, str]] | None = None,
 ) -> DimensionEvaluation:
     return DimensionEvaluation(
         dim_id=dim_id,
@@ -179,9 +179,9 @@ def _evaluation_all_failed(dim_id: str) -> DimensionEvaluation:
 
 
 @pytest.fixture
-def recorded(monkeypatch: pytest.MonkeyPatch) -> Dict[str, Any]:
+def recorded(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """把 Engine.from_configs 换成记录器，返回 {"args": ..., "kwargs": ..., "engine": ...}。"""
-    box: Dict[str, Any] = {"kwargs": None, "args": None, "engine": _RecordingEngine()}
+    box: dict[str, Any] = {"kwargs": None, "args": None, "engine": _RecordingEngine()}
 
     def _fake_from_configs(*args: Any, **kwargs: Any) -> _RecordingEngine:
         box["args"] = args
@@ -193,7 +193,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> Dict[str, Any]:
 
 
 def test_eval_读回已解析的数据包(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """eval 不再吃文件路径：按约定去 packages/{task}/{submission}/package.json 找包。"""
     result = _run_eval(packages_root, configs_root, "--dim", "d1")
@@ -206,7 +206,7 @@ def test_eval_读回已解析的数据包(
 
 
 def test_eval_不传_dim_时评全部二级指标(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, configs_root)
 
@@ -216,7 +216,7 @@ def test_eval_不传_dim_时评全部二级指标(
 
 
 def test_eval_透传配置根任务与产物目录(
-    configs_root: Path, packages_root: Path, tmp_path: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, tmp_path: Path, recorded: dict[str, Any]
 ) -> None:
     out = tmp_path / "out"
     result = _run_eval(packages_root, configs_root, "--output-dir", str(out))
@@ -233,7 +233,7 @@ def test_eval_透传配置根任务与产物目录(
 
 
 def test_eval_必须给_task_并列出可选任务(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """漏传 --task 时报错退出，并把可选任务列出来——不许有默认任务静默评错。"""
     result = runner.invoke(
@@ -247,7 +247,7 @@ def test_eval_必须给_task_并列出可选任务(
 
 
 def test_eval_必须给_submission(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = runner.invoke(
         cli.app, ["eval", "--configs", str(configs_root), "--task", "testtask"]
@@ -259,7 +259,7 @@ def test_eval_必须给_submission(
 
 
 def test_eval_拒绝不存在的任务(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, configs_root, task="nosuchtask")
 
@@ -273,7 +273,7 @@ def test_eval_拒绝不存在的任务(
 
 
 def test_eval_找不到包时报错且不调引擎(
-    configs_root: Path, packages_root: Path, recorded: Dict[str, Any]
+    configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """包不存在：报人话，不调引擎。"""
     result = _run_eval(packages_root, configs_root, submission="没解析过的人")
@@ -312,7 +312,7 @@ def test_eval_用户可修的错误只印一行(
 
 
 def test_eval_拒绝不存在的配置目录(
-    packages_root: Path, tmp_path: Path, recorded: Dict[str, Any]
+    packages_root: Path, tmp_path: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, tmp_path / "nope")
 
@@ -328,7 +328,7 @@ def test_eval_一个分都没评出来时退非零(
     但 CLI 必须退非零——否则脚本会把"什么都没评出来"当成功。"""
 
     class _AllFailedEngine:
-        def evaluate(self, _package: Any, dim: Optional[str] = None) -> Dict[str, Any]:
+        def evaluate(self, _package: Any, dim: str | None = None) -> dict[str, Any]:
             return {"d1": _evaluation_all_failed("d1")}
 
     monkeypatch.setattr(cli.Engine, "from_configs", lambda *a, **k: _AllFailedEngine())

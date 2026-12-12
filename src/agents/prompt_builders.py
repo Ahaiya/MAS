@@ -10,7 +10,8 @@ domain 值都来自 contract 对象与运行时从 configs/ 解析出的 RubricS
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult
@@ -18,8 +19,8 @@ from src.providers.prompt_loader import PromptTemplate, render_template
 
 
 def _dimension_anchor_entries(
-    dim: Dict[str, Any], scale_levels: Dict[int, str]
-) -> List[Dict[str, Any]]:
+    dim: dict[str, Any], scale_levels: dict[int, str]
+) -> list[dict[str, Any]]:
     """把观测点的 anchors 与量表档位标签合成锚点行 [{rank, label, text}]，按档位从高到低。
 
     档位标签（优秀/良好/…）来自量表、锚点正文来自观测点，渲染成 `4（优秀）：…`；
@@ -35,7 +36,7 @@ def _dimension_anchor_entries(
     ]
 
 
-def _units_by_ids(package: DataPackage, unit_ids: Sequence[int]) -> List[Dict[str, Any]]:
+def _units_by_ids(package: DataPackage, unit_ids: Sequence[int]) -> list[dict[str, Any]]:
     """按给定编号顺序返回 [{id, type, markdown}]，跳过 package 中不存在的编号。"""
     lookup = {unit.id: unit for unit in package.units}
     return [
@@ -53,8 +54,8 @@ def _preview_by_bytes(text: str, max_bytes: int) -> str:
 
 def build_rater_select_prompt(
     package: DataPackage,
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     template: PromptTemplate,
     indicator_description: str,
     guidance: str,
@@ -100,8 +101,8 @@ def build_rater_select_prompt(
 def build_rater_extraction_prompt(
     package: DataPackage,
     selected_unit_ids: Sequence[int],
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     template: PromptTemplate,
     indicator_description: str,
     guidance: str,
@@ -132,8 +133,8 @@ def build_rater_extraction_prompt(
 def build_rater_scoring_prompt(
     package: DataPackage,
     evidence_unit_ids: Sequence[int],
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     template: PromptTemplate,
 ) -> str:
     """
@@ -157,8 +158,8 @@ def build_rater_scoring_prompt(
 
 def build_adjudication_prompt(
     package: DataPackage,
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     chain_a: RaterChainResult,
     chain_b: RaterChainResult,
     template: PromptTemplate,
@@ -204,8 +205,8 @@ def build_adjudication_prompt(
 def build_feedback_prompt(
     package: DataPackage,
     decision: FinalDecision,
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     template: PromptTemplate,
 ) -> str:
     """

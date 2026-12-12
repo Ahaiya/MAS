@@ -17,8 +17,7 @@ rater="rater_3" 的条目。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 # ── StageTrace ─────────────────────────────────────────────────────────────
 
@@ -38,8 +37,8 @@ class StageTrace:
             ms: 该阶段耗时（毫秒）。"""
 
     stage: str
-    rater: Optional[str]
-    code: Optional[str]
+    rater: str | None
+    code: str | None
     llm_calls: int
     tokens: int
     ms: float
@@ -58,7 +57,7 @@ class StageTrace:
                 f"StageTrace '{self.stage}': ms must be >= 0, got {self.ms}."
             )
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "stage": self.stage,
             "rater": self.rater,
@@ -105,15 +104,15 @@ class RunTraceSummary:
     dim: str
     total_tokens: int
     total_ms: float
-    adjudicated_codes: List[str]
-    stage_traces: List[StageTrace]
-    failed_codes: List[Dict[str, str]] = field(default_factory=list)
+    adjudicated_codes: list[str]
+    stage_traces: list[StageTrace]
+    failed_codes: list[dict[str, str]] = field(default_factory=list)
     guidance: str = ""
     guidance_fingerprint: str = ""
     rubric_fingerprint: str = ""
     score_fingerprint: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "run_id": self.run_id,
             "configs_ref": self.configs_ref,

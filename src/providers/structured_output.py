@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from src.providers.base import ProviderParseError
 
@@ -22,8 +22,8 @@ from src.providers.base import ProviderParseError
 def normalize_structured_output(
     content: str,
     *,
-    schema: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
+    schema: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """
     将原始 provider 文本解析并规范化为已验证的 dict。
     
@@ -63,7 +63,7 @@ def normalize_structured_output(
 
 # ── 内部辅助函数 ──────────────────────────────────────────────────────────
 
-def _ensure_dict(value: Any, raw: str) -> Dict[str, Any]:
+def _ensure_dict(value: Any, raw: str) -> dict[str, Any]:
     """将非 dict JSON 值包装成 dict，以便调用者始终获得 dict。"""
     if isinstance(value, dict):
         return value
@@ -74,12 +74,12 @@ def _ensure_dict(value: Any, raw: str) -> Dict[str, Any]:
 
 
 def _validate_required_fields(
-    data: Dict[str, Any],
-    schema: Dict[str, Any],
+    data: dict[str, Any],
+    schema: dict[str, Any],
     raw: str,
 ) -> None:
     """检查 schema['required'] 中列出的所有字段是否都存在于 data 中。"""
-    required: List[str] = schema.get("required", [])
+    required: list[str] = schema.get("required", [])
     missing = [field for field in required if field not in data]
     if missing:
         raise ProviderParseError(

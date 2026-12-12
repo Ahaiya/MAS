@@ -9,7 +9,8 @@ LLMResponse；脚本耗尽时报错而不是静默返回空响应，避免测试
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.providers.base import (
     BaseProvider,
@@ -24,11 +25,11 @@ _ZERO_USAGE = TokenUsage(prompt_tokens=0, completion_tokens=0, total_tokens=0)
 
 
 def fake_response(
-    data: Dict[str, Any],
+    data: dict[str, Any],
     *,
     provider_name: str = "fake",
     model_id: str = "fake-model",
-    usage: Optional[TokenUsage] = None,
+    usage: TokenUsage | None = None,
 ) -> LLMResponse:
     """构造一个内容为 JSON 序列化 data 的 LLMResponse，供 FakeProvider 脚本化使用。"""
     return LLMResponse(
@@ -44,9 +45,9 @@ class FakeProvider(BaseProvider):
     """按调用顺序回放脚本化 LLMResponse 的测试 provider。"""
 
     def __init__(self, responses: Sequence[LLMResponse], *, name: str = "fake") -> None:
-        self._responses: List[LLMResponse] = list(responses)
+        self._responses: list[LLMResponse] = list(responses)
         self._name = name
-        self.requests: List[LLMRequest] = []
+        self.requests: list[LLMRequest] = []
 
     @property
     def name(self) -> str:

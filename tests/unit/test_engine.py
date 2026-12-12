@@ -1,7 +1,7 @@
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any
 
 import pytest
 
@@ -34,7 +34,7 @@ dimensions:
 _SUB_DIM_TEMPLATE = '  - {{code: "{code}", name: "sub {code}", weight: {weight}, anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}'
 
 
-def _write_dim_yaml(dim_dir: Path, dim_id: str, sub_dim_codes: list, weights: Optional[list] = None) -> None:
+def _write_dim_yaml(dim_dir: Path, dim_id: str, sub_dim_codes: list, weights: list | None = None) -> None:
     # 权重必须和为 1.0（量规校验要求）；缺省按观测点数均分
     weights = weights or [1 / len(sub_dim_codes)] * len(sub_dim_codes)
     sub_dims = "\n".join(
@@ -124,8 +124,8 @@ class _StageAwareProvider(BaseProvider):
         self,
         *,
         score: int = 3,
-        scores: Optional[Dict[str, int]] = None,
-        fail_on_code: Optional[str] = None,
+        scores: dict[str, int] | None = None,
+        fail_on_code: str | None = None,
         name: str = "stage_aware",
     ) -> None:
         self._score = score
@@ -175,7 +175,7 @@ def _text_response(text: str, tokens: int = 10) -> LLMResponse:
     )
 
 
-def _consensus_rater_providers(score: int = 3) -> Dict[str, BaseProvider]:
+def _consensus_rater_providers(score: int = 3) -> dict[str, BaseProvider]:
     """两个 rater 对每个观测点都打相同分——一致，不触发仲裁。"""
     script = [
         fake_response({"selected_unit_ids": [0, 1]}),
@@ -188,11 +188,11 @@ def _consensus_rater_providers(score: int = 3) -> Dict[str, BaseProvider]:
 def _engine(
     configs_root: Path,
     *,
-    extra_providers: Optional[Dict[str, BaseProvider]] = None,
-    rater_providers: Optional[Dict[str, BaseProvider]] = None,
-    output_dir: Optional[Path] = None,
+    extra_providers: dict[str, BaseProvider] | None = None,
+    rater_providers: dict[str, BaseProvider] | None = None,
+    output_dir: Path | None = None,
 ) -> Engine:
-    providers: Dict[str, BaseProvider] = dict(rater_providers or _consensus_rater_providers())
+    providers: dict[str, BaseProvider] = dict(rater_providers or _consensus_rater_providers())
     providers["feedback"] = FakeProvider([_text_response("反馈")] * 4)
     providers.update(extra_providers or {})
     return Engine.from_configs(
@@ -470,7 +470,7 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
     """max_workers=1（串行）与 max_workers=3（并发）跑同一份数据，产出必须一致。"""
 
     def _run(max_workers: int) -> dict:
-        providers: Dict[str, BaseProvider] = {
+        providers: dict[str, BaseProvider] = {
             "rater_1": _StageAwareProvider(score=3, name="r1"),
             "rater_2": _StageAwareProvider(score=3, name="r2"),
             "feedback": FakeProvider([_text_response("反馈")] * 3),
@@ -519,7 +519,7 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(configs_root_m
             )
             return fake_response(data)
 
-    providers: Dict[str, BaseProvider] = {
+    providers: dict[str, BaseProvider] = {
         "rater_1": _SlowProvider(0.05),
         "rater_2": _SlowProvider(0.05),
         "feedback": FakeProvider([_text_response("反馈")] * 3),
@@ -541,7 +541,7 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(configs_root_m
 # ── 观测点权重 ────────────────────────────────────────────────────────────────
 
 
-def _weighted_providers(scores: Dict[str, int], **kwargs: Any) -> Dict[str, BaseProvider]:
+def _weighted_providers(scores: dict[str, int], **kwargs: Any) -> dict[str, BaseProvider]:
     return {
         "rater_1": _StageAwareProvider(scores=scores, name="r1", **kwargs),
         "rater_2": _StageAwareProvider(scores=scores, name="r2", **kwargs),
@@ -586,7 +586,7 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
 
 def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path: Path) -> None:
     """D1-2 的 rater_1 调用抛错：只有 D1-2 被标记失败，D1-1/D1-3 照常产出并落盘。"""
-    providers: Dict[str, BaseProvider] = {
+    providers: dict[str, BaseProvider] = {
         "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-2", name="r1"),
         "rater_2": _StageAwareProvider(score=3, name="r2"),
         "feedback": FakeProvider([_text_response("反馈")] * 2),
@@ -626,7 +626,7 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
     此时没有任何 FinalDecision 可聚合——硬把空 decisions 往下送会在
     aggregate_final_decisions 炸出一条与根因无关的"decisions 不能为空"，把真正
     的原因（鉴权失败/超时/限流）全埋掉。跳过 reconcile/feedback，照常落盘。"""
-    providers: Dict[str, BaseProvider] = {
+    providers: dict[str, BaseProvider] = {
         "rater_1": _StageAwareProvider(score=3, fail_on_code="*", name="r1"),
         "rater_2": _StageAwareProvider(score=3, name="r2"),
         "feedback": FakeProvider([]),
@@ -661,7 +661,7 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
 ) -> None:
     """一个二级指标整体失败，不能拖垮同一 submission 下其余二级指标（US31：不崩整份
     提交）。configs_root 里 d1/d2 各有一个观测点，让 d1 的那个必失败。"""
-    providers: Dict[str, BaseProvider] = {
+    providers: dict[str, BaseProvider] = {
         "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-1", name="r1"),
         "rater_2": _StageAwareProvider(score=3, name="r2"),
         "feedback": FakeProvider([_text_response("反馈")] * 4),

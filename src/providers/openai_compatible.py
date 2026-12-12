@@ -15,7 +15,7 @@ OpenAI 兼容的 Provider 适配器。
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any
 
 import openai
 
@@ -43,8 +43,8 @@ class OpenAICompatibleProvider(BaseProvider):
         *,
         api_key: str,
         model_id: str,
-        api_base: Optional[str] = None,
-        default_params: Optional[Dict[str, Any]] = None,
+        api_base: str | None = None,
+        default_params: dict[str, Any] | None = None,
         timeout: float = _DEFAULT_TIMEOUT,
     ) -> None:
         self._api_key = api_key
@@ -77,7 +77,7 @@ class OpenAICompatibleProvider(BaseProvider):
             messages.append({"role": "system", "content": request.system})
         messages.append({"role": "user", "content": request.prompt})
 
-        call_kwargs: Dict[str, Any] = {
+        call_kwargs: dict[str, Any] = {
             "model": request.model_id or self._model_id,
             "messages": messages,
         }
@@ -129,7 +129,7 @@ class OpenAICompatibleProvider(BaseProvider):
                 total_tokens=word_count,
             )
 
-        structured: Optional[Dict[str, Any]] = None
+        structured: dict[str, Any] | None = None
         if request.output_schema is not None and content:
             import json
             try:
@@ -152,14 +152,14 @@ class OpenAICompatibleProvider(BaseProvider):
 
 
 def _merge_params(
-    default_params: Dict[str, Any],
-    request_params: Dict[str, Any],
-) -> Dict[str, Any]:
+    default_params: dict[str, Any],
+    request_params: dict[str, Any],
+) -> dict[str, Any]:
     """将 Provider 默认值与单次请求的覆盖值合并。
     
         请求参数优先。当双方都提供嵌套字典时（例如
         ``extra_body``），也会合并该层级，以便重试时仅覆盖其需要的特定嵌套键。"""
-    merged: Dict[str, Any] = dict(default_params or {})
+    merged: dict[str, Any] = dict(default_params or {})
     for key, value in (request_params or {}).items():
         if isinstance(merged.get(key), dict) and isinstance(value, dict):
             nested = dict(merged[key])

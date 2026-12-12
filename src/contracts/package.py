@@ -18,8 +18,7 @@ DataPackage 是引擎的最小输入单元：量规 + DataPackage → 评价。�
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 # ── Unit ─────────────────────────────────────────────────────────────────────
 
@@ -41,7 +40,7 @@ class Unit:
     source_file: str
     page: int
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "markdown": self.markdown,
@@ -51,7 +50,7 @@ class Unit:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "Unit":
+    def from_dict(cls, data: dict[str, Any]) -> Unit:
         return cls(
             id=int(data["id"]),
             markdown=str(data["markdown"]),
@@ -74,8 +73,8 @@ class DataPackage:
         provenance: 溯源信息（由产出方填写，引擎不解读）。"""
 
     package_id: str
-    units: List[Unit]
-    provenance: Dict[str, Any]
+    units: list[Unit]
+    provenance: dict[str, Any]
 
     def __post_init__(self) -> None:
         seen_ids = set()
@@ -86,14 +85,14 @@ class DataPackage:
                 )
             seen_ids.add(unit.id)
 
-    def get_unit(self, unit_id: int) -> Optional[Unit]:
+    def get_unit(self, unit_id: int) -> Unit | None:
         """返回给定编号的 Unit；不存在则返回 None。"""
         for unit in self.units:
             if unit.id == unit_id:
                 return unit
         return None
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "package_id": self.package_id,
             "units": [u.to_dict() for u in self.units],
@@ -101,7 +100,7 @@ class DataPackage:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "DataPackage":
+    def from_dict(cls, data: dict[str, Any]) -> DataPackage:
         """读回 package.json——产物里的 unit_ids 要解读回原文就得有这一步。"""
         return cls(
             package_id=str(data["package_id"]),

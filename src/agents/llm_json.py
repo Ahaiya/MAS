@@ -8,14 +8,14 @@ rater.py（select/extract/score）与 adjudicator.py（Rater3 仲裁）的每次
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Set
+from typing import Any
 
 from src.providers.base import BaseProvider, LLMRequest, LLMResponse
 from src.providers.prompt_loader import PromptTemplate
 from src.providers.structured_output import normalize_structured_output
 
 
-def _parse_json_response(response: LLMResponse, schema: Dict[str, Any]) -> Dict[str, Any]:
+def _parse_json_response(response: LLMResponse, schema: dict[str, Any]) -> dict[str, Any]:
     if response.structured_data is not None:
         return response.structured_data
     return normalize_structured_output(response.content, schema=schema)
@@ -24,14 +24,14 @@ def _parse_json_response(response: LLMResponse, schema: Dict[str, Any]) -> Dict[
 def call_llm(
     provider: BaseProvider,
     prompt_text: str,
-    schema: Dict[str, Any],
+    schema: dict[str, Any],
     *,
     node_id: str,
     stage_name: str,
     code: str,
     rater_id: str,
     template: PromptTemplate,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """构造带 metadata 的 LLMRequest、调用 provider、解析结构化输出为 dict。"""
     request = LLMRequest(
         prompt=prompt_text,
@@ -48,12 +48,12 @@ def call_llm(
     return _parse_json_response(response, schema)
 
 
-def coerce_int_ids(raw: Any) -> List[int]:
+def coerce_int_ids(raw: Any) -> list[int]:
     """把模型返回的 unit_ids 原样容错转换为 int 列表，去重且保持首次出现顺序。"""
     if not isinstance(raw, list):
         return []
-    seen: Set[int] = set()
-    ids: List[int] = []
+    seen: set[int] = set()
+    ids: list[int] = []
     for item in raw:
         try:
             unit_id = int(item)
@@ -66,7 +66,7 @@ def coerce_int_ids(raw: Any) -> List[int]:
     return ids
 
 
-def reject_out_of_bounds(ids: List[int], valid_ids: Set[int], *, rater_id: str, stage: str) -> None:
+def reject_out_of_bounds(ids: list[int], valid_ids: set[int], *, rater_id: str, stage: str) -> None:
     """模型引用的 unit_ids 必须都在 valid_ids 内，否则直接拒绝（不静默降级）。"""
     invalid = [uid for uid in ids if uid not in valid_ids]
     if invalid:

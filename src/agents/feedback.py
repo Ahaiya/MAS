@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from src.agents.prompt_builders import build_feedback_prompt
 from src.contracts.configuration import RubricSnapshot
@@ -17,7 +18,7 @@ from src.providers.base import BaseProvider, LLMRequest
 from src.providers.prompt_loader import PromptTemplate
 
 
-def build_radar_data(decisions: Sequence[FinalDecision]) -> List[Dict[str, Any]]:
+def build_radar_data(decisions: Sequence[FinalDecision]) -> list[dict[str, Any]]:
     """雷达图数据：各观测点分数数组，按 code 排序，供下游渲染。"""
     return [
         {"code": d.code, "score": d.final_score}
@@ -28,8 +29,8 @@ def build_radar_data(decisions: Sequence[FinalDecision]) -> List[Dict[str, Any]]
 def generate_feedback_text(
     package: DataPackage,
     decision: FinalDecision,
-    dimension: Dict[str, Any],
-    scale_levels: Dict[int, str],
+    dimension: dict[str, Any],
+    scale_levels: dict[int, str],
     provider: BaseProvider,
     template: PromptTemplate,
 ) -> str:
@@ -55,10 +56,10 @@ def build_feedback_report(
     rubric: RubricSnapshot,
     provider: BaseProvider,
     template: PromptTemplate,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点
     final_score/source/证据 unit_ids/文字反馈（证据存 unit_ids，不存复述原文）。"""
-    dimensions_out: Dict[str, Any] = {}
+    dimensions_out: dict[str, Any] = {}
     for decision in sorted(decisions, key=lambda d: d.code):
         dimension = rubric.get_dimension(decision.code)
         if dimension is None:
@@ -85,7 +86,7 @@ def build_rater_chains_report(
     chains_a: Sequence[RaterChainResult],
     chains_b: Sequence[RaterChainResult],
     decisions: Sequence[FinalDecision],
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """产出 rater_chains.json 的完整内容：双链完整证据（各自 rationale/confidence
     俱全）+ 最终决策（source 标记哪些经过仲裁），审计用。
 

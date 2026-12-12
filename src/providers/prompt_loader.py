@@ -14,11 +14,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Union
+from typing import Any
 
 import yaml
 from jinja2 import Environment, StrictUndefined
-
 
 # ── 值对象 ──────────────────────────────────────────────────────────────
 
@@ -46,7 +45,7 @@ class PromptLoader:
         prompt_template: |
           Hello {{ name }}!"""
 
-    def load(self, path: Union[str, Path]) -> PromptTemplate:
+    def load(self, path: str | Path) -> PromptTemplate:
         """
         将 YAML prompt 模板文件加载到 PromptTemplate 中。
         
@@ -84,7 +83,7 @@ class PromptLoader:
         self,
         template_name: str,
         dimension_id: str,
-        prompts_root: Union[str, Path] = "configs/prompts",
+        prompts_root: str | Path = "configs/prompts",
     ) -> PromptTemplate:
         """如果存在 override 模板则加载；否则加载 global 模板。
         
@@ -98,7 +97,7 @@ class PromptLoader:
             return self.load(override_path)
         return self.load(root / f"{name}.yaml")
 
-    def render(self, template: PromptTemplate, context: Dict[str, Any]) -> str:
+    def render(self, template: PromptTemplate, context: dict[str, Any]) -> str:
         """
         使用提供的 context dict 渲染 PromptTemplate。
         
@@ -124,11 +123,11 @@ class PromptLoader:
 _default_loader = PromptLoader()
 
 
-def load_template(path: Union[str, Path]) -> PromptTemplate:
+def load_template(path: str | Path) -> PromptTemplate:
     """使用默认加载器加载 YAML prompt 模板。"""
     return _default_loader.load(path)
 
 
-def render_template(template: PromptTemplate, context: Dict[str, Any]) -> str:
+def render_template(template: PromptTemplate, context: dict[str, Any]) -> str:
     """使用默认加载器渲染 PromptTemplate。"""
     return _default_loader.render(template, context)

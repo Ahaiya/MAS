@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Sequence
+from collections.abc import Sequence
 
 from src.agents import adjudicator
 from src.contracts.configuration import PolicySnapshot, RubricSnapshot
@@ -16,7 +16,7 @@ from src.providers.base import BaseProvider
 from src.providers.prompt_loader import PromptTemplate
 
 
-def _by_code(chains: Sequence[RaterChainResult]) -> Dict[str, RaterChainResult]:
+def _by_code(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResult]:
     return {c.code: c for c in chains}
 
 
@@ -26,9 +26,9 @@ def reconcile(
     chains_b: Sequence[RaterChainResult],
     rubric: RubricSnapshot,
     policy: PolicySnapshot,
-    rater_3_provider: Optional[BaseProvider] = None,
-    adjudication_template: Optional[PromptTemplate] = None,
-) -> List[FinalDecision]:
+    rater_3_provider: BaseProvider | None = None,
+    adjudication_template: PromptTemplate | None = None,
+) -> list[FinalDecision]:
     """比较两条 Rater 链，逐观测点产出唯一 FinalDecision。
 
     未触发仲裁规则的维度 → source=consensus，取 chains_a 的分数为一致值。
@@ -56,7 +56,7 @@ def reconcile(
 
     triggered = needs_adjudication(list(chains_a), list(chains_b), policy)
 
-    decisions: List[FinalDecision] = []
+    decisions: list[FinalDecision] = []
     for code in sorted(dims_a):
         chain_a = by_a[code]
         chain_b = by_b[code]

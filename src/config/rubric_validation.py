@@ -13,7 +13,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, NoReturn
+from typing import Any, NoReturn
 
 from src.config.errors import ConfigCompileError
 
@@ -28,7 +28,7 @@ def _fail(source: str, message: str) -> NoReturn:
     raise ConfigCompileError(f"{source}: {message}")
 
 
-def _require_non_blank_str(data: Dict[str, Any], key: str, source: str, where: str = "") -> str:
+def _require_non_blank_str(data: dict[str, Any], key: str, source: str, where: str = "") -> str:
     value = data.get(key)
     prefix = f"{where}的 " if where else ""
     if value is None:
@@ -38,7 +38,7 @@ def _require_non_blank_str(data: Dict[str, Any], key: str, source: str, where: s
     return str(value)
 
 
-def _require_int(data: Dict[str, Any], key: str, source: str, where: str) -> int:
+def _require_int(data: dict[str, Any], key: str, source: str, where: str) -> int:
     value = data.get(key)
     if value is None:
         _fail(source, f"{where}缺少必填字段 '{key}'")
@@ -47,10 +47,10 @@ def _require_int(data: Dict[str, Any], key: str, source: str, where: str) -> int
     return int(value)
 
 
-def _normalize_rank_keys(mapping: Any) -> Dict[int, Any]:
+def _normalize_rank_keys(mapping: Any) -> dict[int, Any]:
     """YAML 的整数键可能解析成 int 也可能是 str，统一成 int；非整数键原样丢弃
     （由调用方的"覆盖每一档"检查负责报错）。"""
-    out: Dict[int, Any] = {}
+    out: dict[int, Any] = {}
     for key, value in (mapping or {}).items():
         try:
             out[int(key)] = value
@@ -82,7 +82,7 @@ def _require_covers_every_rank(
         _fail(source, f"{where}的 '{field}' 在档位 {blank} 上是空文本")
 
 
-def _validate_scale(data: Dict[str, Any], source: str) -> tuple[int, int]:
+def _validate_scale(data: dict[str, Any], source: str) -> tuple[int, int]:
     scale = data.get("scale")
     if not isinstance(scale, dict):
         _fail(source, f"缺少必填字段 'scale' 或它不是映射，实际为 {scale!r}")
@@ -99,14 +99,14 @@ def _validate_scale(data: Dict[str, Any], source: str) -> tuple[int, int]:
 
 
 def _validate_observation_points(
-    data: Dict[str, Any], scale_min: int, scale_max: int, source: str
+    data: dict[str, Any], scale_min: int, scale_max: int, source: str
 ) -> None:
     points = data.get("dimensions")
     if not isinstance(points, list) or not points:
         _fail(source, f"缺少必填字段 'dimensions'（观测点列表）或它为空，实际为 {points!r}")
 
-    seen_codes: Dict[str, int] = {}
-    weights: List[float] = []
+    seen_codes: dict[str, int] = {}
+    weights: list[float] = []
 
     for index, point in enumerate(points):
         where = f"dimensions[{index}]"

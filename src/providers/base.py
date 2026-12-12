@@ -20,8 +20,7 @@ from __future__ import annotations
 import abc
 from dataclasses import dataclass, field
 from enum import Enum, auto
-from typing import Any, Dict, Optional
-
+from typing import Any
 
 # ── 值对象 ──────────────────────────────────────────────────────────────────
 
@@ -48,11 +47,11 @@ class LLMRequest:
         metadata      : 用于追踪/调试工具的可选非 provider 元数据。"""
 
     prompt: str
-    system: Optional[str] = None
-    model_id: Optional[str] = None
-    params: Dict[str, Any] = field(default_factory=dict)
-    output_schema: Optional[Dict[str, Any]] = None
-    metadata: Dict[str, Any] = field(default_factory=dict)
+    system: str | None = None
+    model_id: str | None = None
+    params: dict[str, Any] = field(default_factory=dict)
+    output_schema: dict[str, Any] | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.prompt:
@@ -72,7 +71,7 @@ class LLMResponse:
         model_id        : 此调用使用的 model 标识符。"""
 
     content: str
-    structured_data: Optional[Dict[str, Any]]
+    structured_data: dict[str, Any] | None
     usage: TokenUsage
     provider_name: str
     model_id: str
@@ -95,7 +94,7 @@ class ProviderError(Exception):
 
 class ProviderCallError(ProviderError):
     """当底层 API 调用失败时引发（network, auth, rate-limit, …）。"""
-    def __init__(self, message: str, *, status_code: Optional[int] = None) -> None:
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
 

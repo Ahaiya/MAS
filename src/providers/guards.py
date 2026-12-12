@@ -17,9 +17,9 @@ RetryConfig 包含所有守护层参数，并在构造时对其进行验证。
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass
-from typing import Optional
 
 from src.providers.base import (
     BaseProvider,
@@ -29,7 +29,6 @@ from src.providers.base import (
     ProviderCapability,
     ProviderParseError,
 )
-
 
 # ── RetryConfig ───────────────────────────────────────────────────────────────
 
@@ -49,7 +48,7 @@ class RetryConfig:
 
     max_retries: int = 3
     retry_delay_seconds: float = 1.0
-    timeout_seconds: Optional[float] = None
+    timeout_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.max_retries < 0:

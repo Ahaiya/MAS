@@ -4,7 +4,6 @@ from pathlib import Path
 from src.agents import feedback
 from src.artifacts import (
     dim_dir,
-    submission_dir,
     write_feedback_artifact,
     write_rater_chains_artifact,
 )

@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, Any, Mapping, Tuple
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:  # 只为类型：避免 contracts ↔ fingerprints 的运行时循环导入
     from src.contracts.configuration import RubricSnapshot
@@ -35,7 +36,7 @@ def digest(payload: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:_DIGEST_CHARS]
 
 
-def rubric_fingerprint(rubric: "RubricSnapshot") -> str:
+def rubric_fingerprint(rubric: RubricSnapshot) -> str:
     """量规指纹：覆盖 indicator_description、scale、每个观测点的 code/name/weight/anchors。
 
     **排除 `dim_name`**——它只被读进快照，从不进任何 prompt 或计算，改个显示名
@@ -66,7 +67,7 @@ def rubric_fingerprint(rubric: "RubricSnapshot") -> str:
     )
 
 
-def score_fingerprint(scores: Mapping[str, Tuple[int, str]]) -> str:
+def score_fingerprint(scores: Mapping[str, tuple[int, str]]) -> str:
     """分数层指纹：`{观测点 code: (final_score, source)}`。
 
     吃裸数据而不是 `FinalDecision`：从 `feedback.json` 读回来的就是裸数据，
