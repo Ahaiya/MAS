@@ -18,7 +18,7 @@ providers:
       temperature: 0.0
 
   rater_2:
-    model: "glm-5.2"
+    model: "qwen-plus"
     # 百炼「默认业务空间」的专属接入地址；密钥是该业务空间的 key（sk-ws-…）。
     api_base: "https://llm-ryjhh5iaibhbu5ad.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
     api_key_env: "DASHSCOPE_API_KEY"
