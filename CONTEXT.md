@@ -41,16 +41,3 @@
 | 凭证 | `api_key_env` | 属于厂商账号，按厂商命名，多个角色可以共用 |
 | 运行期参数 | `runtime` | 并发上限、超时、重试 |
 | 指纹 | `*_fingerprint` | 用于判断量规、分数、指引是否发生变化，见 [ADR-0005](docs/adr/0005-fingerprints.md) |
-
-## 与现有代码的差异（重构中迁移）
-
-| 现有代码 | 目标 |
-|---|---|
-| 每个 dim 一份 `dimension/<dim>_rubric.yaml`，各自带一份量表 | 每个任务一份 `rubric.yaml`，只有一份量表 |
-| 没有 domain 节点，靠 id 首字母推断 | domain 是显式节点，必填 |
-| 观测点在代码里叫 `dimension` / `dimensions`（如 `RubricSnapshot.dimensions`、`get_dimension()`、`DimensionScore`、提示词变量 `dimension_name`） | `point` / `points` |
-| 观测点标识符叫 `code`，dim 标识符是小写的 `a1` | `point_id`（`A1-1`）、`dim_id`（`A1`） |
-| `anchors` | `descriptors` |
-| `indicator_description` | `dim.description` |
-| 每个 dim 必须写观测点 | 观测点可以不写，由隐含观测点兜底 |
-| `drift_min_dimensions` | `drift_min_points` |

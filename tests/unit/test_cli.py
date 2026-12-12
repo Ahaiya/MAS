@@ -590,3 +590,16 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
         assert result.exit_code == 0, result.output
         sent = log.prompts(stage=stage, point_id="D1-1", rater="rater_1")[0]
         assert sent in result.output
+
+
+def test_config_validate_rejects_wrong_case_dim_in_guidance(configs_root: Path) -> None:
+    """guidance.yaml 的 by_dim 按原文 dim_id 区分大小写校验。"""
+    (configs_root / "tasks" / "testtask" / "guidance.yaml").write_text(
+        'by_dim:\n  d1: "小写的 d1 不该通过"\n', encoding="utf-8"
+    )
+
+    result = _run_validate(configs_root)
+
+    assert result.exit_code == 1
+    assert "CONFIG_INVALID" in result.output
+    assert "d1" in result.output
