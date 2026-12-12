@@ -41,7 +41,7 @@ uv run python -m tests.bench.bench_engine              # 性能基准，对照�
 
 | 用途 | 使用 |
 |---|---|
-| LLM 调用、重试、超时、结构化输出 | `langchain-core`；DeepSeek 用 `langchain-deepseek`；Qwen 的接入方式在阶段 0 实测后补写到这里 |
+| LLM 调用、重试、超时、结构化输出 | `langchain-core`；DeepSeek 用 `langchain-deepseek`；Qwen（及百炼上的其他模型）用 `langchain-openai` 的 `ChatOpenAI` 走 DashScope 兼容模式；结构化输出统一 `method="function_calling"`，见 [ADR-0007](docs/adr/0007-langchain-lightweight.md) |
 | 流水线编排、并发、进度事件、调用追踪 | LCEL（`Runnable`、`RunnableParallel`、`.batch` 配合 `max_concurrency`）、回调、`astream_events` |
 | 提示词模板 | `ChatPromptTemplate`（`template_format="jinja2"`） |
 | 测试用的假模型 | `langchain_core` 自带的 fake chat model |
