@@ -68,6 +68,13 @@ class CallTraceCollector(BaseCallbackHandler):
             self._started[run_id] = (dict(metadata or {}), time.perf_counter())
 
     def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
+        self._record(run_id, tokens=_total_tokens(response))
+
+    def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
+        # 失败的调用同样占用了时间和配额，照记一条（token 记 0）；失败原因在 failed_codes 里。
+        self._record(run_id, tokens=0)
+
+    def _record(self, run_id: UUID, *, tokens: int) -> None:
         with self._lock:
             metadata, started = self._started.pop(run_id)
         trace = StageTrace(
@@ -75,15 +82,11 @@ class CallTraceCollector(BaseCallbackHandler):
             rater=_optional_str(metadata.get("rater")),
             code=_optional_str(metadata.get("code")),
             llm_calls=1,
-            tokens=_total_tokens(response),
+            tokens=tokens,
             ms=(time.perf_counter() - started) * 1000,
         )
         with self._lock:
             self._traces.append(trace)
-
-    def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
-        with self._lock:
-            self._started.pop(run_id, None)
 
     def stage_traces(self) -> list[StageTrace]:
         """按 观测点 → 阶段 → rater 排序的记录，让 run_trace.json 在同样的输入下逐行可比。"""

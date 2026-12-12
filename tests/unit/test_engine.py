@@ -620,6 +620,20 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
     assert run_trace_data["failed_codes"] == [{"code": "D1-2", "error": failed[0]["error"]}]
 
 
+def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> None:
+    """失败的调用同样花了时间（可能还有配额），run_trace 里要有它，token 记 0。"""
+    raters = {
+        "rater_1": _stage_aware_model(score=3, fail_on_code="D1-1", name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
+    }
+
+    trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"]
+
+    entries = [(s.stage, s.rater, s.code, s.tokens) for s in trace.run_trace.stage_traces]
+    assert entries == [("select", "rater_1", "D1-1", 0)]
+    assert [f["code"] for f in trace.run_trace.failed_codes] == ["D1-1"]
+
+
 def test_all_dimensions_failing_records_errors_without_masking_them(
     configs_root_multi: Path, tmp_path: Path
 ) -> None:
