@@ -2,12 +2,15 @@
 双链比较：一致直接决策（source=consensus），分歧触发 Rater3 仲裁（source=adjudicated）。
 
 所有触发仲裁的观测点通过 LCEL `.batch` / `.abatch` 并行复议，共享同一套并发配置。
+`reconcile_with_isolation` / `areconcile_with_isolation` 将单个观测点的仲裁失败隔离进
+`failed_points`，不中断同二级指标下其余观测点（缺少 `rater_3` 配置及取消/超时异常除外）。
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
@@ -16,10 +19,16 @@ from langchain_core.runnables import RunnableConfig
 from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
 from src.contracts.configuration import AdjudicationPolicy
-from src.contracts.errors import AdjudicationError, EvaluationError
+from src.contracts.errors import (
+    AdjudicationError,
+    DeadlineExceededError,
+    EvaluationCancelledError,
+    EvaluationError,
+)
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Dim, Scale
 from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
+from src.contracts.trace import FailedPoint
 from src.policies.adjudication import needs_adjudication
 
 
@@ -41,6 +50,14 @@ class ReconcileInput:
     dim: Dim
     scale: Scale
     policy: AdjudicationPolicy
+
+
+@dataclass(frozen=True)
+class ReconcileOutcome:
+    """带失败隔离的双链比较输出：成功的最终决策与仲裁失败的观测点。"""
+
+    decisions: list[FinalDecision]
+    failed_points: list[FailedPoint]
 
 
 def _by_point_id(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResult]:
@@ -108,13 +125,24 @@ def _require_runtime(
     return runtime
 
 
-def _merge_decisions(
+def _merge_isolated(
     consensus: list[FinalDecision],
     pending: Sequence[AdjudicationInput],
-    scores: Sequence[PointScore],
-) -> list[FinalDecision]:
+    results: Sequence[Any],
+) -> ReconcileOutcome:
     decisions = list(consensus)
-    for item, adjudicated_score in zip(pending, scores, strict=True):
+    failed_points: list[FailedPoint] = []
+    for item, result in zip(pending, results, strict=True):
+        if isinstance(result, BaseException):
+            # 取消和整体截止时间属于请求级中止信号，不进入单点失败隔离。
+            if not isinstance(result, Exception) or isinstance(
+                result, (EvaluationCancelledError, DeadlineExceededError)
+            ):
+                raise result
+            # 失败隔离边界：单观测点仲裁异常不中断同 dim 内其他观测点
+            failed_points.append(FailedPoint(point_id=item.point.id, error=str(result)))
+            continue
+        adjudicated_score: PointScore = result
         decisions.append(
             FinalDecision(
                 point_id=item.point.id,
@@ -125,7 +153,18 @@ def _merge_decisions(
                 rationale=adjudicated_score.rationale,
             )
         )
-    return sorted(decisions, key=lambda d: d.point_id)
+    return ReconcileOutcome(
+        decisions=sorted(decisions, key=lambda d: d.point_id),
+        failed_points=failed_points,
+    )
+
+
+def _merge_decisions(
+    consensus: list[FinalDecision],
+    pending: Sequence[AdjudicationInput],
+    scores: Sequence[PointScore],
+) -> list[FinalDecision]:
+    return _merge_isolated(consensus, pending, scores).decisions
 
 
 def reconcile(
@@ -164,3 +203,35 @@ async def areconcile(
     chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
     scores = await chain.abatch(pending, config=config)
     return _merge_decisions(consensus, pending, scores)
+
+
+def reconcile_with_isolation(
+    request: ReconcileInput,
+    *,
+    adjudicator_runtime: AdjudicatorRuntime | None = None,
+    config: RunnableConfig | None = None,
+) -> ReconcileOutcome:
+    """带单点失败隔离的同步双链比较：仲裁失败的观测点计入 `failed_points`。"""
+    consensus, pending = _partition_points(request)
+    if not pending:
+        return ReconcileOutcome(decisions=consensus, failed_points=[])
+    runtime = _require_runtime(pending, adjudicator_runtime)
+    chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
+    results = chain.batch(pending, config=config, return_exceptions=True)
+    return _merge_isolated(consensus, pending, results)
+
+
+async def areconcile_with_isolation(
+    request: ReconcileInput,
+    *,
+    adjudicator_runtime: AdjudicatorRuntime | None = None,
+    config: RunnableConfig | None = None,
+) -> ReconcileOutcome:
+    """带单点失败隔离的异步双链比较：仲裁失败的观测点计入 `failed_points`。"""
+    consensus, pending = _partition_points(request)
+    if not pending:
+        return ReconcileOutcome(decisions=consensus, failed_points=[])
+    runtime = _require_runtime(pending, adjudicator_runtime)
+    chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
+    results = await chain.abatch(pending, config=config, return_exceptions=True)
+    return _merge_isolated(consensus, pending, results)

@@ -264,15 +264,22 @@ class Engine:
         stage_traces: list[StageTrace],
         failed_points: list[FailedPoint],
         guidance_text: str,
+        chains_a: list[RaterChainResult] | None = None,
+        chains_b: list[RaterChainResult] | None = None,
     ) -> DimEvaluation:
-        """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
+        """一个二级指标下没有任何观测点产出最终决策时的产物：没有分数，但失败原因逐条在案。
 
         `dim_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
         两者对下游和教师是完全不同的意思，不能混。"""
+        rater_chains_report = (
+            feedback.build_rater_chains_report(chains_a or [], chains_b or [], [])
+            if chains_a or chains_b
+            else RaterChainsReport(chains=[], final_decisions=[])
+        )
         return DimEvaluation(
             dim_id=dim.id,
             feedback_report=FeedbackReport(dim_score=None, radar=[], points={}),
-            rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
+            rater_chains_report=rater_chains_report,
             run_trace=RunTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
                 configs_ref=self._configs_ref,
@@ -379,7 +386,7 @@ class Engine:
 
         if control is not None:
             control.check()
-        decisions = reconcile.reconcile(
+        outcome = reconcile.reconcile_with_isolation(
             ReconcileInput(
                 package=request.package,
                 chains_a=chains_a,
@@ -391,10 +398,27 @@ class Engine:
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
         )
+        all_failed = sorted(failed_points + outcome.failed_points, key=lambda f: f.point_id)
+        if not outcome.decisions:
+            evaluation = self._empty_evaluation(
+                request,
+                dim,
+                stage_traces=collector.stage_traces(),
+                failed_points=all_failed,
+                guidance_text=guidance_text,
+                chains_a=chains_a,
+                chains_b=chains_b,
+            )
+            if hooks is not None and hooks.on_dim_end is not None:
+                hooks.on_dim_end(evaluation)
+            return evaluation
+
         if control is not None:
             control.check()
         feedback_report = feedback.build_feedback_report(
-            FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
+            FeedbackInput(
+                package=request.package, decisions=outcome.decisions, dim=dim, scale=scale
+            ),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
@@ -404,10 +428,10 @@ class Engine:
             dim,
             chains_a=chains_a,
             chains_b=chains_b,
-            decisions=decisions,
+            decisions=outcome.decisions,
             feedback_report=feedback_report,
             stage_traces=collector.stage_traces(),
-            failed_points=failed_points,
+            failed_points=all_failed,
             guidance_text=guidance_text,
         )
         if hooks is not None and hooks.on_dim_end is not None:
@@ -452,7 +476,7 @@ class Engine:
 
         if control is not None:
             control.check()
-        decisions = await reconcile.areconcile(
+        outcome = await reconcile.areconcile_with_isolation(
             ReconcileInput(
                 package=request.package,
                 chains_a=chains_a,
@@ -464,10 +488,27 @@ class Engine:
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
         )
+        all_failed = sorted(failed_points + outcome.failed_points, key=lambda f: f.point_id)
+        if not outcome.decisions:
+            evaluation = self._empty_evaluation(
+                request,
+                dim,
+                stage_traces=collector.stage_traces(),
+                failed_points=all_failed,
+                guidance_text=guidance_text,
+                chains_a=chains_a,
+                chains_b=chains_b,
+            )
+            if hooks is not None and hooks.on_dim_end is not None:
+                hooks.on_dim_end(evaluation)
+            return evaluation
+
         if control is not None:
             control.check()
         feedback_report = await feedback.abuild_feedback_report(
-            FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
+            FeedbackInput(
+                package=request.package, decisions=outcome.decisions, dim=dim, scale=scale
+            ),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
@@ -477,10 +518,10 @@ class Engine:
             dim,
             chains_a=chains_a,
             chains_b=chains_b,
-            decisions=decisions,
+            decisions=outcome.decisions,
             feedback_report=feedback_report,
             stage_traces=collector.stage_traces(),
-            failed_points=failed_points,
+            failed_points=all_failed,
             guidance_text=guidance_text,
         )
         if hooks is not None and hooks.on_dim_end is not None:

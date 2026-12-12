@@ -1226,3 +1226,132 @@ def test_overall_deadline_raises_deadline_exceeded_error(configs_root: Path) -> 
     assert exc_info.value.code == ErrorCode.DEADLINE_EXCEEDED
     # 7 次调用 × 0.04s = 0.28s；0.06s 截止时间最多跑 1–2 次就该中止。
     assert len(log.records) < 4
+
+
+# ── 失败隔离扩展：仲裁与反馈 ──────────────────────────────────────────────────
+
+
+def test_adjudication_failure_is_isolated_to_failed_points(configs_root_weighted: Path) -> None:
+    """D1-2 仲裁失败只记入 failed_points，D1-1(0.2)/D1-3(0.5) 照常产出并重归一化权重。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            scores = {
+                ("rater_1", "D1-1"): 2,
+                ("rater_2", "D1-1"): 2,
+                ("rater_1", "D1-2"): 1,  # 与 rater_2 分差 4，触发仲裁
+                ("rater_2", "D1-2"): 5,
+                ("rater_1", "D1-3"): 4,
+                ("rater_2", "D1-3"): 4,
+            }
+            return {
+                "proposed_score": scores[(str(call.rater), str(call.point_id))],
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        if call.stage == "adjudicate":
+            return RuntimeError("rater_3 503 unavailable")
+        return "反馈"
+
+    engine = Engine.from_configs(
+        configs_root_weighted,
+        models=scripted_models(respond, CallLog()),
+    )
+    rubric = load_rubric(configs_root_weighted, "testtask")
+
+    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
+        "D1"
+    ]
+
+    assert set(dim_eval.feedback_report.points) == {"D1-1", "D1-3"}
+    # D1-1(权重 0.2, 2 分) + D1-3(权重 0.5, 4 分) → (0.2*2 + 0.5*4) / 0.7 = 2.4 / 0.7
+    assert dim_eval.feedback_report.dim_score == pytest.approx(2.4 / 0.7)
+    assert len(dim_eval.run_trace.failed_points) == 1
+    assert dim_eval.run_trace.failed_points[0].point_id == "D1-2"
+    assert "503 unavailable" in dim_eval.run_trace.failed_points[0].error
+
+
+def test_all_points_failing_in_adjudication_returns_empty_dim_evaluation(
+    configs_root: Path,
+) -> None:
+    """所有观测点都在仲裁阶段失败时短路 feedback，产出 dim_score=None 并保留双链审计。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "proposed_score": 1 if call.rater == "rater_1" else 5,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        if call.stage == "adjudicate":
+            return RuntimeError("adjudicate failed")
+        raise AssertionError("全部仲裁失败时不应调用 feedback")
+
+    engine = Engine.from_configs(configs_root, models=scripted_models(respond, CallLog()))
+    rubric = load_rubric(configs_root, "testtask")
+
+    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
+        "D1"
+    ]
+
+    assert dim_eval.feedback_report.dim_score is None
+    assert dim_eval.feedback_report.points == {}
+    assert dim_eval.run_trace.score_fingerprint == ""
+    assert [f.point_id for f in dim_eval.run_trace.failed_points] == ["D1-1"]
+    assert len(dim_eval.rater_chains_report.chains) == 2
+    assert dim_eval.rater_chains_report.final_decisions == []
+
+
+def test_feedback_failure_preserves_score_and_sets_feedback_error(
+    configs_root_multi: Path,
+) -> None:
+    """反馈阶段单个观测点失败时，保留最终分与证据编号，并在 feedback_error 标出原因。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {"proposed_score": 4, "supporting_unit_ids": [0], "rationale": "ok"}
+        if call.stage == "feedback":
+            if call.point_id == "D1-2":
+                return RuntimeError("feedback rate limit")
+            return f"{call.point_id} 正常反馈"
+        raise AssertionError(call.stage)
+
+    engine = Engine.from_configs(configs_root_multi, models=scripted_models(respond, CallLog()))
+    rubric = load_rubric(configs_root_multi, "testtask")
+
+    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
+        "D1"
+    ]
+    report = dim_eval.feedback_report
+
+    assert report.dim_score == pytest.approx(4.0)
+    assert [r.point_id for r in report.radar] == ["D1-1", "D1-2", "D1-3"]
+    assert report.points["D1-1"].feedback == "D1-1 正常反馈"
+    assert report.points["D1-1"].feedback_error is None
+    assert report.points["D1-2"].final_score == 4
+    assert report.points["D1-2"].unit_ids == [0]
+    assert report.points["D1-2"].feedback == ""
+    assert report.points["D1-2"].feedback_error is not None
+    assert "feedback rate limit" in report.points["D1-2"].feedback_error
+    assert dim_eval.run_trace.failed_points == []

@@ -25,7 +25,10 @@ class RadarPoint(BaseModel):
 
 
 class PointFeedback(BaseModel):
-    """feedback.json 里一个观测点的条目。"""
+    """feedback.json 里一个观测点的条目。
+
+    反馈生成失败时保留最终分与证据编号，`feedback` 置空串并在 `feedback_error` 记录原因。
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -34,6 +37,7 @@ class PointFeedback(BaseModel):
     implicit: bool = False
     unit_ids: list[int]
     feedback: str
+    feedback_error: str | None = None
 
 
 class FeedbackReport(BaseModel):

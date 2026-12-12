@@ -112,7 +112,8 @@ def _render_summary(results: dict[str, DimEvaluation]) -> str:
         headline = "全部观测点评价失败" if dim_score is None else f"{dim_score:.2f}"
         lines.append(f"[{dim_id}] 二级指标分：{headline}")
         for point_id, entry in sorted(report.points.items()):
-            lines.append(f"  {point_id}: {entry.final_score}  ({entry.source})")
+            suffix = f"  [反馈失败：{entry.feedback_error}]" if entry.feedback_error else ""
+            lines.append(f"  {point_id}: {entry.final_score}  ({entry.source}){suffix}")
         for failed in trace.failed_points:
             lines.append(f"  {failed.point_id}: 评价失败 — {failed.error}")
         lines.append(f"  tokens={trace.total_tokens}  耗时={trace.total_ms / 1000:.1f}s")

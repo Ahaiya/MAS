@@ -2,13 +2,15 @@
 二级指标反馈生成：聚合 + 雷达数据 + 每观测点文字反馈，产出 feedback.json 的
 内容；并把双链完整证据 + 最终决策整理成 rater_chains.json 的内容（审计用）。
 
-各观测点的文字反馈通过 LCEL `.batch` / `.abatch` 并行生成。
+各观测点的文字反馈通过 LCEL `.batch` / `.abatch` 并行生成；单个观测点反馈生成失败时
+保留其最终分与证据编号，并在 `PointFeedback.feedback_error` 标明原因，不丢失已有分数。
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
@@ -16,7 +18,11 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
 from src.agents.llm_call import CallMeta, acall_text, call_text
 from src.agents.prompt_builders import PromptTarget, build_feedback_prompt
-from src.contracts.errors import EvaluationError
+from src.contracts.errors import (
+    DeadlineExceededError,
+    EvaluationCancelledError,
+    EvaluationError,
+)
 from src.contracts.package import DataPackage
 from src.contracts.reports import (
     FeedbackReport,
@@ -116,16 +122,32 @@ def _prepare_feedback_items(
 def _assemble_feedback_report(
     request: FeedbackInput,
     items: Sequence[tuple[FinalDecision, Point, PointFeedbackInput]],
-    texts: Sequence[str],
+    outcomes: Sequence[Any],
 ) -> FeedbackReport:
     points_out: dict[str, PointFeedback] = {}
-    for (decision, point, _item), text in zip(items, texts, strict=True):
+    for (decision, point, _item), outcome in zip(items, outcomes, strict=True):
+        if isinstance(outcome, BaseException):
+            # 取消和整体截止时间属于请求级中止信号，不进入单点失败隔离。
+            if not isinstance(outcome, Exception) or isinstance(
+                outcome, (EvaluationCancelledError, DeadlineExceededError)
+            ):
+                raise outcome
+            # 失败隔离边界：单观测点反馈异常保留已产出的分数与证据，仅标记 feedback_error
+            points_out[decision.point_id] = PointFeedback(
+                final_score=decision.final_score,
+                source=decision.source,
+                implicit=point.implicit,
+                unit_ids=list(decision.unit_ids),
+                feedback="",
+                feedback_error=str(outcome),
+            )
+            continue
         points_out[decision.point_id] = PointFeedback(
             final_score=decision.final_score,
             source=decision.source,
             implicit=point.implicit,
             unit_ids=list(decision.unit_ids),
-            feedback=text,
+            feedback=str(outcome),
         )
     return FeedbackReport(
         dim_score=aggregate_final_decisions(
@@ -146,8 +168,8 @@ def build_feedback_report(
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点并行生成的文字反馈。"""
     items = _prepare_feedback_items(request)
     chain = build_feedback_chain(model, template)
-    texts = chain.batch([item for _, _, item in items], config=config)
-    return _assemble_feedback_report(request, items, texts)
+    outcomes = chain.batch([item for _, _, item in items], config=config, return_exceptions=True)
+    return _assemble_feedback_report(request, items, outcomes)
 
 
 async def abuild_feedback_report(
@@ -160,8 +182,10 @@ async def abuild_feedback_report(
     """异步版 `build_feedback_report`：通过 `.abatch` 并行生成各观测点文字反馈。"""
     items = _prepare_feedback_items(request)
     chain = build_feedback_chain(model, template)
-    texts = await chain.abatch([item for _, _, item in items], config=config)
-    return _assemble_feedback_report(request, items, texts)
+    outcomes = await chain.abatch(
+        [item for _, _, item in items], config=config, return_exceptions=True
+    )
+    return _assemble_feedback_report(request, items, outcomes)
 
 
 def build_rater_chains_report(
