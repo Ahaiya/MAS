@@ -6,7 +6,7 @@ from src.contracts.reports import PointFeedback, RadarPoint
 from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
-from tests.support.fake_llm import fake_model
+from tests.support.fake_llm import ScriptedChatModel, fake_model
 
 _SCALE = Scale(min=1, max=5, levels={r: str(r) for r in range(1, 6)})
 
@@ -91,7 +91,8 @@ def test_build_feedback_report_has_dim_score_radar_and_per_point_fields() -> Non
         _decision("A4-1", 3, ScoreSource.CONSENSUS, [0]),
         _decision("A4-2", 5, ScoreSource.ADJUDICATED, [2]),
     ]
-    provider = fake_model(["反馈1", "反馈2"])
+    feedback_by_point = {"A4-1": "反馈1", "A4-2": "反馈2"}
+    provider = ScriptedChatModel(responder=lambda call: feedback_by_point[str(call.point_id)])
 
     result = feedback.build_feedback_report(
         FeedbackInput(package=_package(), decisions=decisions, dim=_dim(), scale=_SCALE),

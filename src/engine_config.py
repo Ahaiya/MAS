@@ -36,7 +36,7 @@ class RuntimeConfig(BaseModel):
     """运行期参数。
 
     Attributes:
-        max_workers: 观测点级并发上限。
+        max_workers: 全局同时进行的 LLM 调用数上限（同一 Engine 实例上所有请求共享）。
         timeout_seconds: 单次 LLM 调用的超时。
         max_retries: 首次失败后的额外重试次数（只对连接错误、429、5xx 生效）。
         context_budget_tokens: 数据包进模型的 token 上限，当前没有代码消费。

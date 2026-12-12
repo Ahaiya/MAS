@@ -1,6 +1,7 @@
 """
 双链比较：一致直接决策（source=consensus），分歧触发 Rater3 仲裁（source=adjudicated）。
 
+所有触发仲裁的观测点通过 LCEL `.batch` / `.abatch` 并行复议，共享同一套并发配置。
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from src.contracts.configuration import AdjudicationPolicy
 from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Dim, Scale
-from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
 from src.policies.adjudication import needs_adjudication
 
 
@@ -46,19 +47,9 @@ def _by_point_id(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResu
     return {c.point_id: c for c in chains}
 
 
-def reconcile(
+def _partition_points(
     request: ReconcileInput,
-    *,
-    adjudicator_runtime: AdjudicatorRuntime | None = None,
-    config: RunnableConfig | None = None,
-) -> list[FinalDecision]:
-    """比较两条 Rater 链，逐观测点产出唯一 FinalDecision。
-
-    未触发仲裁规则的观测点 → source=consensus，取 chains_a 的分数为一致值。
-    触发的观测点 → source=adjudicated，调用 Rater3。
-
-    Returns:
-        按 `point_id` 排序的 FinalDecision 列表，每个观测点恰好一条。"""
+) -> tuple[list[FinalDecision], list[AdjudicationInput]]:
     by_a = _by_point_id(request.chains_a)
     by_b = _by_point_id(request.chains_b)
     points_a, points_b = set(by_a), set(by_b)
@@ -70,7 +61,8 @@ def reconcile(
 
     triggered = needs_adjudication(list(request.chains_a), list(request.chains_b), request.policy)
 
-    decisions: list[FinalDecision] = []
+    consensus: list[FinalDecision] = []
+    pending_adjudications: list[AdjudicationInput] = []
     for point_id in sorted(points_a):
         chain_a = by_a[point_id]
         chain_b = by_b[point_id]
@@ -81,7 +73,7 @@ def reconcile(
         if point_id not in triggered:
             # "一致" = 未触发仲裁规则，不要求两分完全相等（分差<=1 且非同向漂移组
             # 也算一致）。不相等时确定性地取 chains_a 的值——不平均、不取高分。
-            decisions.append(
+            consensus.append(
                 FinalDecision(
                     point_id=point_id,
                     final_score=chain_a.score.score,
@@ -91,35 +83,84 @@ def reconcile(
                     rationale=chain_a.score.rationale,
                 )
             )
-            continue
-
-        if adjudicator_runtime is None:
-            raise AdjudicationError(
-                f"观测点 '{point_id}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
-                "——分歧一律走 Rater3，不静默降级。"
+        else:
+            pending_adjudications.append(
+                AdjudicationInput(
+                    package=request.package,
+                    point=point,
+                    scale=request.scale,
+                    chain_a=chain_a,
+                    chain_b=chain_b,
+                )
             )
+    return consensus, pending_adjudications
 
-        adjudicated_score = adjudicator.adjudicate(
-            AdjudicationInput(
-                package=request.package,
-                point=point,
-                scale=request.scale,
-                chain_a=chain_a,
-                chain_b=chain_b,
-            ),
-            adjudicator_runtime.model,
-            adjudicator_runtime.template,
-            config=config,
+
+def _require_runtime(
+    pending: Sequence[AdjudicationInput], runtime: AdjudicatorRuntime | None
+) -> AdjudicatorRuntime:
+    if runtime is None:
+        point_id = pending[0].point.id
+        raise AdjudicationError(
+            f"观测点 '{point_id}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
+            "——分歧一律走 Rater3，不静默降级。"
         )
+    return runtime
+
+
+def _merge_decisions(
+    consensus: list[FinalDecision],
+    pending: Sequence[AdjudicationInput],
+    scores: Sequence[PointScore],
+) -> list[FinalDecision]:
+    decisions = list(consensus)
+    for item, adjudicated_score in zip(pending, scores, strict=True):
         decisions.append(
             FinalDecision(
-                point_id=point_id,
+                point_id=item.point.id,
                 final_score=adjudicated_score.score,
                 source=ScoreSource.ADJUDICATED,
-                implicit=point.implicit,
+                implicit=item.point.implicit,
                 unit_ids=list(adjudicated_score.supporting_unit_ids),
                 rationale=adjudicated_score.rationale,
             )
         )
+    return sorted(decisions, key=lambda d: d.point_id)
 
-    return decisions
+
+def reconcile(
+    request: ReconcileInput,
+    *,
+    adjudicator_runtime: AdjudicatorRuntime | None = None,
+    config: RunnableConfig | None = None,
+) -> list[FinalDecision]:
+    """比较两条 Rater 链，逐观测点产出唯一 FinalDecision；触发仲裁的观测点并行复议。
+
+    未触发仲裁规则的观测点 → source=consensus，取 chains_a 的分数为一致值。
+    触发的观测点 → source=adjudicated，调用 Rater3。
+
+    Returns:
+        按 `point_id` 排序的 FinalDecision 列表，每个观测点恰好一条。"""
+    consensus, pending = _partition_points(request)
+    if not pending:
+        return consensus
+    runtime = _require_runtime(pending, adjudicator_runtime)
+    chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
+    scores = chain.batch(pending, config=config)
+    return _merge_decisions(consensus, pending, scores)
+
+
+async def areconcile(
+    request: ReconcileInput,
+    *,
+    adjudicator_runtime: AdjudicatorRuntime | None = None,
+    config: RunnableConfig | None = None,
+) -> list[FinalDecision]:
+    """异步版 `reconcile`：触发仲裁的观测点通过 `.abatch` 并行复议。"""
+    consensus, pending = _partition_points(request)
+    if not pending:
+        return consensus
+    runtime = _require_runtime(pending, adjudicator_runtime)
+    chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
+    scores = await chain.abatch(pending, config=config)
+    return _merge_decisions(consensus, pending, scores)

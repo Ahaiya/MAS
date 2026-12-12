@@ -1,17 +1,25 @@
-"""结构化模型调用的共用管道，以及模型返回的单元编号的校验。
+"""模型调用的共用管道（结构化输出与文本生成）、全局并发闸门，以及单元编号校验。
 
-rater.py（select/extract/score）与 adjudicator.py（Rater3 仲裁）的每次调用形状一致：
-带上追踪 metadata 和回调，用 `with_structured_output` 取回一个 pydantic 对象。
+五个阶段（select/extract/score/adjudicate/feedback）全部经本模块调用模型：
+- 统一透传追踪 metadata 与回调；
+- 若 `config["configurable"]` 携带 `ConcurrencyGate`，在真正发起模型调用前获取槽位，
+  保证同一进程级 Engine 上所有请求共享同一个全局并发上限；
+- 结构化阶段通过 `with_structured_output(method="function_calling")` 取回 pydantic 对象。
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import asyncio
+import threading
+from collections.abc import AsyncIterator, Iterable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import TypeVar
+from weakref import WeakKeyDictionary
 
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
+from langchain_core.output_parsers import StrOutputParser
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
 from pydantic import BaseModel, ValidationError
@@ -26,14 +34,67 @@ from src.contracts.errors import (
 
 _Output = TypeVar("_Output", bound=BaseModel)
 
+CONCURRENCY_GATE_KEY = "mas_concurrency_gate"
+
+
+class ConcurrencyGate:
+    """进程级全局并发闸门：限制同时在飞的 LLM 调用数不超过 `max_concurrency`。
+
+    同步路径用 `threading.BoundedSemaphore`；异步路径按当前事件循环懒建并复用
+    `asyncio.Semaphore`，避免跨事件循环复用导致的绑定冲突。
+    """
+
+    def __init__(self, max_concurrency: int) -> None:
+        if max_concurrency < 1:
+            raise ValueError(f"max_concurrency 必须 >= 1，当前是 {max_concurrency}")
+        self._max_concurrency = max_concurrency
+        self._sync_sem = threading.BoundedSemaphore(max_concurrency)
+        self._async_lock = threading.Lock()
+        self._async_sems: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = (
+            WeakKeyDictionary()
+        )
+
+    @property
+    def max_concurrency(self) -> int:
+        """全局同时 LLM 调用数上限。"""
+        return self._max_concurrency
+
+    @contextmanager
+    def sync_slot(self) -> Iterator[None]:
+        """同步获取一个并发槽位。"""
+        with self._sync_sem:
+            yield
+
+    @asynccontextmanager
+    async def async_slot(self) -> AsyncIterator[None]:
+        """异步获取一个并发槽位。"""
+        loop = asyncio.get_running_loop()
+        with self._async_lock:
+            sem = self._async_sems.get(loop)
+            if sem is None:
+                sem = asyncio.Semaphore(self._max_concurrency)
+                self._async_sems[loop] = sem
+        async with sem:
+            yield
+
 
 @dataclass(frozen=True)
 class CallMeta:
-    """一次结构化模型调用的身份标签，用于追踪和错误定位。"""
+    """一次模型调用的身份标签，用于追踪和错误定位。"""
 
     stage: str
     point_id: str
-    rater_id: str
+    rater_id: str | None = None
+
+
+def _gate_from_config(config: RunnableConfig | None) -> ConcurrencyGate | None:
+    if not config:
+        return None
+    configurable = config.get("configurable")
+    if not isinstance(configurable, dict):
+        return None
+    gate = configurable.get(CONCURRENCY_GATE_KEY)
+    return gate if isinstance(gate, ConcurrencyGate) else None
 
 
 def _call_config(meta: CallMeta, config: RunnableConfig | None) -> RunnableConfig:
@@ -80,8 +141,14 @@ def call_structured(
         StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
     """
     runnable = model.with_structured_output(output_type, method="function_calling")
+    call_cfg = _call_config(meta, config)
+    gate = _gate_from_config(config)
     try:
-        result = runnable.invoke(prompt_text, config=_call_config(meta, config))
+        if gate is not None:
+            with gate.sync_slot():
+                result = runnable.invoke(prompt_text, config=call_cfg)
+        else:
+            result = runnable.invoke(prompt_text, config=call_cfg)
     except ValidationError as exc:
         raise StructuredOutputError(_format_validation_error(meta, output_type, exc)) from exc
     except OutputParserException as exc:
@@ -106,8 +173,14 @@ async def acall_structured(
         StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
     """
     runnable = model.with_structured_output(output_type, method="function_calling")
+    call_cfg = _call_config(meta, config)
+    gate = _gate_from_config(config)
     try:
-        result = await runnable.ainvoke(prompt_text, config=_call_config(meta, config))
+        if gate is not None:
+            async with gate.async_slot():
+                result = await runnable.ainvoke(prompt_text, config=call_cfg)
+        else:
+            result = await runnable.ainvoke(prompt_text, config=call_cfg)
     except ValidationError as exc:
         raise StructuredOutputError(_format_validation_error(meta, output_type, exc)) from exc
     except OutputParserException as exc:
@@ -116,6 +189,40 @@ async def acall_structured(
             f"无法解析模型返回的 {output_type.__name__}（{exc}）。"
         ) from exc
     return _check_result(result, output_type, meta)
+
+
+def call_text(
+    model: BaseChatModel,
+    prompt_text: str,
+    *,
+    meta: CallMeta,
+    config: RunnableConfig | None = None,
+) -> str:
+    """同步调用模型生成纯文本（供反馈等自由文本阶段使用）。"""
+    runnable = model | StrOutputParser()
+    call_cfg = _call_config(meta, config)
+    gate = _gate_from_config(config)
+    if gate is not None:
+        with gate.sync_slot():
+            return runnable.invoke(prompt_text, config=call_cfg).strip()
+    return runnable.invoke(prompt_text, config=call_cfg).strip()
+
+
+async def acall_text(
+    model: BaseChatModel,
+    prompt_text: str,
+    *,
+    meta: CallMeta,
+    config: RunnableConfig | None = None,
+) -> str:
+    """异步调用模型生成纯文本（供反馈等自由文本阶段使用）。"""
+    runnable = model | StrOutputParser()
+    call_cfg = _call_config(meta, config)
+    gate = _gate_from_config(config)
+    if gate is not None:
+        async with gate.async_slot():
+            return (await runnable.ainvoke(prompt_text, config=call_cfg)).strip()
+    return (await runnable.ainvoke(prompt_text, config=call_cfg)).strip()
 
 
 def dedupe_ids(ids: Iterable[int]) -> list[int]:

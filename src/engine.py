@@ -33,16 +33,18 @@ run_trace 里），同样不抛异常。
 from __future__ import annotations
 
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnableConfig
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableParallel
 
 from src.agents import feedback, rater, reconcile
 from src.agents.feedback import FeedbackInput
+from src.agents.llm_call import CONCURRENCY_GATE_KEY, ConcurrencyGate
 from src.agents.rater import RaterInput, RaterTemplates
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.agents.tracing import CallTraceCollector
@@ -62,7 +64,7 @@ from src.contracts.evaluation import EvaluationResult as EvaluationResult
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.rubric import Dim, Rubric
-from src.contracts.scoring import RaterChainResult, ScoreSource
+from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 from src.contracts.trace import FailedPoint, RunTrace, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
@@ -87,7 +89,7 @@ class _TaskBinding:
 
 
 class Engine:
-    """进程级评价引擎：持有模型、提示词模板与仲裁策略，可服务多个任务与并发请求。"""
+    """进程级评价引擎：持有模型、提示词模板、仲裁策略与全局并发闸门。"""
 
     def __init__(
         self,
@@ -110,6 +112,7 @@ class Engine:
         self._templates = dict(templates)
         self._models = dict(models)
         self._max_workers = max_workers
+        self._gate = ConcurrencyGate(max_workers)
         self._default_task: _TaskBinding | None = None
 
         rater_templates = RaterTemplates(
@@ -121,6 +124,10 @@ class Engine:
             role: rater.build_rater_chain(self._models[role], rater_templates, rater_id=role)
             for role in ("rater_1", "rater_2")
         }
+        self._dual_rater: Runnable[RaterInput, dict[str, RaterChainResult]] = RunnableParallel(
+            rater_1=self._rater_chains["rater_1"],
+            rater_2=self._rater_chains["rater_2"],
+        )
 
     @classmethod
     def from_configs(
@@ -176,17 +183,52 @@ class Engine:
             )
         return engine
 
-    def _run_point_chains(
-        self,
-        request: RaterInput,
-        *,
-        config: RunnableConfig,
-    ) -> tuple[RaterChainResult, RaterChainResult]:
-        """一个观测点的双链评价（rater_1 + rater_2），跑在 ThreadPoolExecutor 的 worker 线程里。
-        异常原样向上抛出，由 `_evaluate_dim` 捕获并把这一个观测点标记失败。"""
-        chain_a = self._rater_chains["rater_1"].invoke(request, config=config)
-        chain_b = self._rater_chains["rater_2"].invoke(request, config=config)
-        return chain_a, chain_b
+    def _run_config(self, collector: CallTraceCollector) -> RunnableConfig:
+        return RunnableConfig(
+            callbacks=[collector],
+            max_concurrency=self._max_workers,
+            configurable={CONCURRENCY_GATE_KEY: self._gate},
+        )
+
+    def _adjudicator_runtime(self) -> AdjudicatorRuntime | None:
+        rater_3_model = self._models.get("rater_3")
+        adjudication_template = self._templates.get("adjudication")
+        if rater_3_model is None or adjudication_template is None:
+            return None
+        return AdjudicatorRuntime(model=rater_3_model, template=adjudication_template)
+
+    @staticmethod
+    def _build_point_inputs(
+        request: EvaluationRequest, dim: Dim, guidance_text: str
+    ) -> list[RaterInput]:
+        return [
+            RaterInput(
+                package=request.package,
+                point_id=point.id,
+                dim=dim,
+                scale=request.rubric.scale,
+                guidance=guidance_text,
+            )
+            for point in dim.points
+        ]
+
+    @staticmethod
+    def _collect_point_results(
+        dim: Dim, batch_results: Sequence[Any]
+    ) -> tuple[list[RaterChainResult], list[RaterChainResult], list[FailedPoint]]:
+        chains_a: list[RaterChainResult] = []
+        chains_b: list[RaterChainResult] = []
+        failed_points: list[FailedPoint] = []
+        for point, item in zip(dim.points, batch_results, strict=True):
+            if isinstance(item, BaseException):
+                if not isinstance(item, Exception):
+                    raise item
+                # 失败隔离边界：单观测点异常不中断同 dim 内其他观测点
+                failed_points.append(FailedPoint(point_id=point.id, error=str(item)))
+                continue
+            chains_a.append(item["rater_1"])
+            chains_b.append(item["rater_2"])
+        return chains_a, chains_b, failed_points
 
     def _empty_evaluation(
         self,
@@ -222,6 +264,44 @@ class Engine:
             ),
         )
 
+    def _assemble_dim_evaluation(
+        self,
+        request: EvaluationRequest,
+        dim: Dim,
+        *,
+        chains_a: list[RaterChainResult],
+        chains_b: list[RaterChainResult],
+        decisions: list[FinalDecision],
+        feedback_report: FeedbackReport,
+        stage_traces: list[StageTrace],
+        failed_points: list[FailedPoint],
+        guidance_text: str,
+    ) -> DimEvaluation:
+        rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
+        adjudicated_points = [d.point_id for d in decisions if d.source == ScoreSource.ADJUDICATED]
+        run_trace = RunTrace(
+            run_id=f"run-{uuid.uuid4().hex[:12]}",
+            configs_ref=self._configs_ref,
+            dim_id=dim.id,
+            total_tokens=sum(t.tokens for t in stage_traces),
+            total_ms=sum(t.ms for t in stage_traces),
+            adjudicated_points=adjudicated_points,
+            stage_traces=stage_traces,
+            failed_points=failed_points,
+            guidance=guidance_text,
+            guidance_fingerprint=request.guidance.fingerprint(dim.id),
+            rubric_fingerprint=rubric_fingerprint(dim, request.rubric.scale),
+            score_fingerprint=score_fingerprint(
+                {d.point_id: (d.final_score, d.source.value) for d in decisions}
+            ),
+        )
+        return DimEvaluation(
+            dim_id=dim.id,
+            feedback_report=feedback_report,
+            rater_chains_report=rater_chains_report,
+            run_trace=run_trace,
+        )
+
     def _resolve_dims(self, request: EvaluationRequest) -> list[Dim]:
         target_ids = list(request.dims) if request.dims is not None else request.rubric.dim_ids()
         dims: list[Dim] = []
@@ -236,47 +316,17 @@ class Engine:
         return dims
 
     def _evaluate_dim(self, request: EvaluationRequest, dim: Dim) -> DimEvaluation:
-        # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
         guidance_text = request.guidance.for_dim(dim.id)
         scale = request.rubric.scale
 
         collector = CallTraceCollector()
-        run_config = RunnableConfig(callbacks=[collector])
+        run_config = self._run_config(collector)
+        point_inputs = self._build_point_inputs(request, dim, guidance_text)
 
-        # 观测点级并发：每个观测点的双链评价（select→extract→score ×2）
-        # 是一整个 IO 密集单元，互相独立、互不共享状态，天然适合
-        # ThreadPoolExecutor（GIL 不碍事）。失败隔离落在这一层——一个观测点
-        # 抛错（LLM 报错/超时/越界证据）只把它计入 failed_points，其余
-        # 观测点不受影响照常产出；不在这里重试或降级。
-        chains_a: list[RaterChainResult] = []
-        chains_b: list[RaterChainResult] = []
-        failed_points: list[FailedPoint] = []
-        with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-            future_to_point = {
-                executor.submit(
-                    self._run_point_chains,
-                    RaterInput(
-                        package=request.package,
-                        point_id=point.id,
-                        dim=dim,
-                        scale=scale,
-                        guidance=guidance_text,
-                    ),
-                    config=run_config,
-                ): point.id
-                for point in dim.points
-            }
-            for future in as_completed(future_to_point):
-                point_id = future_to_point[future]
-                try:
-                    chain_a, chain_b = future.result()
-                except Exception as exc:
-                    # 失败隔离边界：单观测点异常不中断同 dim 内其他观测点
-                    failed_points.append(FailedPoint(point_id=point_id, error=str(exc)))
-                    continue
-                chains_a.append(chain_a)
-                chains_b.append(chain_b)
-
+        batch_results = self._dual_rater.batch(
+            point_inputs, config=run_config, return_exceptions=True
+        )
+        chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
         if not chains_a:
             return self._empty_evaluation(
                 request,
@@ -286,16 +336,6 @@ class Engine:
                 guidance_text=guidance_text,
             )
 
-        rater_3_model = self._models.get("rater_3")
-        adjudication_template = self._templates.get("adjudication")
-        adjudicator_runtime = (
-            AdjudicatorRuntime(model=rater_3_model, template=adjudication_template)
-            if rater_3_model is not None and adjudication_template is not None
-            else None
-        )
-
-        # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
-        # 触发仲裁时 Rater3 的调用带着同一个收集器，自动记成 stage="adjudicate" 的条目。
         decisions = reconcile.reconcile(
             ReconcileInput(
                 package=request.package,
@@ -305,47 +345,80 @@ class Engine:
                 scale=scale,
                 policy=self._policy,
             ),
-            adjudicator_runtime=adjudicator_runtime,
+            adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
         )
-
         feedback_report = feedback.build_feedback_report(
             FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
         )
-        stage_traces = collector.stage_traces()
-
-        rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
-
-        adjudicated_points = [d.point_id for d in decisions if d.source == ScoreSource.ADJUDICATED]
-        run_trace = RunTrace(
-            run_id=f"run-{uuid.uuid4().hex[:12]}",
-            configs_ref=self._configs_ref,
-            dim_id=dim.id,
-            total_tokens=sum(t.tokens for t in stage_traces),
-            total_ms=sum(t.ms for t in stage_traces),
-            adjudicated_points=adjudicated_points,
-            stage_traces=stage_traces,
+        return self._assemble_dim_evaluation(
+            request,
+            dim,
+            chains_a=chains_a,
+            chains_b=chains_b,
+            decisions=decisions,
+            feedback_report=feedback_report,
+            stage_traces=collector.stage_traces(),
             failed_points=failed_points,
-            guidance=guidance_text,
-            guidance_fingerprint=request.guidance.fingerprint(dim.id),
-            rubric_fingerprint=rubric_fingerprint(dim, scale),
-            score_fingerprint=score_fingerprint(
-                {d.point_id: (d.final_score, d.source.value) for d in decisions}
-            ),
+            guidance_text=guidance_text,
         )
 
-        return DimEvaluation(
-            dim_id=dim.id,
+    async def _aevaluate_dim(self, request: EvaluationRequest, dim: Dim) -> DimEvaluation:
+        guidance_text = request.guidance.for_dim(dim.id)
+        scale = request.rubric.scale
+
+        collector = CallTraceCollector()
+        run_config = self._run_config(collector)
+        point_inputs = self._build_point_inputs(request, dim, guidance_text)
+
+        batch_results = await self._dual_rater.abatch(
+            point_inputs, config=run_config, return_exceptions=True
+        )
+        chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
+        if not chains_a:
+            return self._empty_evaluation(
+                request,
+                dim,
+                stage_traces=collector.stage_traces(),
+                failed_points=failed_points,
+                guidance_text=guidance_text,
+            )
+
+        decisions = await reconcile.areconcile(
+            ReconcileInput(
+                package=request.package,
+                chains_a=chains_a,
+                chains_b=chains_b,
+                dim=dim,
+                scale=scale,
+                policy=self._policy,
+            ),
+            adjudicator_runtime=self._adjudicator_runtime(),
+            config=run_config,
+        )
+        feedback_report = await feedback.abuild_feedback_report(
+            FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
+            self._models["feedback"],
+            self._templates["feedback"],
+            config=run_config,
+        )
+        return self._assemble_dim_evaluation(
+            request,
+            dim,
+            chains_a=chains_a,
+            chains_b=chains_b,
+            decisions=decisions,
             feedback_report=feedback_report,
-            rater_chains_report=rater_chains_report,
-            run_trace=run_trace,
+            stage_traces=collector.stage_traces(),
+            failed_points=failed_points,
+            guidance_text=guidance_text,
         )
 
     def run(self, request: EvaluationRequest) -> EvaluationResult:
-        """执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
+        """同步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
 
         Args:
             request: 包含数据包、量规、可选指引与目标二级指标的请求对象。
@@ -355,6 +428,18 @@ class Engine:
         """
         dims = self._resolve_dims(request)
         results = {dim.id: self._evaluate_dim(request, dim) for dim in dims}
+        return EvaluationResult(
+            package_id=request.package.package_id,
+            rubric_id=request.rubric.id,
+            dims=results,
+        )
+
+    async def arun(self, request: EvaluationRequest) -> EvaluationResult:
+        """异步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。"""
+        dims = self._resolve_dims(request)
+        results: dict[str, DimEvaluation] = {}
+        for dim in dims:
+            results[dim.id] = await self._aevaluate_dim(request, dim)
         return EvaluationResult(
             package_id=request.package.package_id,
             rubric_id=request.rubric.id,

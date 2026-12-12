@@ -2,6 +2,7 @@
 二级指标反馈生成：聚合 + 雷达数据 + 每观测点文字反馈，产出 feedback.json 的
 内容；并把双链完整证据 + 最终决策整理成 rater_chains.json 的内容（审计用）。
 
+各观测点的文字反馈通过 LCEL `.batch` / `.abatch` 并行生成。
 """
 
 from __future__ import annotations
@@ -10,13 +11,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import RunnableConfig
-from langchain_core.runnables.config import merge_configs
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
+from src.agents.llm_call import CallMeta, acall_text, call_text
 from src.agents.prompt_builders import PromptTarget, build_feedback_prompt
-from src.agents.tracing import call_metadata
 from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.reports import (
@@ -25,7 +24,7 @@ from src.contracts.reports import (
     RadarPoint,
     RaterChainsReport,
 )
-from src.contracts.rubric import Dim, Scale
+from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.policies.aggregation import aggregate_final_decisions
 
@@ -40,12 +39,47 @@ class FeedbackInput:
     scale: Scale
 
 
+@dataclass(frozen=True)
+class PointFeedbackInput:
+    """单个观测点生成文字反馈所需的输入。"""
+
+    target: PromptTarget
+    decision: FinalDecision
+
+
 def build_radar_data(decisions: Sequence[FinalDecision]) -> list[RadarPoint]:
     """雷达图数据：各观测点分数数组，按 `point_id` 排序，供下游渲染。"""
     return [
         RadarPoint(point_id=d.point_id, score=d.final_score)
         for d in sorted(decisions, key=lambda d: d.point_id)
     ]
+
+
+def build_feedback_chain(
+    model: BaseChatModel,
+    template: ChatPromptTemplate,
+) -> Runnable[PointFeedbackInput, str]:
+    """构建单观测点反馈生成的 LCEL Runnable，同时支持 `.batch` 与 `.abatch`。"""
+
+    def _run(item: PointFeedbackInput, config: RunnableConfig) -> str:
+        prompt_text = build_feedback_prompt(item.target, item.decision, template)
+        return call_text(
+            model,
+            prompt_text,
+            meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+            config=config,
+        )
+
+    async def _arun(item: PointFeedbackInput, config: RunnableConfig) -> str:
+        prompt_text = build_feedback_prompt(item.target, item.decision, template)
+        return await acall_text(
+            model,
+            prompt_text,
+            meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+            config=config,
+        )
+
+    return RunnableLambda(_run, afunc=_arun)
 
 
 def generate_feedback_text(
@@ -57,24 +91,15 @@ def generate_feedback_text(
     config: RunnableConfig | None = None,
 ) -> str:
     """调用 LLM，基于最终分 + 引用证据全文，为一个观测点生成学生可读的文字反馈。"""
-    prompt_text = build_feedback_prompt(target, decision, template)
-    call_config = merge_configs(
-        config,
-        RunnableConfig(metadata=call_metadata(stage="feedback", point_id=decision.point_id)),
+    return build_feedback_chain(model, template).invoke(
+        PointFeedbackInput(target=target, decision=decision), config=config
     )
-    text = (model | StrOutputParser()).invoke(prompt_text, config=call_config)
-    return text.strip()
 
 
-def build_feedback_report(
+def _prepare_feedback_items(
     request: FeedbackInput,
-    model: BaseChatModel,
-    template: ChatPromptTemplate,
-    *,
-    config: RunnableConfig | None = None,
-) -> FeedbackReport:
-    """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点反馈（证据存 unit_ids）。"""
-    points_out: dict[str, PointFeedback] = {}
+) -> list[tuple[FinalDecision, Point, PointFeedbackInput]]:
+    items: list[tuple[FinalDecision, Point, PointFeedbackInput]] = []
     for decision in sorted(request.decisions, key=lambda d: d.point_id):
         point = request.dim.get_point(decision.point_id)
         if point is None:
@@ -84,20 +109,24 @@ def build_feedback_report(
             point=point,
             scale=request.scale,
         )
+        items.append((decision, point, PointFeedbackInput(target=target, decision=decision)))
+    return items
+
+
+def _assemble_feedback_report(
+    request: FeedbackInput,
+    items: Sequence[tuple[FinalDecision, Point, PointFeedbackInput]],
+    texts: Sequence[str],
+) -> FeedbackReport:
+    points_out: dict[str, PointFeedback] = {}
+    for (decision, point, _item), text in zip(items, texts, strict=True):
         points_out[decision.point_id] = PointFeedback(
             final_score=decision.final_score,
             source=decision.source,
             implicit=point.implicit,
             unit_ids=list(decision.unit_ids),
-            feedback=generate_feedback_text(
-                target,
-                decision,
-                model,
-                template=template,
-                config=config,
-            ),
+            feedback=text,
         )
-
     return FeedbackReport(
         dim_score=aggregate_final_decisions(
             list(request.decisions), {p.id: p.weight for p in request.dim.points}
@@ -105,6 +134,34 @@ def build_feedback_report(
         radar=build_radar_data(request.decisions),
         points=points_out,
     )
+
+
+def build_feedback_report(
+    request: FeedbackInput,
+    model: BaseChatModel,
+    template: ChatPromptTemplate,
+    *,
+    config: RunnableConfig | None = None,
+) -> FeedbackReport:
+    """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点并行生成的文字反馈。"""
+    items = _prepare_feedback_items(request)
+    chain = build_feedback_chain(model, template)
+    texts = chain.batch([item for _, _, item in items], config=config)
+    return _assemble_feedback_report(request, items, texts)
+
+
+async def abuild_feedback_report(
+    request: FeedbackInput,
+    model: BaseChatModel,
+    template: ChatPromptTemplate,
+    *,
+    config: RunnableConfig | None = None,
+) -> FeedbackReport:
+    """异步版 `build_feedback_report`：通过 `.abatch` 并行生成各观测点文字反馈。"""
+    items = _prepare_feedback_items(request)
+    chain = build_feedback_chain(model, template)
+    texts = await chain.abatch([item for _, _, item in items], config=config)
+    return _assemble_feedback_report(request, items, texts)
 
 
 def build_rater_chains_report(

@@ -629,7 +629,7 @@ def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> No
     trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="D1")["D1"]
 
     entries = [(s.stage, s.rater, s.point_id, s.tokens) for s in trace.run_trace.stage_traces]
-    assert entries == [("select", "rater_1", "D1-1", 0)]
+    assert ("select", "rater_1", "D1-1", 0) in entries
     assert [f.point_id for f in trace.run_trace.failed_points] == ["D1-1"]
 
 
@@ -974,3 +974,93 @@ def test_unbound_engine_rejects_legacy_evaluate_and_unknown_dims(configs_root: P
     rubric = load_rubric(configs_root, "testtask")
     with pytest.raises(ConfigCompileError, match="NOPE"):
         engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["NOPE"]))
+
+
+# ── 全局并发闸门与全阶段并行 ──────────────────────────────────────────────────
+
+
+def test_dual_raters_adjudication_and_feedback_run_in_parallel(configs_root_multi: Path) -> None:
+    """双评委、多观测点、多仲裁、多反馈全部并行，单个 dim 约 5 轮完成。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    log = CallLog()
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "proposed_score": 1 if call.rater == "rater_1" else 5,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        if call.stage == "adjudicate":
+            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "adj"}
+        return "反馈"
+
+    engine = Engine.from_configs(
+        configs_root_multi,
+        models=scripted_models(respond, log, delay_seconds=0.05),
+        max_workers=8,
+    )
+    rubric = load_rubric(configs_root_multi, "testtask")
+
+    started = time.perf_counter()
+    result = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
+    elapsed = time.perf_counter() - started
+
+    assert len(result.dims["D1"].run_trace.adjudicated_points) == 3
+    # 3 个观测点 × 2 评委 = 6 并发（<=8）；全串行 24 次 × 0.05s = 1.2s，并行约 5 轮 = 0.25s。
+    assert log.max_in_flight == 6
+    assert elapsed < 0.7
+
+
+def test_global_concurrency_gate_caps_in_flight_calls_across_concurrent_requests(
+    configs_root_multi: Path,
+) -> None:
+    """同一进程级 Engine 上多个请求并发执行，共用同一个全局并发闸门，总在飞调用数不超上限。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    log = CallLog()
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
+        return "反馈"
+
+    engine = Engine.from_configs(
+        configs_root_multi,
+        models=scripted_models(respond, log, delay_seconds=0.03),
+        max_workers=2,
+    )
+    rubric = load_rubric(configs_root_multi, "testtask")
+
+    def _run_one(sub_id: str) -> int:
+        pkg = DataPackage(package_id=f"testtask/{sub_id}", units=_package().units, provenance={})
+        res = engine.run(EvaluationRequest(package=pkg, rubric=rubric, dims=["D1"]))
+        return len(res.dims["D1"].feedback_report.points)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        counts = list(pool.map(_run_one, ["s1", "s2", "s3"]))
+
+    assert counts == [3, 3, 3]
+    assert log.max_in_flight == 2
+
+
+def test_concurrency_gate_rejects_non_positive_limit() -> None:
+    from src.agents.llm_call import ConcurrencyGate
+
+    with pytest.raises(ValueError, match="max_concurrency"):
+        ConcurrencyGate(0)

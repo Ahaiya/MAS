@@ -3,7 +3,7 @@
   "run_id": "<run_id>",
   "configs_ref": "configs",
   "dim_id": "D1",
-  "total_tokens": 2660,
+  "total_tokens": 2900,
   "total_ms": "<ms>",
   "adjudicated_points": [
     "D1-2",
@@ -268,11 +268,35 @@
       "ms": "<ms>"
     },
     {
+      "stage": "select",
+      "rater": "rater_2",
+      "point_id": "D1-5",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
       "stage": "extract",
       "rater": "rater_1",
       "point_id": "D1-5",
       "llm_calls": 1,
       "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_2",
+      "point_id": "D1-5",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_2",
+      "point_id": "D1-5",
+      "llm_calls": 1,
+      "tokens": 60,
       "ms": "<ms>"
     }
   ],
