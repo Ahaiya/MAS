@@ -2,6 +2,8 @@
 
 五个阶段（select/extract/score/adjudicate/feedback）全部经本模块调用模型：
 - 统一透传追踪 metadata 与回调；
+- 若 `config["configurable"]` 携带 `ExecutionControl`，在入闸门前与真正调用模型前
+  检查取消令牌和整体截止时间；
 - 若 `config["configurable"]` 携带 `ConcurrencyGate`，在真正发起模型调用前获取槽位，
   保证同一进程级 Engine 上所有请求共享同一个全局并发上限；
 - 结构化阶段通过 `with_structured_output(method="function_calling")` 取回 pydantic 对象。
@@ -11,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import TypeVar
@@ -26,15 +28,19 @@ from pydantic import BaseModel, ValidationError
 
 from src.agents.tracing import call_metadata
 from src.contracts.errors import (
+    DeadlineExceededError,
     EvidenceOutOfBoundsError,
 )
 from src.contracts.errors import (
     StructuredOutputError as StructuredOutputError,
 )
+from src.contracts.hooks import ExecutionControl
 
 _Output = TypeVar("_Output", bound=BaseModel)
+_T = TypeVar("_T")
 
 CONCURRENCY_GATE_KEY = "mas_concurrency_gate"
+EXECUTION_CONTROL_KEY = "mas_execution_control"
 
 
 class ConcurrencyGate:
@@ -60,22 +66,47 @@ class ConcurrencyGate:
         return self._max_concurrency
 
     @contextmanager
-    def sync_slot(self) -> Iterator[None]:
-        """同步获取一个并发槽位。"""
-        with self._sync_sem:
+    def sync_slot(self, control: ExecutionControl | None = None) -> Iterator[None]:
+        """同步获取一个并发槽位；若配置了截止时间，在超时时直接抛出 `DeadlineExceededError`。"""
+        if control is None or control.deadline is None:
+            acquired = self._sync_sem.acquire()
+        else:
+            remaining = control.remaining_seconds()
+            if remaining is None or remaining <= 0:
+                raise DeadlineExceededError("评价已超过整体截止时间。")
+            acquired = self._sync_sem.acquire(timeout=remaining)
+            if not acquired:
+                raise DeadlineExceededError("等待并发槽位时已超过整体截止时间。")
+        try:
             yield
+        finally:
+            if acquired:
+                self._sync_sem.release()
 
     @asynccontextmanager
-    async def async_slot(self) -> AsyncIterator[None]:
-        """异步获取一个并发槽位。"""
+    async def async_slot(self, control: ExecutionControl | None = None) -> AsyncIterator[None]:
+        """异步获取一个并发槽位；若配置了截止时间，在超时时直接抛出 `DeadlineExceededError`。"""
         loop = asyncio.get_running_loop()
         with self._async_lock:
             sem = self._async_sems.get(loop)
             if sem is None:
                 sem = asyncio.Semaphore(self._max_concurrency)
                 self._async_sems[loop] = sem
-        async with sem:
+
+        if control is None or control.deadline is None:
+            await sem.acquire()
+        else:
+            remaining = control.remaining_seconds()
+            if remaining is None or remaining <= 0:
+                raise DeadlineExceededError("评价已超过整体截止时间。")
+            try:
+                await asyncio.wait_for(sem.acquire(), timeout=remaining)
+            except TimeoutError as exc:
+                raise DeadlineExceededError("等待并发槽位时已超过整体截止时间。") from exc
+        try:
             yield
+        finally:
+            sem.release()
 
 
 @dataclass(frozen=True)
@@ -87,14 +118,40 @@ class CallMeta:
     rater_id: str | None = None
 
 
-def _gate_from_config(config: RunnableConfig | None) -> ConcurrencyGate | None:
+def _configurable_value(config: RunnableConfig | None, key: str) -> object:
     if not config:
         return None
     configurable = config.get("configurable")
     if not isinstance(configurable, dict):
         return None
-    gate = configurable.get(CONCURRENCY_GATE_KEY)
+    return configurable.get(key)
+
+
+def _gate_from_config(config: RunnableConfig | None) -> ConcurrencyGate | None:
+    gate = _configurable_value(config, CONCURRENCY_GATE_KEY)
     return gate if isinstance(gate, ConcurrencyGate) else None
+
+
+def _control_from_config(config: RunnableConfig | None) -> ExecutionControl | None:
+    control = _configurable_value(config, EXECUTION_CONTROL_KEY)
+    return control if isinstance(control, ExecutionControl) else None
+
+
+def _check_control(control: ExecutionControl | None) -> None:
+    if control is not None:
+        control.check()
+
+
+async def _await_with_control(coro: Awaitable[_T], control: ExecutionControl | None) -> _T:
+    if control is None or control.deadline is None:
+        return await coro
+    remaining = control.remaining_seconds()
+    if remaining is None or remaining <= 0:
+        raise DeadlineExceededError("评价已超过整体截止时间。")
+    try:
+        return await asyncio.wait_for(coro, timeout=remaining)
+    except TimeoutError as exc:
+        raise DeadlineExceededError("模型调用时已超过整体截止时间。") from exc
 
 
 def _call_config(meta: CallMeta, config: RunnableConfig | None) -> RunnableConfig:
@@ -140,12 +197,15 @@ def call_structured(
     Raises:
         StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
     """
+    control = _control_from_config(config)
+    _check_control(control)
     runnable = model.with_structured_output(output_type, method="function_calling")
     call_cfg = _call_config(meta, config)
     gate = _gate_from_config(config)
     try:
         if gate is not None:
-            with gate.sync_slot():
+            with gate.sync_slot(control):
+                _check_control(control)
                 result = runnable.invoke(prompt_text, config=call_cfg)
         else:
             result = runnable.invoke(prompt_text, config=call_cfg)
@@ -172,15 +232,22 @@ async def acall_structured(
     Raises:
         StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
     """
+    control = _control_from_config(config)
+    _check_control(control)
     runnable = model.with_structured_output(output_type, method="function_calling")
     call_cfg = _call_config(meta, config)
     gate = _gate_from_config(config)
     try:
         if gate is not None:
-            async with gate.async_slot():
-                result = await runnable.ainvoke(prompt_text, config=call_cfg)
+            async with gate.async_slot(control):
+                _check_control(control)
+                result = await _await_with_control(
+                    runnable.ainvoke(prompt_text, config=call_cfg), control
+                )
         else:
-            result = await runnable.ainvoke(prompt_text, config=call_cfg)
+            result = await _await_with_control(
+                runnable.ainvoke(prompt_text, config=call_cfg), control
+            )
     except ValidationError as exc:
         raise StructuredOutputError(_format_validation_error(meta, output_type, exc)) from exc
     except OutputParserException as exc:
@@ -199,11 +266,14 @@ def call_text(
     config: RunnableConfig | None = None,
 ) -> str:
     """同步调用模型生成纯文本（供反馈等自由文本阶段使用）。"""
+    control = _control_from_config(config)
+    _check_control(control)
     runnable = model | StrOutputParser()
     call_cfg = _call_config(meta, config)
     gate = _gate_from_config(config)
     if gate is not None:
-        with gate.sync_slot():
+        with gate.sync_slot(control):
+            _check_control(control)
             return runnable.invoke(prompt_text, config=call_cfg).strip()
     return runnable.invoke(prompt_text, config=call_cfg).strip()
 
@@ -216,13 +286,20 @@ async def acall_text(
     config: RunnableConfig | None = None,
 ) -> str:
     """异步调用模型生成纯文本（供反馈等自由文本阶段使用）。"""
+    control = _control_from_config(config)
+    _check_control(control)
     runnable = model | StrOutputParser()
     call_cfg = _call_config(meta, config)
     gate = _gate_from_config(config)
     if gate is not None:
-        async with gate.async_slot():
-            return (await runnable.ainvoke(prompt_text, config=call_cfg)).strip()
-    return (await runnable.ainvoke(prompt_text, config=call_cfg)).strip()
+        async with gate.async_slot(control):
+            _check_control(control)
+            text = await _await_with_control(
+                runnable.ainvoke(prompt_text, config=call_cfg), control
+            )
+            return text.strip()
+    text = await _await_with_control(runnable.ainvoke(prompt_text, config=call_cfg), control)
+    return text.strip()
 
 
 def dedupe_ids(ids: Iterable[int]) -> list[int]:

@@ -16,6 +16,7 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import BaseMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
 
+from src.contracts.hooks import EvaluationHooks, StageEvent
 from src.contracts.trace import StageTrace
 
 # run_trace.json 里 stage_traces 的排序权重，按流水线先后而非字母序。
@@ -96,3 +97,67 @@ class CallTraceCollector(BaseCallbackHandler):
             traces,
             key=lambda t: (t.point_id or "", _STAGE_ORDER.get(t.stage, 99), t.rater or ""),
         )
+
+
+class HooksCallbackHandler(BaseCallbackHandler):
+    """把 LangChain 模型回调翻译为领域化的 `EvaluationHooks` 进度事件，线程安全。"""
+
+    raise_error = True
+
+    def __init__(self, *, dim_id: str, hooks: EvaluationHooks) -> None:
+        self._dim_id = dim_id
+        self._hooks = hooks
+        self._lock = threading.Lock()
+        self._started: dict[UUID, tuple[dict[str, Any], float]] = {}
+
+    def on_chat_model_start(
+        self,
+        serialized: dict[str, Any],
+        messages: list[list[BaseMessage]],
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        meta = dict(metadata or {})
+        with self._lock:
+            self._started[run_id] = (meta, time.perf_counter())
+        if self._hooks.on_stage_start is not None:
+            self._hooks.on_stage_start(
+                StageEvent(
+                    dim_id=self._dim_id,
+                    stage=str(meta.get("stage") or "unknown"),
+                    point_id=_optional_str(meta.get("point_id")),
+                    rater=_optional_str(meta.get("rater")),
+                )
+            )
+
+    def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
+        with self._lock:
+            meta, started = self._started.pop(run_id)
+        if self._hooks.on_stage_end is not None:
+            self._hooks.on_stage_end(
+                StageEvent(
+                    dim_id=self._dim_id,
+                    stage=str(meta.get("stage") or "unknown"),
+                    point_id=_optional_str(meta.get("point_id")),
+                    rater=_optional_str(meta.get("rater")),
+                    tokens=_total_tokens(response),
+                    ms=(time.perf_counter() - started) * 1000,
+                )
+            )
+
+    def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
+        with self._lock:
+            meta, started = self._started.pop(run_id)
+        if self._hooks.on_stage_error is not None:
+            self._hooks.on_stage_error(
+                StageEvent(
+                    dim_id=self._dim_id,
+                    stage=str(meta.get("stage") or "unknown"),
+                    point_id=_optional_str(meta.get("point_id")),
+                    rater=_optional_str(meta.get("rater")),
+                    ms=(time.perf_counter() - started) * 1000,
+                    error=str(error),
+                )
+            )

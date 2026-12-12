@@ -1064,3 +1064,165 @@ def test_concurrency_gate_rejects_non_positive_limit() -> None:
 
     with pytest.raises(ValueError, match="max_concurrency"):
         ConcurrencyGate(0)
+
+
+# ── 进度钩子、取消令牌与整体截止时间 ──────────────────────────────────────────
+
+
+def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: Path) -> None:
+    """EvaluationHooks 收到 dim 起止与每个阶段的 start/end/error 事件。"""
+    import threading
+
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from src.contracts.hooks import EvaluationHooks, StageEvent
+    from tests.support.fake_llm import scripted_models
+
+    lock = threading.Lock()
+    dim_starts: list[str] = []
+    dim_ends: list[str] = []
+    stage_starts: list[StageEvent] = []
+    stage_ends: list[StageEvent] = []
+    stage_errors: list[StageEvent] = []
+
+    def _append(target: list[Any], value: Any) -> None:
+        with lock:
+            target.append(value)
+
+    hooks = EvaluationHooks(
+        on_dim_start=lambda dim_id: _append(dim_starts, dim_id),
+        on_dim_end=lambda ev: _append(dim_ends, ev.dim_id),
+        on_stage_start=lambda ev: _append(stage_starts, ev),
+        on_stage_end=lambda ev: _append(stage_ends, ev),
+        on_stage_error=lambda ev: _append(stage_errors, ev),
+    )
+
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.point_id == "D2-1" and call.rater == "rater_1":
+            return RuntimeError("d2 boom")
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
+        return "反馈"
+
+    log = CallLog()
+    engine = Engine.from_configs(
+        configs_root,
+        models=scripted_models(respond, log, tokens={"select": 10, "feedback": 5}),
+    )
+    rubric = load_rubric(configs_root, "testtask")
+
+    engine.run(EvaluationRequest(package=_package(), rubric=rubric), hooks=hooks)
+
+    assert dim_starts == ["D1", "D2"]
+    assert dim_ends == ["D1", "D2"]
+    d1_end_stages = {(e.stage, e.rater, e.point_id) for e in stage_ends if e.dim_id == "D1"}
+    assert d1_end_stages == {
+        ("select", "rater_1", "D1-1"),
+        ("extract", "rater_1", "D1-1"),
+        ("score", "rater_1", "D1-1"),
+        ("select", "rater_2", "D1-1"),
+        ("extract", "rater_2", "D1-1"),
+        ("score", "rater_2", "D1-1"),
+        ("feedback", None, "D1-1"),
+    }
+    assert any(e.stage == "select" and e.tokens == 10 for e in stage_ends)
+    assert len(stage_starts) == len(stage_ends) + len(stage_errors)
+    assert len(stage_errors) == 1
+    assert stage_errors[0].dim_id == "D2"
+    assert stage_errors[0].point_id == "D2-1"
+    assert stage_errors[0].error is not None
+    assert "d2 boom" in stage_errors[0].error
+
+
+def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> None:
+    """已取消的令牌在启动前或中途立即抛 EvaluationCancelledError，不被吞进 failed_points。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.errors import ErrorCode, EvaluationCancelledError
+    from src.contracts.evaluation import EvaluationRequest
+    from src.contracts.hooks import CancelToken
+    from tests.support.fake_llm import scripted_models
+
+    rubric = load_rubric(configs_root, "testtask")
+
+    # 1. 启动前已取消 → 零调用
+    log_pre = CallLog()
+    engine_pre = Engine.from_configs(
+        configs_root,
+        models=scripted_models(lambda _c: {"selected_unit_ids": [0]}, log_pre),
+    )
+    token_pre = CancelToken()
+    token_pre.cancel("提前取消")
+    assert token_pre.is_cancelled is True
+    assert token_pre.reason == "提前取消"
+    with pytest.raises(EvaluationCancelledError, match="提前取消") as exc_pre:
+        engine_pre.run(
+            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            cancel_token=token_pre,
+        )
+    assert exc_pre.value.code == ErrorCode.CANCELLED
+    assert log_pre.records == []
+
+    # 2. 中途取消 → 后续阶段不再继续
+    token_mid = CancelToken()
+    log_mid = CallLog()
+
+    def respond_mid(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "select":
+            token_mid.cancel("中途取消")
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
+        return "反馈"
+
+    engine_mid = Engine.from_configs(
+        configs_root,
+        models=scripted_models(respond_mid, log_mid),
+        max_workers=1,
+    )
+    with pytest.raises(EvaluationCancelledError, match="中途取消"):
+        engine_mid.run(
+            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            cancel_token=token_mid,
+        )
+    assert all(r.call.stage == "select" for r in log_mid.records)
+
+
+def test_overall_deadline_raises_deadline_exceeded_error(configs_root: Path) -> None:
+    """超过整体截止时间立即抛 DeadlineExceededError，且不会被单点失败隔离吞掉。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.errors import DeadlineExceededError, ErrorCode
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    rubric = load_rubric(configs_root, "testtask")
+    log = CallLog()
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0, 1]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
+        return "反馈"
+
+    engine = Engine.from_configs(
+        configs_root,
+        models=scripted_models(respond, log, delay_seconds=0.04),
+        max_workers=1,
+    )
+
+    with pytest.raises(DeadlineExceededError) as exc_info:
+        engine.run(
+            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            timeout_seconds=0.06,
+        )
+    assert exc_info.value.code == ErrorCode.DEADLINE_EXCEEDED
+    # 7 次调用 × 0.04s = 0.28s；0.06s 截止时间最多跑 1–2 次就该中止。
+    assert len(log.records) < 4

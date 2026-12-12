@@ -21,6 +21,8 @@ class ErrorCode(StrEnum):
     EVIDENCE_OUT_OF_BOUNDS = "EVIDENCE_OUT_OF_BOUNDS"
     ADJUDICATION_ERROR = "ADJUDICATION_ERROR"
     EVALUATION_ERROR = "EVALUATION_ERROR"
+    CANCELLED = "CANCELLED"
+    DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
 
 
 class MasError(Exception):
@@ -67,3 +69,15 @@ class AdjudicationError(EvaluationError):
     """仲裁阶段失败（缺少 rater_3、未引用证据等）。"""
 
     default_code: ClassVar[ErrorCode] = ErrorCode.ADJUDICATION_ERROR
+
+
+class EvaluationCancelledError(MasError):
+    """调用方通过 `CancelToken` 主动取消了本次评价。"""
+
+    default_code: ClassVar[ErrorCode] = ErrorCode.CANCELLED
+
+
+class DeadlineExceededError(MasError):
+    """本次评价超过了调用方设置的整体截止时间。"""
+
+    default_code: ClassVar[ErrorCode] = ErrorCode.DEADLINE_EXCEEDED

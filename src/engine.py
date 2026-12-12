@@ -38,16 +38,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableParallel
 
 from src.agents import feedback, rater, reconcile
 from src.agents.feedback import FeedbackInput
-from src.agents.llm_call import CONCURRENCY_GATE_KEY, ConcurrencyGate
+from src.agents.llm_call import CONCURRENCY_GATE_KEY, EXECUTION_CONTROL_KEY, ConcurrencyGate
 from src.agents.rater import RaterInput, RaterTemplates
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
-from src.agents.tracing import CallTraceCollector
+from src.agents.tracing import CallTraceCollector, HooksCallbackHandler
 from src.artifacts import ArtifactSink
 from src.config.compiler import (
     PROMPT_STAGES,
@@ -57,10 +58,19 @@ from src.config.compiler import (
     load_task_guidance,
 )
 from src.contracts.configuration import AdjudicationPolicy, Guidance
-from src.contracts.errors import ConfigCompileError, EngineConfigError
+from src.contracts.errors import (
+    ConfigCompileError,
+    DeadlineExceededError,
+    EngineConfigError,
+    EvaluationCancelledError,
+)
 from src.contracts.evaluation import DimEvaluation as DimEvaluation
 from src.contracts.evaluation import EvaluationRequest as EvaluationRequest
 from src.contracts.evaluation import EvaluationResult as EvaluationResult
+from src.contracts.hooks import CancelToken as CancelToken
+from src.contracts.hooks import EvaluationHooks as EvaluationHooks
+from src.contracts.hooks import ExecutionControl
+from src.contracts.hooks import StageEvent as StageEvent
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.rubric import Dim, Rubric
@@ -183,11 +193,24 @@ class Engine:
             )
         return engine
 
-    def _run_config(self, collector: CallTraceCollector) -> RunnableConfig:
+    def _run_config(
+        self,
+        collector: CallTraceCollector,
+        *,
+        dim_id: str,
+        hooks: EvaluationHooks | None = None,
+        control: ExecutionControl | None = None,
+    ) -> RunnableConfig:
+        callbacks: list[BaseCallbackHandler] = [collector]
+        if hooks is not None:
+            callbacks.append(HooksCallbackHandler(dim_id=dim_id, hooks=hooks))
+        configurable: dict[str, Any] = {CONCURRENCY_GATE_KEY: self._gate}
+        if control is not None:
+            configurable[EXECUTION_CONTROL_KEY] = control
         return RunnableConfig(
-            callbacks=[collector],
+            callbacks=callbacks,
             max_concurrency=self._max_workers,
-            configurable={CONCURRENCY_GATE_KEY: self._gate},
+            configurable=configurable,
         )
 
     def _adjudicator_runtime(self) -> AdjudicatorRuntime | None:
@@ -221,7 +244,10 @@ class Engine:
         failed_points: list[FailedPoint] = []
         for point, item in zip(dim.points, batch_results, strict=True):
             if isinstance(item, BaseException):
-                if not isinstance(item, Exception):
+                # 取消和整体截止时间属于请求级中止信号，不进入单点失败隔离。
+                if not isinstance(item, Exception) or isinstance(
+                    item, (EvaluationCancelledError, DeadlineExceededError)
+                ):
                     raise item
                 # 失败隔离边界：单观测点异常不中断同 dim 内其他观测点
                 failed_points.append(FailedPoint(point_id=point.id, error=str(item)))
@@ -315,12 +341,24 @@ class Engine:
             dims.append(dim)
         return dims
 
-    def _evaluate_dim(self, request: EvaluationRequest, dim: Dim) -> DimEvaluation:
+    def _evaluate_dim(
+        self,
+        request: EvaluationRequest,
+        dim: Dim,
+        *,
+        hooks: EvaluationHooks | None = None,
+        control: ExecutionControl | None = None,
+    ) -> DimEvaluation:
+        if control is not None:
+            control.check()
+        if hooks is not None and hooks.on_dim_start is not None:
+            hooks.on_dim_start(dim.id)
+
         guidance_text = request.guidance.for_dim(dim.id)
         scale = request.rubric.scale
 
         collector = CallTraceCollector()
-        run_config = self._run_config(collector)
+        run_config = self._run_config(collector, dim_id=dim.id, hooks=hooks, control=control)
         point_inputs = self._build_point_inputs(request, dim, guidance_text)
 
         batch_results = self._dual_rater.batch(
@@ -328,14 +366,19 @@ class Engine:
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
         if not chains_a:
-            return self._empty_evaluation(
+            evaluation = self._empty_evaluation(
                 request,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
             )
+            if hooks is not None and hooks.on_dim_end is not None:
+                hooks.on_dim_end(evaluation)
+            return evaluation
 
+        if control is not None:
+            control.check()
         decisions = reconcile.reconcile(
             ReconcileInput(
                 package=request.package,
@@ -348,13 +391,15 @@ class Engine:
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
         )
+        if control is not None:
+            control.check()
         feedback_report = feedback.build_feedback_report(
             FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
         )
-        return self._assemble_dim_evaluation(
+        evaluation = self._assemble_dim_evaluation(
             request,
             dim,
             chains_a=chains_a,
@@ -365,13 +410,28 @@ class Engine:
             failed_points=failed_points,
             guidance_text=guidance_text,
         )
+        if hooks is not None and hooks.on_dim_end is not None:
+            hooks.on_dim_end(evaluation)
+        return evaluation
 
-    async def _aevaluate_dim(self, request: EvaluationRequest, dim: Dim) -> DimEvaluation:
+    async def _aevaluate_dim(
+        self,
+        request: EvaluationRequest,
+        dim: Dim,
+        *,
+        hooks: EvaluationHooks | None = None,
+        control: ExecutionControl | None = None,
+    ) -> DimEvaluation:
+        if control is not None:
+            control.check()
+        if hooks is not None and hooks.on_dim_start is not None:
+            hooks.on_dim_start(dim.id)
+
         guidance_text = request.guidance.for_dim(dim.id)
         scale = request.rubric.scale
 
         collector = CallTraceCollector()
-        run_config = self._run_config(collector)
+        run_config = self._run_config(collector, dim_id=dim.id, hooks=hooks, control=control)
         point_inputs = self._build_point_inputs(request, dim, guidance_text)
 
         batch_results = await self._dual_rater.abatch(
@@ -379,14 +439,19 @@ class Engine:
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
         if not chains_a:
-            return self._empty_evaluation(
+            evaluation = self._empty_evaluation(
                 request,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
             )
+            if hooks is not None and hooks.on_dim_end is not None:
+                hooks.on_dim_end(evaluation)
+            return evaluation
 
+        if control is not None:
+            control.check()
         decisions = await reconcile.areconcile(
             ReconcileInput(
                 package=request.package,
@@ -399,13 +464,15 @@ class Engine:
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
         )
+        if control is not None:
+            control.check()
         feedback_report = await feedback.abuild_feedback_report(
             FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
         )
-        return self._assemble_dim_evaluation(
+        evaluation = self._assemble_dim_evaluation(
             request,
             dim,
             chains_a=chains_a,
@@ -416,30 +483,62 @@ class Engine:
             failed_points=failed_points,
             guidance_text=guidance_text,
         )
+        if hooks is not None and hooks.on_dim_end is not None:
+            hooks.on_dim_end(evaluation)
+        return evaluation
 
-    def run(self, request: EvaluationRequest) -> EvaluationResult:
+    def run(
+        self,
+        request: EvaluationRequest,
+        *,
+        hooks: EvaluationHooks | None = None,
+        cancel_token: CancelToken | None = None,
+        timeout_seconds: float | None = None,
+    ) -> EvaluationResult:
         """同步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
 
         Args:
             request: 包含数据包、量规、可选指引与目标二级指标的请求对象。
+            hooks: 可选进度钩子，接收二级指标与各阶段模型调用事件。
+            cancel_token: 可选取消令牌，触发后在下次模型调用前中止并抛 `EvaluationCancelledError`。
+            timeout_seconds: 可选整体截止时间（秒），超时抛 `DeadlineExceededError`。
 
         Returns:
             `EvaluationResult`，内含每个目标二级指标的 `DimEvaluation`。
         """
+        control = ExecutionControl.from_options(
+            cancel_token=cancel_token, timeout_seconds=timeout_seconds
+        )
+        if control is not None:
+            control.check()
         dims = self._resolve_dims(request)
-        results = {dim.id: self._evaluate_dim(request, dim) for dim in dims}
+        results = {
+            dim.id: self._evaluate_dim(request, dim, hooks=hooks, control=control) for dim in dims
+        }
         return EvaluationResult(
             package_id=request.package.package_id,
             rubric_id=request.rubric.id,
             dims=results,
         )
 
-    async def arun(self, request: EvaluationRequest) -> EvaluationResult:
+    async def arun(
+        self,
+        request: EvaluationRequest,
+        *,
+        hooks: EvaluationHooks | None = None,
+        cancel_token: CancelToken | None = None,
+        timeout_seconds: float | None = None,
+    ) -> EvaluationResult:
         """异步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。"""
+        control = ExecutionControl.from_options(
+            cancel_token=cancel_token, timeout_seconds=timeout_seconds
+        )
+        if control is not None:
+            control.check()
         dims = self._resolve_dims(request)
         results: dict[str, DimEvaluation] = {}
         for dim in dims:
-            results[dim.id] = await self._aevaluate_dim(request, dim)
+            results[dim.id] = await self._aevaluate_dim(request, dim, hooks=hooks, control=control)
         return EvaluationResult(
             package_id=request.package.package_id,
             rubric_id=request.rubric.id,
