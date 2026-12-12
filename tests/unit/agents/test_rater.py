@@ -1,6 +1,7 @@
 import pytest
 
 from src.agents import rater
+from src.agents.llm_call import StructuredOutputError
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.providers.prompt_loader import load_prompt
@@ -134,6 +135,15 @@ def test_score_clamps_out_of_range_score_to_scale() -> None:
     dim_score = rater.score(_package(), [0], _DIMENSION, _rubric(), provider, score_t, "rater_1")
 
     assert dim_score.score == 5
+
+
+def test_score_rejects_a_response_without_a_score() -> None:
+    """模型漏给分数时直接报错，不再按最低分兜底——由 Engine 把该观测点记为失败（ADR-0001）。"""
+    _, _, score_t = _templates()
+    provider = fake_model([{"supporting_unit_ids": [0], "rationale": "忘了给分"}])
+
+    with pytest.raises(StructuredOutputError, match="proposed_score: Field required"):
+        rater.score(_package(), [0], _DIMENSION, _rubric(), provider, score_t, "rater_1")
 
 
 def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:

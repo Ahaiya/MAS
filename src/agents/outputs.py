@@ -25,7 +25,7 @@ class EvidenceUnits(BaseModel):
 class RaterScore(BaseModel):
     """对目标观测点的评分。"""
 
-    proposed_score: int | None = Field(default=None, description="量表范围内的整数分")
+    proposed_score: int = Field(description="量表范围内的整数分")
     supporting_unit_ids: list[int] = Field(
         default_factory=list, description="支持该分数的证据单元编号"
     )
@@ -36,7 +36,7 @@ class RaterScore(BaseModel):
 class AdjudicatedScore(BaseModel):
     """仲裁者对目标观测点的评分。"""
 
-    proposed_score: int | None = Field(default=None, description="量表范围内的整数分")
+    proposed_score: int = Field(description="量表范围内的整数分")
     # 缺省为空列表，交给领域代码按「未引用任何证据」拒绝，报错信息与其他越界校验一致。
     supporting_unit_ids: list[int] = Field(
         default_factory=list, description="支持该分数的单元编号，至少一个"

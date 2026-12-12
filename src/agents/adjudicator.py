@@ -57,8 +57,7 @@ def adjudicate(
     )
 
     scale_min, scale_max = rubric.scale_min, rubric.scale_max
-    raw_score = output.proposed_score if output.proposed_score is not None else scale_min
-    score_val = max(scale_min, min(scale_max, raw_score))
+    score_val = max(scale_min, min(scale_max, output.proposed_score))
 
     valid_ids = {unit.id for unit in package.units}
     supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)

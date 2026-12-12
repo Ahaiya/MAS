@@ -1,6 +1,7 @@
 import pytest
 
 from src.agents import adjudicator
+from src.agents.llm_call import StructuredOutputError
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult
@@ -125,6 +126,17 @@ def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="未引用任何证据"):
+        adjudicator.adjudicate(
+            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+        )
+
+
+def test_adjudicate_rejects_a_response_without_a_score() -> None:
+    provider = fake_model([{"supporting_unit_ids": [0]}])
+    chain_a = _chain("rater_1", 2, [0])
+    chain_b = _chain("rater_2", 4, [1])
+
+    with pytest.raises(StructuredOutputError, match="proposed_score: Field required"):
         adjudicator.adjudicate(
             _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
         )

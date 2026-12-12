@@ -10,9 +10,10 @@ from collections.abc import Iterable
 from typing import TypeVar
 
 from langchain_core.callbacks import Callbacks
+from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.agents.tracing import call_metadata
 
@@ -36,14 +37,26 @@ def call_structured(
     """以 function calling 方式调用模型，返回 `output_type` 实例。
 
     Raises:
-        StructuredOutputError: 模型没有调用工具，或返回的不是预期类型。
+        StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
     """
     config = RunnableConfig(
         callbacks=callbacks,
         metadata=call_metadata(stage=stage, code=code, rater=rater_id),
     )
     runnable = model.with_structured_output(output_type, method="function_calling")
-    result = runnable.invoke(prompt_text, config=config)
+    try:
+        result = runnable.invoke(prompt_text, config=config)
+    except ValidationError as exc:
+        problems = "；".join(
+            f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in exc.errors()
+        )
+        raise StructuredOutputError(
+            f"rater '{rater_id}' {stage}: 模型返回的 {output_type.__name__} 不合法（{problems}）。"
+        ) from exc
+    except OutputParserException as exc:
+        raise StructuredOutputError(
+            f"rater '{rater_id}' {stage}: 无法解析模型返回的 {output_type.__name__}（{exc}）。"
+        ) from exc
     if not isinstance(result, output_type):
         raise StructuredOutputError(
             f"rater '{rater_id}' {stage}: 模型没有返回 {output_type.__name__} 结构化结果。"
