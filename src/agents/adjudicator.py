@@ -23,7 +23,7 @@ from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage
-from src.contracts.scoring import DimensionScore, RaterChainResult
+from src.contracts.scoring import PointScore, RaterChainResult
 
 DEFAULT_ADJUDICATOR_RATER_ID = "rater_3"
 
@@ -33,7 +33,7 @@ class AdjudicationInput:
     """Rater3 复议一个观测点所需的上下文。"""
 
     package: DataPackage
-    dimension: dict[str, Any]
+    point: dict[str, Any]
     rubric: RubricSnapshot
     chain_a: RaterChainResult
     chain_b: RaterChainResult
@@ -46,15 +46,15 @@ def adjudicate(
     *,
     rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
     config: RunnableConfig | None = None,
-) -> DimensionScore:
+) -> PointScore:
     """Rater3 复议一个观测点：看双链各自的证据 unit_ids 与判档理由 + 完整原文 +
-    量规锚点（不看双方分数/confidence），产出自己的 DimensionScore。
+    档位描述（不看双方分数/confidence），产出自己的 PointScore。
 
     引用范围是整个 package（不是 chain_a/chain_b 各自的证据子集）；越界拒绝。"""
-    code = str(request.dimension["code"])
+    point_id = str(request.point["code"])
     target = PromptTarget(
         package=request.package,
-        dimension=request.dimension,
+        point=request.point,
         scale_levels=request.rubric.scale_levels,
     )
     prompt_text = build_adjudication_prompt(
@@ -64,7 +64,7 @@ def adjudicate(
         model,
         prompt_text,
         AdjudicatedScore,
-        meta=CallMeta(stage="adjudicate", code=code, rater_id=rater_id),
+        meta=CallMeta(stage="adjudicate", point_id=point_id, rater_id=rater_id),
         config=config,
     )
 
@@ -80,7 +80,7 @@ def adjudicate(
             f"rater '{rater_id}' adjudicate: 未引用任何证据 unit_ids，仲裁输出被拒绝。"
         )
 
-    return DimensionScore(
+    return PointScore(
         score=score_val,
         supporting_unit_ids=supporting_unit_ids,
         rationale=output.rationale,

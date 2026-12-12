@@ -35,7 +35,7 @@ from src.agents.prompt_builders import (
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
-from src.contracts.scoring import DimensionScore, RaterChainResult
+from src.contracts.scoring import PointScore, RaterChainResult
 
 DEFAULT_SELECT_PREVIEW_BYTES = 200
 
@@ -57,7 +57,7 @@ class RaterInput:
     """
 
     package: DataPackage
-    code: str
+    point_id: str
     rubric: RubricSnapshot
     guidance: str
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES
@@ -66,32 +66,32 @@ class RaterInput:
 @dataclass(frozen=True)
 class _ChainState:
     request: RaterInput
-    dimension: dict[str, Any]
+    point: dict[str, Any]
     selected_unit_ids: list[int] = field(default_factory=list)
     evidence_unit_ids: list[int] = field(default_factory=list)
 
 
 def _resolve_state(request: RaterInput) -> _ChainState:
-    dimension = request.rubric.get_dimension(request.code)
-    if dimension is None:
-        raise EvaluationError(f"观测点 '{request.code}' 不在量规里")
-    return _ChainState(request=request, dimension=dimension)
+    point = request.rubric.get_dimension(request.point_id)
+    if point is None:
+        raise EvaluationError(f"观测点 '{request.point_id}' 不在量规里")
+    return _ChainState(request=request, point=point)
 
 
 def _prompt_target(state: _ChainState) -> PromptTarget:
     return PromptTarget(
         package=state.request.package,
-        dimension=state.dimension,
+        point=state.point,
         scale_levels=state.request.rubric.scale_levels,
     )
 
 
 def _select_prompt(state: _ChainState, templates: RaterTemplates) -> str:
-    # 指标解释和评阅指引只进选段与取证：这两步判相关性；判档阶段不给，避免与锚点争依据。
+    # 指标解释和评阅指引只进选段与取证：这两步判相关性；判档阶段不给，避免与档位描述争依据。
     return build_rater_select_prompt(
         _prompt_target(state),
         templates.select,
-        indicator_description=state.request.rubric.indicator_description,
+        dim_description=state.request.rubric.indicator_description,
         guidance=state.request.guidance,
         preview_bytes=state.request.preview_bytes,
     )
@@ -102,7 +102,7 @@ def _extract_prompt(state: _ChainState, templates: RaterTemplates) -> str:
         _prompt_target(state),
         state.selected_unit_ids,
         templates.extraction,
-        indicator_description=state.request.rubric.indicator_description,
+        dim_description=state.request.rubric.indicator_description,
         guidance=state.request.guidance,
     )
 
@@ -136,10 +136,10 @@ def _build_chain_result(
     reject_out_of_bounds(supporting, set(state.evidence_unit_ids), rater_id=rater_id, stage="score")
     return RaterChainResult(
         rater_id=rater_id,
-        code=state.request.code,
+        code=state.request.point_id,
         selected_unit_ids=state.selected_unit_ids,
         evidence_unit_ids=state.evidence_unit_ids,
-        score=DimensionScore(
+        score=PointScore(
             score=score_val,
             supporting_unit_ids=supporting,
             rationale=output.rationale,
@@ -161,7 +161,7 @@ def build_rater_chain(
             model,
             _select_prompt(state, templates),
             SelectedUnits,
-            meta=CallMeta(stage="select", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _filter_selected(state, output)
@@ -171,7 +171,7 @@ def build_rater_chain(
             model,
             _select_prompt(state, templates),
             SelectedUnits,
-            meta=CallMeta(stage="select", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _filter_selected(state, output)
@@ -181,7 +181,7 @@ def build_rater_chain(
             model,
             _extract_prompt(state, templates),
             EvidenceUnits,
-            meta=CallMeta(stage="extract", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _validate_evidence(state, output, rater_id=rater_id)
@@ -191,7 +191,7 @@ def build_rater_chain(
             model,
             _extract_prompt(state, templates),
             EvidenceUnits,
-            meta=CallMeta(stage="extract", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _validate_evidence(state, output, rater_id=rater_id)
@@ -201,7 +201,7 @@ def build_rater_chain(
             model,
             _score_prompt(state, templates),
             RaterScore,
-            meta=CallMeta(stage="score", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _build_chain_result(state, output, rater_id=rater_id)
@@ -211,7 +211,7 @@ def build_rater_chain(
             model,
             _score_prompt(state, templates),
             RaterScore,
-            meta=CallMeta(stage="score", code=state.request.code, rater_id=rater_id),
+            meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
             config=config,
         )
         return _build_chain_result(state, output, rater_id=rater_id)

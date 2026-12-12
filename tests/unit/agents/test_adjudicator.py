@@ -10,7 +10,7 @@ from src.contracts.errors import (
     StructuredOutputError,
 )
 from src.contracts.package import DataPackage, Unit
-from src.contracts.scoring import DimensionScore, RaterChainResult
+from src.contracts.scoring import PointScore, RaterChainResult
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
@@ -54,7 +54,7 @@ def _chain(
         code="A4-1",
         selected_unit_ids=list(evidence_unit_ids),
         evidence_unit_ids=list(evidence_unit_ids),
-        score=DimensionScore(
+        score=PointScore(
             score=score_val,
             supporting_unit_ids=list(evidence_unit_ids),
             rationale=rationale,
@@ -66,7 +66,7 @@ def _chain(
 def _request(chain_a: RaterChainResult, chain_b: RaterChainResult) -> AdjudicationInput:
     return AdjudicationInput(
         package=_package(),
-        dimension=_DIMENSION,
+        point=_DIMENSION,
         rubric=_rubric(),
         chain_a=chain_a,
         chain_b=chain_b,
@@ -151,7 +151,7 @@ def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:
     confidence——自报的置信度是没有论证的权威感，不该成为它的偏向依据。"""
     chain_a = _chain("rater_1", 2, [0], rationale="只覆盖了一类用户")
     chain_b = _chain("rater_2", 4, [1], rationale="识别了多类用户及其差异")
-    target = PromptTarget(package=_package(), dimension=_DIMENSION, scale_levels={})
+    target = PromptTarget(package=_package(), point=_DIMENSION, scale_levels={})
 
     prompt = build_adjudication_prompt(target, chain_a, chain_b, template=_template())
 

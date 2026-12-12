@@ -4,11 +4,11 @@ prompt_template: |
   evidence that supports it.
 
   ## Target Observation Point
-  Name: {{ dimension_name }}
+  Name: {{ point_name }}
 
   ## Rubric Anchors For This Observation Point
-  {% for anchor in dimension_anchors %}
-  {{ anchor.rank }}{{ anchor.label }}：{{ anchor.text }}
+  {% for descriptor in point_descriptors %}
+  {{ descriptor.rank }}{{ descriptor.label }}：{{ descriptor.text }}
   {% endfor %}
 
   ## Final Score

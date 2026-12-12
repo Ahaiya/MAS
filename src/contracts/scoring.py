@@ -1,8 +1,8 @@
 """
 scoring schema：独立双链路评价的数据结构。
 
-  Unit[]             -> DimensionScore    （单 Rater / Rater3 对一个观测点的评分）
-  DimensionScore     -> RaterChainResult  （单 Rater 完整链：选段 + 证据 + 分数）
+  Unit[]             -> PointScore        （单 Rater / Rater3 对一个观测点的评分）
+  PointScore         -> RaterChainResult  （单 Rater 完整链：选段 + 证据 + 分数）
   RaterChainResult[] -> FinalDecision     （两链比较：一致 or Rater3 仲裁后）
 
 证据引用一律为 unit_ids（对 DataPackage.units 的编号引用），不复述原文。
@@ -36,10 +36,10 @@ class ScoreSource(StrEnum):
     ADJUDICATED = "adjudicated"
 
 
-# ── DimensionScore ─────────────────────────────────────────────────────────
+# ── PointScore ─────────────────────────────────────────────────────────────
 
 
-class DimensionScore(BaseModel):
+class PointScore(BaseModel):
     """单次评分（Rater 的 score 阶段，或 Rater3 仲裁）对一个观测点的评分结果。
 
     分值就是量规尺度上的整数，尺度定义留在量规配置里，不随每个分数复制一份。
@@ -65,14 +65,14 @@ class RaterChainResult(BaseModel):
     """单个 Rater 对一个观测点的完整链：选段 → 取证 → 评分。
 
     选段、证据引用与最终分数/rationale 绑定在同一结构里，构成可独立审计的一条链。
-    序列化时把 DimensionScore 摊平进这条链（产物里不多一层嵌套），读回时再收拢。
+    序列化时把 PointScore 摊平进这条链（产物里不多一层嵌套），读回时再收拢。
 
     Attributes：
         rater_id: 标识生成该链的评分代理（例如 "rater_1"）。
-        code: 观测点 code（如 "D1-1"），来自量规。
+        code: 观测点 id（如 "D1-1"），来自量规。
         selected_unit_ids: select 阶段选出的相关 Unit 编号。
         evidence_unit_ids: extract 阶段引用为证据的 Unit 编号。
-        score: score 阶段产出的 DimensionScore（含最终 rationale/confidence）。"""
+        score: score 阶段产出的 PointScore（含最终 rationale/confidence）。"""
 
     model_config = ConfigDict(frozen=True)
 
@@ -80,14 +80,14 @@ class RaterChainResult(BaseModel):
     code: str
     selected_unit_ids: list[int]
     evidence_unit_ids: list[int]
-    score: DimensionScore
+    score: PointScore
 
     @model_validator(mode="before")
     @classmethod
     def _nest_flat_score(cls, data: Any) -> Any:
         if isinstance(data, dict) and isinstance(data.get("score"), int):
             flat = dict(data)
-            flat["score"] = {name: flat.pop(name) for name in DimensionScore.model_fields}
+            flat["score"] = {name: flat.pop(name) for name in PointScore.model_fields}
             return flat
         return data
 

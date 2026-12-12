@@ -2,11 +2,11 @@ prompt_template: |
   You are an evidence extraction specialist for competency evaluation.
 
   ## Target Observation Point
-  Name: {{ dimension_name }}
+  Name: {{ point_name }}
 
-  {% if indicator_description %}
+  {% if dim_description %}
   ## What This Indicator Is About
-  {{ indicator_description }}
+  {{ dim_description }}
   {% endif %}
 
   {% if guidance %}
@@ -14,10 +14,10 @@ prompt_template: |
   {{ guidance }}
   {% endif %}
 
-  {% if dimension_anchors %}
+  {% if point_descriptors %}
   ## Rubric Anchors For This Observation Point
-  {% for anchor in dimension_anchors %}
-  {{ anchor.rank }}{{ anchor.label }}：{{ anchor.text }}
+  {% for descriptor in point_descriptors %}
+  {{ descriptor.rank }}{{ descriptor.label }}：{{ descriptor.text }}
   {% endfor %}
   {% endif %}
 

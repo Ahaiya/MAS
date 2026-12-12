@@ -59,26 +59,26 @@ def reconcile(
         按观测点 code 排序的 FinalDecision 列表，每个观测点恰好一条。"""
     by_a = _by_code(request.chains_a)
     by_b = _by_code(request.chains_b)
-    dims_a, dims_b = set(by_a), set(by_b)
-    if dims_a != dims_b:
+    points_a, points_b = set(by_a), set(by_b)
+    if points_a != points_b:
         raise EvaluationError(
             "两条 Rater 链覆盖的观测点不一致："
-            f"only_in_a={sorted(dims_a - dims_b)}, only_in_b={sorted(dims_b - dims_a)}"
+            f"only_in_a={sorted(points_a - points_b)}, only_in_b={sorted(points_b - points_a)}"
         )
 
     triggered = needs_adjudication(list(request.chains_a), list(request.chains_b), request.policy)
 
     decisions: list[FinalDecision] = []
-    for code in sorted(dims_a):
-        chain_a = by_a[code]
-        chain_b = by_b[code]
+    for point_id in sorted(points_a):
+        chain_a = by_a[point_id]
+        chain_b = by_b[point_id]
 
-        if code not in triggered:
+        if point_id not in triggered:
             # "一致" = 未触发仲裁规则，不要求两分完全相等（分差<=1 且非同向漂移组
             # 也算一致）。不相等时确定性地取 chains_a 的值——不平均、不取高分。
             decisions.append(
                 FinalDecision(
-                    code=code,
+                    code=point_id,
                     final_score=chain_a.score.score,
                     source=ScoreSource.CONSENSUS,
                     unit_ids=list(chain_a.score.supporting_unit_ids),
@@ -89,18 +89,18 @@ def reconcile(
 
         if adjudicator_runtime is None:
             raise AdjudicationError(
-                f"观测点 '{code}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
+                f"观测点 '{point_id}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
                 "——分歧一律走 Rater3，不静默降级。"
             )
 
-        dimension = request.rubric.get_dimension(code)
-        if dimension is None:
-            raise EvaluationError(f"观测点 '{code}' 不在量规里")
+        point = request.rubric.get_dimension(point_id)
+        if point is None:
+            raise EvaluationError(f"观测点 '{point_id}' 不在量规里")
 
         adjudicated_score = adjudicator.adjudicate(
             AdjudicationInput(
                 package=request.package,
-                dimension=dimension,
+                point=point,
                 rubric=request.rubric,
                 chain_a=chain_a,
                 chain_b=chain_b,
@@ -111,7 +111,7 @@ def reconcile(
         )
         decisions.append(
             FinalDecision(
-                code=code,
+                code=point_id,
                 final_score=adjudicated_score.score,
                 source=ScoreSource.ADJUDICATED,
                 unit_ids=list(adjudicated_score.supporting_unit_ids),

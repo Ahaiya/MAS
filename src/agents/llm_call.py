@@ -32,7 +32,7 @@ class CallMeta:
     """一次结构化模型调用的身份标签，用于追踪和错误定位。"""
 
     stage: str
-    code: str
+    point_id: str
     rater_id: str
 
 
@@ -40,7 +40,7 @@ def _call_config(meta: CallMeta, config: RunnableConfig | None) -> RunnableConfi
     return merge_configs(
         config,
         RunnableConfig(
-            metadata=call_metadata(stage=meta.stage, code=meta.code, rater=meta.rater_id)
+            metadata=call_metadata(stage=meta.stage, code=meta.point_id, rater=meta.rater_id)
         ),
     )
 

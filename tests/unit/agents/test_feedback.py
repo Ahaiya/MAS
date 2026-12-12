@@ -3,8 +3,8 @@ from src.agents.feedback import FeedbackInput
 from src.agents.prompt_builders import PromptTarget
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
-from src.contracts.reports import DimensionFeedback, RadarPoint
-from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.reports import PointFeedback, RadarPoint
+from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
@@ -56,7 +56,7 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
         code=code,
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=DimensionScore(
+        score=PointScore(
             score=score_val,
             supporting_unit_ids=[0],
             rationale="r",
@@ -90,7 +90,7 @@ def test_generate_feedback_text_returns_llm_content() -> None:
     decision = _decision("A4-1", 3, ScoreSource.CONSENSUS, [0])
     provider = fake_model(["做得不错，继续加油。"])
 
-    target = PromptTarget(package=_package(), dimension=_DIMENSIONS[0], scale_levels={})
+    target = PromptTarget(package=_package(), point=_DIMENSIONS[0], scale_levels={})
     text = feedback.generate_feedback_text(
         target, decision, provider, template=_feedback_template()
     )
@@ -116,13 +116,13 @@ def test_build_feedback_report_has_primary_score_radar_and_per_dim_fields() -> N
 
     assert result.primary_score == 4.0
     assert result.radar == [RadarPoint(code="A4-1", score=3), RadarPoint(code="A4-2", score=5)]
-    assert result.dimensions["A4-1"] == DimensionFeedback(
+    assert result.dimensions["A4-1"] == PointFeedback(
         final_score=3,
         source=ScoreSource.CONSENSUS,
         unit_ids=[0],
         feedback="反馈1",
     )
-    assert result.dimensions["A4-2"] == DimensionFeedback(
+    assert result.dimensions["A4-2"] == PointFeedback(
         final_score=5,
         source=ScoreSource.ADJUDICATED,
         unit_ids=[2],

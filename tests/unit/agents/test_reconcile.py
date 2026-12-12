@@ -5,7 +5,7 @@ from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.contracts.configuration import AdjudicationPolicy, RubricSnapshot
 from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage, Unit
-from src.contracts.scoring import DimensionScore, RaterChainResult, ScoreSource
+from src.contracts.scoring import PointScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
@@ -44,7 +44,7 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
         code=code,
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=DimensionScore(
+        score=PointScore(
             score=score_val,
             supporting_unit_ids=[0],
             rationale="r",

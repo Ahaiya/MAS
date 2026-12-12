@@ -74,7 +74,7 @@ _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
 # ── Engine ───────────────────────────────────────────────────────────────────
 
 
-class DimensionEvaluation(BaseModel):
+class DimEvaluation(BaseModel):
     """一次二级指标评价的完整产物（同时也是落盘到 dim 层的三份 JSON 的内容）。"""
 
     model_config = ConfigDict(frozen=True)
@@ -201,7 +201,7 @@ class Engine:
 
     # ── 内部：单个观测点的双链评价 ───────────────────────────────────────────
 
-    def _run_dimension_chains(
+    def _run_point_chains(
         self,
         request: RaterInput,
         *,
@@ -221,12 +221,12 @@ class Engine:
         stage_traces: list[StageTrace],
         failed_codes: list[FailedCode],
         guidance_text: str,
-    ) -> DimensionEvaluation:
+    ) -> DimEvaluation:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
         `primary_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
         两者对下游和教师是完全不同的意思，不能混。"""
-        return DimensionEvaluation(
+        return DimEvaluation(
             dim_id=dim_id,
             feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
             rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
@@ -249,7 +249,7 @@ class Engine:
 
     # ── 内部：一个二级指标的完整评价 ─────────────────────────────────────────
 
-    def _evaluate_one(self, package: DataPackage, dim_id: str) -> DimensionEvaluation:
+    def _evaluate_one(self, package: DataPackage, dim_id: str) -> DimEvaluation:
         rubric = self._rubric_for(dim_id)
         # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
         guidance_text = self._guidance.for_dim(dim_id)
@@ -257,10 +257,10 @@ class Engine:
         collector = CallTraceCollector()
         run_config = RunnableConfig(callbacks=[collector])
 
-        codes = [str(d["code"]) for d in rubric.dimensions]
-        for code in codes:
-            if rubric.get_dimension(code) is None:
-                raise ConfigCompileError(f"观测点 '{code}' 不在二级指标 '{dim_id}' 的量规里")
+        point_ids = [str(d["code"]) for d in rubric.dimensions]
+        for point_id in point_ids:
+            if rubric.get_dimension(point_id) is None:
+                raise ConfigCompileError(f"观测点 '{point_id}' 不在二级指标 '{dim_id}' 的量规里")
 
         # 观测点级并发：每个观测点的双链评价（select→extract→score ×2）
         # 是一整个 IO 密集单元，互相独立、互不共享状态，天然适合
@@ -271,25 +271,25 @@ class Engine:
         chains_b: list[RaterChainResult] = []
         failed_codes: list[FailedCode] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
-            future_to_code = {
+            future_to_point = {
                 executor.submit(
-                    self._run_dimension_chains,
+                    self._run_point_chains,
                     RaterInput(
                         package=package,
-                        code=code,
+                        point_id=point_id,
                         rubric=rubric,
                         guidance=guidance_text,
                     ),
                     config=run_config,
-                ): code
-                for code in codes
+                ): point_id
+                for point_id in point_ids
             }
-            for future in as_completed(future_to_code):
-                code = future_to_code[future]
+            for future in as_completed(future_to_point):
+                point_id = future_to_point[future]
                 try:
                     chain_a, chain_b = future.result()
                 except Exception as exc:
-                    failed_codes.append(FailedCode(code=code, error=str(exc)))
+                    failed_codes.append(FailedCode(code=point_id, error=str(exc)))
                     continue
                 chains_a.append(chain_a)
                 chains_b.append(chain_b)
@@ -353,7 +353,7 @@ class Engine:
             ),
         )
 
-        return DimensionEvaluation(
+        return DimEvaluation(
             dim_id=dim_id,
             feedback_report=feedback_report,
             rater_chains_report=rater_chains_report,
@@ -362,9 +362,7 @@ class Engine:
 
     # ── Facade ─────────────────────────────────────────────────────────────────
 
-    def evaluate(
-        self, package: DataPackage, dim: str | None = None
-    ) -> dict[str, DimensionEvaluation]:
+    def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         """执行 rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback；
         同一二级指标下各观测点的 rate 阶段并发执行，其余阶段串行。
 
@@ -378,13 +376,13 @@ class Engine:
         一模一样的副本。
 
         Returns:
-            {dim_id: DimensionEvaluation}，每个被评价的二级指标一条。"""
+            {dim_id: DimEvaluation}，每个被评价的二级指标一条。"""
         dim_ids = [dim] if dim is not None else self._discover_dim_ids()
         task = self._active_task_id
         # package_id 是 "{task}/{submission}"，产物目录只用后半段。
         submission = package.package_id.split("/")[-1]
 
-        results: dict[str, DimensionEvaluation] = {}
+        results: dict[str, DimEvaluation] = {}
         for dim_id in dim_ids:
             evaluation = self._evaluate_one(package, dim_id)
             write_feedback_artifact(

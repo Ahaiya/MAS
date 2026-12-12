@@ -6,7 +6,7 @@
 - `package`: DataPackage 与带全局连续编号的 Unit（证据引用的锚点）
 - `configuration`: RubricSnapshot / Guidance / AdjudicationPolicy
 - `rubric`: Rubric / Domain / Dim / Point / Scale（三层量规模型）
-- `scoring`: DimensionScore / RaterChainResult / FinalDecision
+- `scoring`: PointScore / RaterChainResult / FinalDecision
 - `trace`: StageTrace / RunTrace（只记成本与性能）
 - `reports`: FeedbackReport / RaterChainsReport（dim 层的决策产物）
 - `errors`: MasError / ErrorCode 及各领域异常子类

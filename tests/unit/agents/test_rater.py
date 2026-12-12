@@ -62,7 +62,7 @@ def _request(
 ) -> RaterInput:
     return RaterInput(
         package=package or _package(),
-        code=code,
+        point_id=code,
         rubric=_rubric(),
         guidance=guidance,
     )

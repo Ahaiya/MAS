@@ -22,7 +22,7 @@ class RadarPoint(BaseModel):
     score: int
 
 
-class DimensionFeedback(BaseModel):
+class PointFeedback(BaseModel):
     """feedback.json 里一个观测点的条目。"""
 
     model_config = ConfigDict(frozen=True)
@@ -43,7 +43,7 @@ class FeedbackReport(BaseModel):
 
     primary_score: float | None
     radar: list[RadarPoint]
-    dimensions: dict[str, DimensionFeedback]
+    dimensions: dict[str, PointFeedback]
 
 
 class RaterChainsReport(BaseModel):

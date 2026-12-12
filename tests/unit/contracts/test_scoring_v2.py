@@ -1,11 +1,11 @@
 import pytest
 from pydantic import ValidationError
 
-from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
 
 
-def _dimension_score(confidence: float = 0.9) -> DimensionScore:
-    return DimensionScore(
+def _dimension_score(confidence: float = 0.9) -> PointScore:
+    return PointScore(
         score=3,
         supporting_unit_ids=[1, 2],
         rationale="unit 1 与 2 显示清晰的因果链",

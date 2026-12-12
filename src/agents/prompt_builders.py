@@ -3,9 +3,7 @@ Prompt 构造器：把 typed contract 映射为各阶段模板可渲染的 Jinja
 
 每个构造器接收 `PromptTarget` 与阶段特有输入，提取模板期望的上下文变量，调用
 render_prompt() 返回渲染后的字符串。
-
-此处不硬编码任何 rubric trait 名称、dimension code、分数值或 policy 阈值——所有
-domain 值都来自 contract 对象与运行时从 configs/ 解析出的 RubricSnapshot。"""
+"""
 
 from __future__ import annotations
 
@@ -25,25 +23,26 @@ class PromptTarget:
     """各阶段构造提示词共享的评价对象：数据包、观测点定义与量表档位标签。"""
 
     package: DataPackage
-    dimension: dict[str, Any]
+    point: dict[str, Any]
     scale_levels: dict[int, str]
 
 
-def _dimension_anchor_entries(
-    dim: dict[str, Any], scale_levels: dict[int, str]
+def _point_descriptor_entries(
+    point: dict[str, Any], scale_levels: dict[int, str]
 ) -> list[dict[str, Any]]:
-    """把观测点的 anchors 与量表档位标签合成锚点行 [{rank, label, text}]，按档位从高到低。
+    """把观测点的档位描述与量表档位标签合成 [{rank, label, text}]，按档位从高到低。
 
-    档位标签（优秀/良好/…）来自量表、锚点正文来自观测点，渲染成 `4（优秀）：…`；
-    量规里没写标签时退化成裸的 `4：…`。锚点全档非空由量规校验保证，这里不兜底。"""
+    档位标签（优秀/良好/…）来自量表、正文来自观测点，渲染成 `4（优秀）：…`；
+    量规里没写标签时退化成裸的 `4：…`。"""
+    raw_descriptors = point.get("descriptors", point.get("anchors", {}))
     return [
         {
             "rank": rank,
             "label": f"（{label}）" if (label := str(scale_levels.get(rank, "")).strip()) else "",
             "text": text,
         }
-        for rank, anchor_text in sorted(dim.get("anchors", {}).items(), reverse=True)
-        if (text := str(anchor_text).strip())
+        for rank, descriptor_text in sorted(raw_descriptors.items(), reverse=True)
+        if (text := str(descriptor_text).strip())
     ]
 
 
@@ -63,11 +62,15 @@ def _preview_by_bytes(text: str, max_bytes: int) -> str:
     return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
 
 
+def _point_name(point: dict[str, Any]) -> str:
+    return str(point.get("name", point.get("id", point.get("code", ""))))
+
+
 def build_rater_select_prompt(
     target: PromptTarget,
     template: ChatPromptTemplate,
     *,
-    indicator_description: str,
+    dim_description: str,
     guidance: str,
     preview_bytes: int = 200,
 ) -> str:
@@ -84,9 +87,9 @@ def build_rater_select_prompt(
         for unit in target.package.units
     ]
     context = {
-        "dimension_name": target.dimension.get("name", target.dimension.get("code", "")),
-        "dimension_anchors": _dimension_anchor_entries(target.dimension, target.scale_levels),
-        "indicator_description": indicator_description,
+        "point_name": _point_name(target.point),
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "dim_description": dim_description,
         "guidance": guidance,
         "units": units,
     }
@@ -98,7 +101,7 @@ def build_rater_extraction_prompt(
     selected_unit_ids: Sequence[int],
     template: ChatPromptTemplate,
     *,
-    indicator_description: str,
+    dim_description: str,
     guidance: str,
 ) -> str:
     """为 extract 阶段构建 prompt：给模型 select 阶段选中 unit 的全文，要求返回证据编号。
@@ -106,9 +109,9 @@ def build_rater_extraction_prompt(
     `guidance` 同 select，无指引传空串。
     """
     context = {
-        "dimension_name": target.dimension.get("name", target.dimension.get("code", "")),
-        "dimension_anchors": _dimension_anchor_entries(target.dimension, target.scale_levels),
-        "indicator_description": indicator_description,
+        "point_name": _point_name(target.point),
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "dim_description": dim_description,
         "guidance": guidance,
         "units": _units_by_ids(target.package, selected_unit_ids),
     }
@@ -120,10 +123,10 @@ def build_rater_scoring_prompt(
     evidence_unit_ids: Sequence[int],
     template: ChatPromptTemplate,
 ) -> str:
-    """为 score 阶段构建 prompt：给模型 extract 阶段确认的证据单元全文 + 量规锚点。"""
+    """为 score 阶段构建 prompt：给模型 extract 阶段确认的证据单元全文 + 档位描述。"""
     context = {
-        "dimension_name": target.dimension.get("name", target.dimension.get("code", "")),
-        "dimension_anchors": _dimension_anchor_entries(target.dimension, target.scale_levels),
+        "point_name": _point_name(target.point),
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
         "units": _units_by_ids(target.package, evidence_unit_ids),
     }
     return render_prompt(template, context)
@@ -138,8 +141,8 @@ def build_adjudication_prompt(
 ) -> str:
     """为 adjudicate 阶段构建 prompt：Rater3 看双链证据、判档理由与完整原文（不含分数和置信度）。"""
     context = {
-        "dimension_name": target.dimension.get("name", target.dimension.get("code", "")),
-        "dimension_anchors": _dimension_anchor_entries(target.dimension, target.scale_levels),
+        "point_name": _point_name(target.point),
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
         "units": [
             {"id": unit.id, "type": unit.type, "markdown": unit.markdown}
             for unit in target.package.units
@@ -161,10 +164,10 @@ def build_feedback_prompt(
     decision: FinalDecision,
     template: ChatPromptTemplate,
 ) -> str:
-    """为 feedback 阶段构建 prompt：给模型最终分、定分理由、引用证据全文与量规锚点。"""
+    """为 feedback 阶段构建 prompt：给模型最终分、定分理由、引用证据全文与档位描述。"""
     context = {
-        "dimension_name": target.dimension.get("name", target.dimension.get("code", "")),
-        "dimension_anchors": _dimension_anchor_entries(target.dimension, target.scale_levels),
+        "point_name": _point_name(target.point),
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
         "final_score": decision.final_score,
         "rationale": decision.rationale,
         "units": _units_by_ids(target.package, decision.unit_ids),

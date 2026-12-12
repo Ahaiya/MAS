@@ -48,7 +48,7 @@ from src.contracts.errors import ConfigCompileError, MasError
 from src.contracts.package import DataPackage
 from src.contracts.reports import RaterChainsReport
 from src.contracts.scoring import FinalDecision, RaterChainResult
-from src.engine import DimensionEvaluation, Engine
+from src.engine import DimEvaluation, Engine
 from src.engine_config import load_model_config
 
 load_dotenv()
@@ -95,7 +95,7 @@ def _require_task(configs_root: Path, task: str | None) -> str:
 # ── eval ─────────────────────────────────────────────────────────────────────
 
 
-def _render_summary(results: dict[str, DimensionEvaluation]) -> str:
+def _render_summary(results: dict[str, DimEvaluation]) -> str:
     """把 evaluate() 的返回渲染成给人看的摘要。
 
     失败隔离 下被跳过的观测点必须一并打印——否则用户会以为所有观测点都评过，
@@ -261,7 +261,7 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _render_stage_prompts(
     package: DataPackage,
     rubric: RubricSnapshot,
-    dimension: dict[str, Any],
+    point: dict[str, Any],
     *,
     templates: dict[str, ChatPromptTemplate],
     chains: list[RaterChainResult],
@@ -274,9 +274,9 @@ def _render_stage_prompts(
     仲裁看两条链，反馈看最终决策——全部来自 rater_chains.json，无一处代填。
     guidance 同理取自 run_trace.json 里记下的**当时那一版全文**，而不是现在的
     guidance.yaml——教师改过指引之后，后者已经不是当时发出去的文本了。"""
-    code = str(dimension["code"])
+    point_id = str(point["code"])
     rater_prompts = render_rater_prompts(
-        RaterInput(package=package, code=code, rubric=rubric, guidance=guidance),
+        RaterInput(package=package, point_id=point_id, rubric=rubric, guidance=guidance),
         RaterTemplates(
             select=templates["select"],
             extraction=templates["extraction"],
@@ -284,7 +284,7 @@ def _render_stage_prompts(
         ),
         chains[0],
     )
-    target = PromptTarget(package=package, dimension=dimension, scale_levels=rubric.scale_levels)
+    target = PromptTarget(package=package, point=point, scale_levels=rubric.scale_levels)
     return {
         **rater_prompts,
         "adjudicate": build_adjudication_prompt(

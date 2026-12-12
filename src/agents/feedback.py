@@ -21,8 +21,8 @@ from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.reports import (
-    DimensionFeedback,
     FeedbackReport,
+    PointFeedback,
     RadarPoint,
     RaterChainsReport,
 )
@@ -74,17 +74,17 @@ def build_feedback_report(
 ) -> FeedbackReport:
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点
     final_score/source/证据 unit_ids/文字反馈（证据存 unit_ids，不存复述原文）。"""
-    dimensions_out: dict[str, DimensionFeedback] = {}
+    points_out: dict[str, PointFeedback] = {}
     for decision in sorted(request.decisions, key=lambda d: d.code):
-        dimension = request.rubric.get_dimension(decision.code)
-        if dimension is None:
+        point = request.rubric.get_dimension(decision.code)
+        if point is None:
             raise EvaluationError(f"观测点 '{decision.code}' 不在量规里")
         target = PromptTarget(
             package=request.package,
-            dimension=dimension,
+            point=point,
             scale_levels=request.rubric.scale_levels,
         )
-        dimensions_out[decision.code] = DimensionFeedback(
+        points_out[decision.code] = PointFeedback(
             final_score=decision.final_score,
             source=decision.source,
             unit_ids=list(decision.unit_ids),
@@ -102,7 +102,7 @@ def build_feedback_report(
             list(request.decisions), {d["code"]: d["weight"] for d in request.rubric.dimensions}
         ),
         radar=build_radar_data(request.decisions),
-        dimensions=dimensions_out,
+        dimensions=points_out,
     )
 
 

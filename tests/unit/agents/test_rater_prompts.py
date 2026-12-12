@@ -9,7 +9,7 @@ from src.agents.prompt_builders import (
     build_rater_select_prompt,
 )
 from src.contracts.package import DataPackage, Unit
-from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt, render_prompt
 
 _DIMENSION = {
@@ -42,7 +42,7 @@ def _target(
 ) -> PromptTarget:
     return PromptTarget(
         package=_package(),
-        dimension=_DIMENSION if dimension is None else dimension,
+        point=_DIMENSION if dimension is None else dimension,
         scale_levels=_SCALE_LEVELS if scale_levels is None else scale_levels,
     )
 
@@ -50,7 +50,7 @@ def _target(
 def test_select_prompt_shows_unit_id_and_truncated_preview() -> None:
     template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(
-        _target(), template, indicator_description="", guidance="", preview_bytes=15
+        _target(), template, dim_description="", guidance="", preview_bytes=15
     )
 
     assert "用户群体识别的全面性" in prompt
@@ -64,7 +64,7 @@ def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
     template = load_prompt("configs/prompts/select.yaml")
     # 每个中文字符在 UTF-8 下占 3 字节；6 字节应恰好截到前 2 个字符
     prompt = build_rater_select_prompt(
-        _target(), template, indicator_description="", guidance="", preview_bytes=6
+        _target(), template, dim_description="", guidance="", preview_bytes=6
     )
 
     assert "老年" in prompt
@@ -73,7 +73,7 @@ def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
 
 def test_select_prompt_includes_dimension_anchors() -> None:
     template = load_prompt("configs/prompts/select.yaml")
-    prompt = build_rater_select_prompt(_target(), template, indicator_description="", guidance="")
+    prompt = build_rater_select_prompt(_target(), template, dim_description="", guidance="")
 
     assert "能识别多类用户" in prompt
 
@@ -81,7 +81,7 @@ def test_select_prompt_includes_dimension_anchors() -> None:
 def test_extraction_prompt_shows_full_text_of_selected_units_only() -> None:
     template = load_prompt("configs/prompts/extraction.yaml")
     prompt = build_rater_extraction_prompt(
-        _target(), [0], template, indicator_description="", guidance=""
+        _target(), [0], template, dim_description="", guidance=""
     )
 
     assert _UNITS[0].markdown in prompt
@@ -108,7 +108,7 @@ def test_select_prompt_includes_indicator_description() -> None:
     prompt = build_rater_select_prompt(
         _target(),
         template,
-        indicator_description=_INDICATOR_DESCRIPTION,
+        dim_description=_INDICATOR_DESCRIPTION,
         guidance="",
     )
 
@@ -121,7 +121,7 @@ def test_extraction_prompt_includes_indicator_description() -> None:
         _target(),
         [0],
         template,
-        indicator_description=_INDICATOR_DESCRIPTION,
+        dim_description=_INDICATOR_DESCRIPTION,
         guidance="",
     )
 
@@ -159,9 +159,7 @@ def test_feedback_prompt_excludes_indicator_description() -> None:
 
 def test_select_prompt_includes_guidance() -> None:
     template = load_prompt("configs/prompts/select.yaml")
-    prompt = build_rater_select_prompt(
-        _target(), template, indicator_description="", guidance=_GUIDANCE
-    )
+    prompt = build_rater_select_prompt(_target(), template, dim_description="", guidance=_GUIDANCE)
 
     assert _GUIDANCE in prompt
 
@@ -169,7 +167,7 @@ def test_select_prompt_includes_guidance() -> None:
 def test_extraction_prompt_includes_guidance() -> None:
     template = load_prompt("configs/prompts/extraction.yaml")
     prompt = build_rater_extraction_prompt(
-        _target(), [0], template, indicator_description="", guidance=_GUIDANCE
+        _target(), [0], template, dim_description="", guidance=_GUIDANCE
     )
 
     assert _GUIDANCE in prompt
@@ -187,10 +185,10 @@ def test_empty_guidance_leaves_no_dangling_heading(stage: str) -> None:
     """没有指引时不能渲染出一个空标题——教师看不到，但模型会当成一段空指令。"""
     template = load_prompt(f"configs/prompts/{stage}.yaml")
     prompt = (
-        build_rater_select_prompt(_target(), template, indicator_description="", guidance="")
+        build_rater_select_prompt(_target(), template, dim_description="", guidance="")
         if stage == "select"
         else build_rater_extraction_prompt(
-            _target(), [0], template, indicator_description="", guidance=""
+            _target(), [0], template, dim_description="", guidance=""
         )
     )
 
@@ -207,9 +205,9 @@ def test_missing_guidance_key_raises_rather_than_rendering_silently(stage: str) 
         render_prompt(
             template,
             {
-                "dimension_name": "x",
-                "dimension_anchors": [],
-                "indicator_description": "",
+                "point_name": "x",
+                "point_descriptors": [],
+                "dim_description": "",
                 "units": [],
             },
         )
@@ -237,7 +235,7 @@ def _chain(rater_id: str) -> RaterChainResult:
         code="A4-1",
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=DimensionScore(
+        score=PointScore(
             score=4,
             supporting_unit_ids=[0],
             rationale="r",
@@ -262,14 +260,14 @@ def _render_all_stages() -> dict:
         "select": build_rater_select_prompt(
             target,
             load_prompt("configs/prompts/select.yaml"),
-            indicator_description="",
+            dim_description="",
             guidance="",
         ),
         "extraction": build_rater_extraction_prompt(
             target,
             [0],
             load_prompt("configs/prompts/extraction.yaml"),
-            indicator_description="",
+            dim_description="",
             guidance="",
         ),
         "scoring": build_rater_scoring_prompt(

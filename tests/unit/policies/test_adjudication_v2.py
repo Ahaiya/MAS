@@ -1,5 +1,5 @@
 from src.contracts.configuration import AdjudicationPolicy
-from src.contracts.scoring import DimensionScore, RaterChainResult
+from src.contracts.scoring import PointScore, RaterChainResult
 from src.policies.adjudication import needs_adjudication
 
 _SCALE_REF = "ordinal_1_5"
@@ -11,7 +11,7 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
         code=code,
         selected_unit_ids=[0],
         evidence_unit_ids=[0],
-        score=DimensionScore(
+        score=PointScore(
             score=score_val,
             supporting_unit_ids=[0],
             rationale="r",

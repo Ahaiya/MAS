@@ -17,23 +17,26 @@ from src.contracts.scoring import RaterChainResult
 _ADJACENT_GAP = 1
 
 
-def _drift_triggered_dims(
-    scores_a: dict[str, int], scores_b: dict[str, int], min_dimensions: int
+def _drift_triggered_points(
+    scores_a: dict[str, int], scores_b: dict[str, int], min_points: int
 ) -> set[str]:
     """分差恰为 1 且同向的观测点数达标时，返回这些观测点；否则空集。
 
     两个方向分别统计——一边偏高 2 个、另一边偏低 2 个，不构成"整体错位"。"""
-    if min_dimensions <= 0:
+    if min_points <= 0:
         return set()
 
     by_direction: dict[int, set[str]] = {-1: set(), 1: set()}
-    for code in sorted(set(scores_a) & set(scores_b)):
-        signed_diff = scores_b[code] - scores_a[code]
+    for point_id in sorted(set(scores_a) & set(scores_b)):
+        signed_diff = scores_b[point_id] - scores_a[point_id]
         if abs(signed_diff) == _ADJACENT_GAP:
-            by_direction[1 if signed_diff > 0 else -1].add(code)
+            by_direction[1 if signed_diff > 0 else -1].add(point_id)
 
     return {
-        code for codes in by_direction.values() if len(codes) >= min_dimensions for code in codes
+        point_id
+        for point_ids in by_direction.values()
+        if len(point_ids) >= min_points
+        for point_id in point_ids
     }
 
 
@@ -55,8 +58,8 @@ def needs_adjudication(
     scores_b = {c.code: c.score.score for c in chains_b}
 
     gap_triggered = {
-        code
-        for code in set(scores_a) & set(scores_b)
-        if abs(scores_a[code] - scores_b[code]) > policy.score_gap_threshold
+        point_id
+        for point_id in set(scores_a) & set(scores_b)
+        if abs(scores_a[point_id] - scores_b[point_id]) > policy.score_gap_threshold
     }
-    return gap_triggered | _drift_triggered_dims(scores_a, scores_b, policy.drift_min_dimensions)
+    return gap_triggered | _drift_triggered_points(scores_a, scores_b, policy.drift_min_dimensions)

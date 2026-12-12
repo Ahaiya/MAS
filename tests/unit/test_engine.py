@@ -8,7 +8,7 @@ from langchain_core.language_models import BaseChatModel
 
 from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage, Unit
-from src.engine import DimensionEvaluation, Engine, EngineConfigError
+from src.engine import DimEvaluation, Engine, EngineConfigError
 from tests.support.fake_llm import CallLog, LLMCall, ScriptedChatModel, fake_model
 
 _PROMPT_NAMES = [
@@ -196,7 +196,7 @@ def test_evaluate_single_dim_returns_only_that_dim(configs_root: Path) -> None:
     results = engine.evaluate(_package(), dim="d1")
 
     assert set(results.keys()) == {"d1"}
-    assert isinstance(results["d1"], DimensionEvaluation)
+    assert isinstance(results["d1"], DimEvaluation)
     assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
 
 

@@ -25,10 +25,10 @@ from src.contracts.errors import (
     MasError,
 )
 from src.contracts.package import DataPackage, Unit
-from src.contracts.reports import DimensionFeedback, FeedbackReport, RaterChainsReport
+from src.contracts.reports import FeedbackReport, PointFeedback, RaterChainsReport
 from src.contracts.scoring import ScoreSource
 from src.contracts.trace import FailedCode, RunTrace
-from src.engine import DimensionEvaluation
+from src.engine import DimEvaluation
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -142,9 +142,7 @@ class _RecordingEngine:
     def __init__(self) -> None:
         self.evaluate_calls: list[Any] = []
 
-    def evaluate(
-        self, package: DataPackage, dim: str | None = None
-    ) -> dict[str, DimensionEvaluation]:
+    def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         self.evaluate_calls.append((package, dim))
         return {"d1": _evaluation("d1")}
 
@@ -153,20 +151,20 @@ def _evaluation(
     dim_id: str,
     *,
     failed_codes: list[FailedCode] | None = None,
-) -> DimensionEvaluation:
-    return DimensionEvaluation(
+) -> DimEvaluation:
+    return DimEvaluation(
         dim_id=dim_id,
         feedback_report=FeedbackReport(
             primary_score=3.5,
             radar=[],
             dimensions={
-                f"{dim_id}_1": DimensionFeedback(
+                f"{dim_id}_1": PointFeedback(
                     final_score=3,
                     source=ScoreSource.CONSENSUS,
                     unit_ids=[0],
                     feedback="还行",
                 ),
-                f"{dim_id}_2": DimensionFeedback(
+                f"{dim_id}_2": PointFeedback(
                     final_score=4,
                     source=ScoreSource.ADJUDICATED,
                     unit_ids=[1],
@@ -188,9 +186,9 @@ def _evaluation(
     )
 
 
-def _evaluation_all_failed(dim_id: str) -> DimensionEvaluation:
+def _evaluation_all_failed(dim_id: str) -> DimEvaluation:
     """二级指标下全部观测点都失败时 engine 产出的空评价。"""
-    return DimensionEvaluation(
+    return DimEvaluation(
         dim_id=dim_id,
         feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
         rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
