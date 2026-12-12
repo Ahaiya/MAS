@@ -19,7 +19,9 @@ from typer.testing import CliRunner
 
 from scripts import cli
 from src.contracts.package import DataPackage, Unit
-from src.contracts.trace import RunTraceSummary
+from src.contracts.reports import DimensionFeedback, FeedbackReport, RaterChainsReport
+from src.contracts.scoring import ScoreSource
+from src.contracts.trace import FailedCode, RunTrace
 from src.engine import DimensionEvaluation
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -95,7 +97,9 @@ def packages_root(tmp_path: Path) -> Path:
     )
     path = root / "testtask" / "student1" / "package.json"
     path.parent.mkdir(parents=True)
-    path.write_text(json.dumps(package.to_dict(), ensure_ascii=False), encoding="utf-8")
+    path.write_text(
+        json.dumps(package.model_dump(mode="json"), ensure_ascii=False), encoding="utf-8"
+    )
     return root
 
 
@@ -142,30 +146,30 @@ class _RecordingEngine:
 def _evaluation(
     dim_id: str,
     *,
-    failed_codes: list[dict[str, str]] | None = None,
+    failed_codes: list[FailedCode] | None = None,
 ) -> DimensionEvaluation:
     return DimensionEvaluation(
         dim_id=dim_id,
-        feedback_report={
-            "primary_score": 3.5,
-            "radar": [],
-            "dimensions": {
-                f"{dim_id}_1": {
-                    "final_score": 3,
-                    "source": "consensus",
-                    "unit_ids": [0],
-                    "feedback": "还行",
-                },
-                f"{dim_id}_2": {
-                    "final_score": 4,
-                    "source": "adjudicated",
-                    "unit_ids": [1],
-                    "feedback": "不错",
-                },
+        feedback_report=FeedbackReport(
+            primary_score=3.5,
+            radar=[],
+            dimensions={
+                f"{dim_id}_1": DimensionFeedback(
+                    final_score=3,
+                    source=ScoreSource.CONSENSUS,
+                    unit_ids=[0],
+                    feedback="还行",
+                ),
+                f"{dim_id}_2": DimensionFeedback(
+                    final_score=4,
+                    source=ScoreSource.ADJUDICATED,
+                    unit_ids=[1],
+                    feedback="不错",
+                ),
             },
-        },
-        rater_chains_report={},
-        run_trace=RunTraceSummary(
+        ),
+        rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
+        run_trace=RunTrace(
             run_id="run-1",
             configs_ref="configs",
             dim=dim_id,
@@ -182,9 +186,9 @@ def _evaluation_all_failed(dim_id: str) -> DimensionEvaluation:
     """二级指标下全部观测点都失败时 engine 产出的空评价。"""
     return DimensionEvaluation(
         dim_id=dim_id,
-        feedback_report={"primary_score": None, "radar": [], "dimensions": {}},
-        rater_chains_report={"chains": [], "final_decisions": []},
-        run_trace=RunTraceSummary(
+        feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
+        rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
+        run_trace=RunTrace(
             run_id="run-2",
             configs_ref="configs",
             dim=dim_id,
@@ -192,7 +196,7 @@ def _evaluation_all_failed(dim_id: str) -> DimensionEvaluation:
             total_ms=0.0,
             adjudicated_codes=[],
             stage_traces=[],
-            failed_codes=[{"code": f"{dim_id}_1", "error": "401 unauthorized"}],
+            failed_codes=[FailedCode(code=f"{dim_id}_1", error="401 unauthorized")],
         ),
     )
 
@@ -374,7 +378,7 @@ def test_render_summary_shows_scores_sources_and_totals() -> None:
 
 def test_render_summary_surfaces_failed_dimensions() -> None:
     """失败隔离下被跳过的观测点必须打印出来，否则用户以为评了全部维度。"""
-    evaluation = _evaluation("d1", failed_codes=[{"code": "d1_3", "error": "boom"}])
+    evaluation = _evaluation("d1", failed_codes=[FailedCode(code="d1_3", error="boom")])
 
     text = cli._render_summary({"d1": evaluation})
 

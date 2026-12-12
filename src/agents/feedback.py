@@ -19,14 +19,21 @@ from src.agents.prompt_builders import build_feedback_prompt
 from src.agents.tracing import call_metadata
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
+from src.contracts.reports import (
+    DimensionFeedback,
+    FeedbackReport,
+    RadarPoint,
+    RaterChainsReport,
+)
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.policies.aggregation import aggregate_final_decisions
 
 
-def build_radar_data(decisions: Sequence[FinalDecision]) -> list[dict[str, Any]]:
+def build_radar_data(decisions: Sequence[FinalDecision]) -> list[RadarPoint]:
     """雷达图数据：各观测点分数数组，按 code 排序，供下游渲染。"""
     return [
-        {"code": d.code, "score": d.final_score} for d in sorted(decisions, key=lambda d: d.code)
+        RadarPoint(code=d.code, score=d.final_score)
+        for d in sorted(decisions, key=lambda d: d.code)
     ]
 
 
@@ -57,19 +64,19 @@ def build_feedback_report(
     template: ChatPromptTemplate,
     *,
     callbacks: Callbacks = None,
-) -> dict[str, Any]:
+) -> FeedbackReport:
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点
     final_score/source/证据 unit_ids/文字反馈（证据存 unit_ids，不存复述原文）。"""
-    dimensions_out: dict[str, Any] = {}
+    dimensions_out: dict[str, DimensionFeedback] = {}
     for decision in sorted(decisions, key=lambda d: d.code):
         dimension = rubric.get_dimension(decision.code)
         if dimension is None:
             raise ValueError(f"观测点 '{decision.code}' 不在量规里")
-        dimensions_out[decision.code] = {
-            "final_score": decision.final_score,
-            "source": decision.source.value,
-            "unit_ids": list(decision.unit_ids),
-            "feedback": generate_feedback_text(
+        dimensions_out[decision.code] = DimensionFeedback(
+            final_score=decision.final_score,
+            source=decision.source,
+            unit_ids=list(decision.unit_ids),
+            feedback=generate_feedback_text(
                 package,
                 decision,
                 dimension,
@@ -78,30 +85,26 @@ def build_feedback_report(
                 template,
                 callbacks=callbacks,
             ),
-        }
+        )
 
-    return {
-        "primary_score": aggregate_final_decisions(
+    return FeedbackReport(
+        primary_score=aggregate_final_decisions(
             list(decisions), {d["code"]: d["weight"] for d in rubric.dimensions}
         ),
-        "radar": build_radar_data(decisions),
-        "dimensions": dimensions_out,
-    }
+        radar=build_radar_data(decisions),
+        dimensions=dimensions_out,
+    )
 
 
 def build_rater_chains_report(
     chains_a: Sequence[RaterChainResult],
     chains_b: Sequence[RaterChainResult],
     decisions: Sequence[FinalDecision],
-) -> dict[str, Any]:
+) -> RaterChainsReport:
     """产出 rater_chains.json 的完整内容：双链完整证据（各自 rationale/confidence
-    俱全）+ 最终决策（source 标记哪些经过仲裁），审计用。
-
-    "chains" 是一个扁平列表而非按 rater_id 做键的 dict——每条 RaterChainResult
-    的 to_dict() 里自带 rater_id 字段，用它做外层 dict 的键在两条链恰好同
-    rater_id 时会静默互相覆盖，风险不值得为省一层嵌套去冒。"""
+    俱全）+ 最终决策（source 标记哪些经过仲裁），审计用。"""
     all_chains = sorted(list(chains_a) + list(chains_b), key=lambda c: (c.code, c.rater_id))
-    return {
-        "chains": [c.to_dict() for c in all_chains],
-        "final_decisions": [d.to_dict() for d in sorted(decisions, key=lambda d: d.code)],
-    }
+    return RaterChainsReport(
+        chains=all_chains,
+        final_decisions=sorted(decisions, key=lambda d: d.code),
+    )

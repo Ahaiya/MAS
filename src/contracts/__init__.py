@@ -6,5 +6,6 @@
 - `package`: DataPackage 与带全局连续编号的 Unit（证据引用的锚点）
 - `configuration`: RubricSnapshot / GuidanceSnapshot / PolicySnapshot
 - `scoring`: DimensionScore / RaterChainResult / FinalDecision
-- `trace`: StageTrace / RunTraceSummary（只记成本与性能）
+- `trace`: StageTrace / RunTrace（只记成本与性能）
+- `reports`: FeedbackReport / RaterChainsReport（dim 层的决策产物）
 """

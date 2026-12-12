@@ -48,7 +48,8 @@ from src.config.compiler import (
 )
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
-from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.reports import RaterChainsReport
+from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.engine import DimensionEvaluation, Engine
 from src.engine_config import EngineConfigError, load_model_config
 from src.providers.prompt_loader import load_prompt
@@ -122,13 +123,13 @@ def _render_summary(results: dict[str, DimensionEvaluation]) -> str:
 
         # primary_score 为 None = 该二级指标下全部观测点都失败，没评出分；
         # 与"评了、得低分"是两回事，不能印成 0.00。
-        primary_score = report["primary_score"]
+        primary_score = report.primary_score
         headline = "全部观测点评价失败" if primary_score is None else f"{primary_score:.2f}"
         lines.append(f"[{dim_id}] 二级指标分：{headline}")
-        for code, entry in sorted(report["dimensions"].items()):
-            lines.append(f"  {code}: {entry['final_score']}  ({entry['source']})")
+        for code, entry in sorted(report.dimensions.items()):
+            lines.append(f"  {code}: {entry.final_score}  ({entry.source})")
         for failed in trace.failed_codes:
-            lines.append(f"  {failed['code']}: 评价失败 — {failed['error']}")
+            lines.append(f"  {failed.code}: 评价失败 — {failed.error}")
         lines.append(f"  tokens={trace.total_tokens}  耗时={trace.total_ms / 1000:.1f}s")
     return "\n".join(lines)
 
@@ -143,7 +144,7 @@ def _load_package(packages_root: Path, task: str, submission: str) -> DataPackag
     path = _package_path(packages_root, task, submission)
     if not path.exists():
         raise _exit_with_error(f"找不到数据包：{path}。")
-    return DataPackage.from_dict(json.loads(path.read_text(encoding="utf-8")))
+    return DataPackage.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 @app.command("eval")
@@ -189,7 +190,7 @@ def eval_command(
     typer.echo(f"产物已写入：{output_dir}")
 
     # 一个分都没评出来时退非零：脚本/CI 才能发现这次"跑完了"其实什么都没产出。
-    if all(not r.feedback_report["dimensions"] for r in results.values()):
+    if all(not r.feedback_report.dimensions for r in results.values()):
         raise _exit_with_error("本次评价没有产出任何观测点分数——见上方各观测点失败原因。")
 
 
@@ -279,32 +280,6 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise _exit_with_error(f"产物不存在：{path}——先跑一次 `cli.py eval` 再看 prompt。")
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def _chain_from_dict(data: dict[str, Any]) -> RaterChainResult:
-    """把 rater_chains.json 里的一条链读回 RaterChainResult（to_dict 的逆操作）。"""
-    return RaterChainResult(
-        rater_id=str(data["rater_id"]),
-        code=str(data["code"]),
-        selected_unit_ids=list(data["selected_unit_ids"]),
-        evidence_unit_ids=list(data["evidence_unit_ids"]),
-        score=DimensionScore(
-            score=int(data["score"]),
-            supporting_unit_ids=list(data["supporting_unit_ids"]),
-            rationale=str(data["rationale"]),
-            confidence=float(data["confidence"]),
-        ),
-    )
-
-
-def _decision_from_dict(data: dict[str, Any]) -> FinalDecision:
-    return FinalDecision(
-        code=str(data["code"]),
-        final_score=int(data["final_score"]),
-        source=ScoreSource(data["source"]),
-        unit_ids=list(data["unit_ids"]),
-        rationale=str(data["rationale"]),
-    )
 
 
 def _render_stage_prompts(
@@ -400,7 +375,9 @@ def prompt_command(
         raise _exit_with_error(str(exc)) from exc
 
     package = _load_package(packages, task_id, submission)
-    rater_chains = _read_json(dim_dir(output_dir, task_id, submission, dim) / "rater_chains.json")
+    rater_chains = RaterChainsReport.model_validate(
+        _read_json(dim_dir(output_dir, task_id, submission, dim) / "rater_chains.json")
+    )
 
     target_code = code or str(rubric.dimensions[0]["code"])
     dimension = rubric.get_dimension(target_code)
@@ -408,16 +385,14 @@ def prompt_command(
         available = "、".join(str(d["code"]) for d in rubric.dimensions)
         raise _exit_with_error(f"观测点 '{target_code}' 不在 {dim} 的量规里。可选：{available}")
 
-    chains = [_chain_from_dict(c) for c in rater_chains["chains"] if c["code"] == target_code]
+    chains = [c for c in rater_chains.chains if c.code == target_code]
     if not chains:
         raise _exit_with_error(
             f"rater_chains.json 里没有观测点 '{target_code}' 的链——它这次评价失败了？"
         )
     # 指定的 rater 排到首位：extract/score 看的是这条链上一步的真实输出。
     chains.sort(key=lambda c: c.rater_id != rater)
-    decisions = [
-        _decision_from_dict(d) for d in rater_chains["final_decisions"] if d["code"] == target_code
-    ]
+    decisions = [d for d in rater_chains.final_decisions if d.code == target_code]
     if not decisions:
         raise _exit_with_error(f"rater_chains.json 里没有观测点 '{target_code}' 的最终决策。")
 

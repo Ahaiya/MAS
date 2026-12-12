@@ -13,12 +13,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
+from pydantic import BaseModel
+
+from src.contracts.reports import FeedbackReport, RaterChainsReport
+from src.contracts.trace import RunTrace
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> Path:
+def _write_json(path: Path, payload: BaseModel) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    text = json.dumps(payload.model_dump(mode="json"), indent=2, ensure_ascii=False)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -33,14 +38,14 @@ def dim_dir(base_dir: Path, task: str, submission: str, dim: str) -> Path:
 
 
 def write_feedback_artifact(
-    base_dir: Path, task: str, submission: str, dim: str, feedback_report: dict[str, Any]
+    base_dir: Path, task: str, submission: str, dim: str, feedback_report: FeedbackReport
 ) -> Path:
     """写 feedback.json 到 dim 层。"""
     return _write_json(dim_dir(base_dir, task, submission, dim) / "feedback.json", feedback_report)
 
 
 def write_rater_chains_artifact(
-    base_dir: Path, task: str, submission: str, dim: str, rater_chains_report: dict[str, Any]
+    base_dir: Path, task: str, submission: str, dim: str, rater_chains_report: RaterChainsReport
 ) -> Path:
     """写 rater_chains.json 到 dim 层。"""
     return _write_json(
@@ -49,7 +54,7 @@ def write_rater_chains_artifact(
 
 
 def write_run_trace_artifact(
-    base_dir: Path, task: str, submission: str, dim: str, run_trace: dict[str, Any]
+    base_dir: Path, task: str, submission: str, dim: str, run_trace: RunTrace
 ) -> Path:
     """写 run_trace.json 到 dim 层（仅成本/性能，不含决策）。"""
     return _write_json(dim_dir(base_dir, task, submission, dim) / "run_trace.json", run_trace)

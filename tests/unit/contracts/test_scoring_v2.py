@@ -1,6 +1,5 @@
-import dataclasses
-
 import pytest
+from pydantic import ValidationError
 
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
 
@@ -23,12 +22,12 @@ def test_dimension_score_constructs_with_valid_fields() -> None:
 
 def test_dimension_score_is_immutable() -> None:
     ds = _dimension_score()
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         ds.confidence = 0.5  # type: ignore[misc]
 
 
 def test_dimension_score_rejects_out_of_range_confidence() -> None:
-    with pytest.raises(ValueError, match="confidence must be in"):
+    with pytest.raises(ValidationError, match="confidence"):
         _dimension_score(confidence=1.5)
 
 
@@ -45,6 +44,20 @@ def test_rater_chain_result_constructs_with_valid_fields() -> None:
     assert chain.score.supporting_unit_ids == [1, 2]
 
 
+def test_rater_chain_result_flattens_and_round_trips() -> None:
+    chain = RaterChainResult(
+        rater_id="rater_1",
+        code="A4-1",
+        selected_unit_ids=[1, 2, 3],
+        evidence_unit_ids=[1, 2],
+        score=_dimension_score(),
+    )
+    dumped = chain.model_dump(mode="json")
+    assert dumped["score"] == 3
+    assert dumped["supporting_unit_ids"] == [1, 2]
+    assert RaterChainResult.model_validate(dumped) == chain
+
+
 def test_rater_chain_result_is_immutable() -> None:
     chain = RaterChainResult(
         rater_id="rater_1",
@@ -53,7 +66,7 @@ def test_rater_chain_result_is_immutable() -> None:
         evidence_unit_ids=[1],
         score=_dimension_score(),
     )
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         chain.rater_id = "rater_2"  # type: ignore[misc]
 
 
@@ -67,7 +80,7 @@ def test_final_decision_constructs_with_valid_fields() -> None:
     )
     assert decision.source is ScoreSource.CONSENSUS
     assert decision.unit_ids == [1, 2]
-    assert decision.to_dict()["source"] == "consensus"
+    assert decision.model_dump(mode="json")["source"] == "consensus"
 
 
 def test_final_decision_is_immutable() -> None:
@@ -78,5 +91,5 @@ def test_final_decision_is_immutable() -> None:
         unit_ids=[1],
         rationale="定分理由",
     )
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         decision.source = ScoreSource.CONSENSUS  # type: ignore[misc]

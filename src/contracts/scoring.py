@@ -7,13 +7,21 @@ scoring schema：独立双链路评价的数据结构。
 
 证据引用一律为 unit_ids（对 DataPackage.units 的编号引用），不复述原文。
 
-设计不变式：所有模型均为冻结（不可变）的 dataclass。"""
+设计不变式：所有模型均为冻结的 pydantic 模型。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
 # ── ScoreSource ──────────────────────────────────────────────────────────────
 
@@ -31,8 +39,7 @@ class ScoreSource(StrEnum):
 # ── DimensionScore ─────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class DimensionScore:
+class DimensionScore(BaseModel):
     """单次评分（Rater 的 score 阶段，或 Rater3 仲裁）对一个观测点的评分结果。
 
     分值就是量规尺度上的整数，尺度定义留在量规配置里，不随每个分数复制一份。
@@ -43,32 +50,22 @@ class DimensionScore:
         rationale: 评分理由（自由文本，用于审计追踪）。
         confidence: 评分者的置信度，范围 [0.0, 1.0]。"""
 
+    model_config = ConfigDict(frozen=True)
+
     score: int
     supporting_unit_ids: list[int]
     rationale: str
-    confidence: float
-
-    def __post_init__(self) -> None:
-        if not (0.0 <= self.confidence <= 1.0):
-            raise ValueError(f"confidence must be in [0.0, 1.0], got {self.confidence}.")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "score": self.score,
-            "supporting_unit_ids": list(self.supporting_unit_ids),
-            "rationale": self.rationale,
-            "confidence": self.confidence,
-        }
+    confidence: float = Field(ge=0.0, le=1.0)
 
 
 # ── RaterChainResult ───────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class RaterChainResult:
+class RaterChainResult(BaseModel):
     """单个 Rater 对一个观测点的完整链：选段 → 取证 → 评分。
 
     选段、证据引用与最终分数/rationale 绑定在同一结构里，构成可独立审计的一条链。
+    序列化时把 DimensionScore 摊平进这条链（产物里不多一层嵌套），读回时再收拢。
 
     Attributes：
         rater_id: 标识生成该链的评分代理（例如 "rater_1"）。
@@ -77,28 +74,34 @@ class RaterChainResult:
         evidence_unit_ids: extract 阶段引用为证据的 Unit 编号。
         score: score 阶段产出的 DimensionScore（含最终 rationale/confidence）。"""
 
+    model_config = ConfigDict(frozen=True)
+
     rater_id: str
     code: str
     selected_unit_ids: list[int]
     evidence_unit_ids: list[int]
     score: DimensionScore
 
-    def to_dict(self) -> dict[str, Any]:
-        """产物里把 DimensionScore 摊平进这条链，不再多一层嵌套。"""
-        return {
-            "rater_id": self.rater_id,
-            "code": self.code,
-            "selected_unit_ids": list(self.selected_unit_ids),
-            "evidence_unit_ids": list(self.evidence_unit_ids),
-            **self.score.to_dict(),
-        }
+    @model_validator(mode="before")
+    @classmethod
+    def _nest_flat_score(cls, data: Any) -> Any:
+        if isinstance(data, dict) and isinstance(data.get("score"), int):
+            flat = dict(data)
+            flat["score"] = {name: flat.pop(name) for name in DimensionScore.model_fields}
+            return flat
+        return data
+
+    @model_serializer(mode="wrap")
+    def _flatten_score(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        score = data.pop("score")
+        return {**data, **score}
 
 
 # ── FinalDecision ──────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class FinalDecision:
+class FinalDecision(BaseModel):
     """一个观测点的最终权威评分决定（双链一致，或经 Rater3 仲裁）。
 
     Attributes：
@@ -109,17 +112,10 @@ class FinalDecision:
         rationale: 定这个分的理由，来自权威那一方（consensus 取被采用的那条链，
             adjudicated 取 Rater3）。feedback 阶段据此写反馈，不再从证据二次臆测。"""
 
+    model_config = ConfigDict(frozen=True)
+
     code: str
     final_score: int
     source: ScoreSource
     unit_ids: list[int]
     rationale: str
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "code": self.code,
-            "final_score": self.final_score,
-            "source": self.source.value,
-            "unit_ids": list(self.unit_ids),
-            "rationale": self.rationale,
-        }

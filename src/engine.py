@@ -28,13 +28,13 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
+from pydantic import BaseModel, ConfigDict
 
 from src.agents import feedback, rater, reconcile
 from src.agents.tracing import CallTraceCollector
@@ -54,8 +54,9 @@ from src.config.compiler import (
 from src.config.errors import ConfigCompileError
 from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage
+from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.scoring import RaterChainResult, ScoreSource
-from src.contracts.trace import RunTraceSummary, StageTrace
+from src.contracts.trace import FailedCode, RunTrace, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
     EngineConfigError,
@@ -73,14 +74,15 @@ _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
 # ── Engine ───────────────────────────────────────────────────────────────────
 
 
-@dataclass(frozen=True)
-class DimensionEvaluation:
+class DimensionEvaluation(BaseModel):
     """一次二级指标评价的完整产物（同时也是落盘到 dim 层的三份 JSON 的内容）。"""
 
+    model_config = ConfigDict(frozen=True)
+
     dim_id: str
-    feedback_report: dict[str, Any]
-    rater_chains_report: dict[str, Any]
-    run_trace: RunTraceSummary
+    feedback_report: FeedbackReport
+    rater_chains_report: RaterChainsReport
+    run_trace: RunTrace
 
 
 class Engine:
@@ -279,7 +281,7 @@ class Engine:
         self,
         dim_id: str,
         stage_traces: list[StageTrace],
-        failed_codes: list[dict[str, str]],
+        failed_codes: list[FailedCode],
         guidance_text: str,
         rubric: RubricSnapshot,
     ) -> DimensionEvaluation:
@@ -289,9 +291,9 @@ class Engine:
         两者对下游和教师是完全不同的意思，不能混。"""
         return DimensionEvaluation(
             dim_id=dim_id,
-            feedback_report={"primary_score": None, "radar": [], "dimensions": {}},
-            rater_chains_report={"chains": [], "final_decisions": []},
-            run_trace=RunTraceSummary(
+            feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
+            rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
+            run_trace=RunTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
                 configs_ref=self._configs_ref,
                 dim=dim_id,
@@ -334,7 +336,7 @@ class Engine:
         # 观测点不受影响照常产出；不在这里重试或降级。
         chains_a: list[RaterChainResult] = []
         chains_b: list[RaterChainResult] = []
-        failed_codes: list[dict[str, str]] = []
+        failed_codes: list[FailedCode] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             future_to_code = {
                 executor.submit(
@@ -352,7 +354,7 @@ class Engine:
                 try:
                     chain_a, chain_b = future.result()
                 except Exception as exc:
-                    failed_codes.append({"code": code, "error": str(exc)})
+                    failed_codes.append(FailedCode(code=code, error=str(exc)))
                     continue
                 chains_a.append(chain_a)
                 chains_b.append(chain_b)
@@ -375,7 +377,7 @@ class Engine:
             callbacks=callbacks,
         )
 
-        feedback_report_dict = feedback.build_feedback_report(
+        feedback_report = feedback.build_feedback_report(
             package,
             decisions,
             rubric,
@@ -388,7 +390,7 @@ class Engine:
         rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
 
         adjudicated_codes = [d.code for d in decisions if d.source == ScoreSource.ADJUDICATED]
-        run_trace = RunTraceSummary(
+        run_trace = RunTrace(
             run_id=f"run-{uuid.uuid4().hex[:12]}",
             configs_ref=self._configs_ref,
             dim=dim_id,
@@ -407,7 +409,7 @@ class Engine:
 
         return DimensionEvaluation(
             dim_id=dim_id,
-            feedback_report=feedback_report_dict,
+            feedback_report=feedback_report,
             rater_chains_report=rater_chains_report,
             run_trace=run_trace,
         )
@@ -446,7 +448,7 @@ class Engine:
                 self._output_dir, task, submission, dim_id, evaluation.rater_chains_report
             )
             write_run_trace_artifact(
-                self._output_dir, task, submission, dim_id, evaluation.run_trace.to_dict()
+                self._output_dir, task, submission, dim_id, evaluation.run_trace
             )
             results[dim_id] = evaluation
         return results

@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 from pathlib import Path
@@ -107,7 +106,7 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Ca
     shutil.copytree(_FIXTURES / "configs", configs)
     shutil.copytree(_REPO_ROOT / "configs" / "prompts", configs / "prompts")
     package_json = (_FIXTURES / "packages" / "package.json").read_text(encoding="utf-8")
-    package = DataPackage.from_dict(json.loads(package_json))
+    package = DataPackage.model_validate_json(package_json)
     monkeypatch.chdir(tmp_path)
 
     log = CallLog()

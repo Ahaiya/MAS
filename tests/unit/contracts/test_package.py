@@ -1,6 +1,5 @@
-import dataclasses
-
 import pytest
+from pydantic import ValidationError
 
 from src.contracts.package import DataPackage, Unit
 
@@ -25,7 +24,7 @@ def test_unit_constructs_with_valid_fields() -> None:
 
 def test_unit_is_immutable() -> None:
     unit = _unit()
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         unit.markdown = "changed"  # type: ignore[misc]
 
 
@@ -36,7 +35,7 @@ def test_unit_accepts_any_type_value() -> None:
 
 def test_unit_round_trips_through_dict() -> None:
     unit = Unit(id=3, markdown="## 标题", type="title", source_file="报告.pdf", page=2)
-    assert Unit.from_dict(unit.to_dict()) == unit
+    assert Unit.model_validate(unit.model_dump()) == unit
 
 
 def test_data_package_constructs_with_units() -> None:
@@ -53,20 +52,20 @@ def test_data_package_constructs_with_units() -> None:
 
 def test_data_package_is_immutable() -> None:
     package = DataPackage(package_id="t/s", units=[], provenance={})
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         package.package_id = "other"  # type: ignore[misc]
 
 
 def test_data_package_rejects_duplicate_unit_ids() -> None:
-    with pytest.raises(ValueError, match="duplicate unit id 1"):
+    with pytest.raises(ValidationError, match="duplicate unit id 1"):
         DataPackage(package_id="t/s", units=[_unit(id=1), _unit(id=1)], provenance={})
 
 
 def test_data_package_round_trips_through_dict() -> None:
-    """from_dict 是把产物里的 unit_ids 解读回原文的唯一入口，字段必须无损往返。"""
+    """model_validate 是把产物里的 unit_ids 解读回原文的唯一入口，字段必须无损往返。"""
     package = DataPackage(
         package_id="experiment/2025213223",
         units=[_unit(id=0), _unit(id=1, type="table")],
         provenance={"parsed_at": "2026-08-04T10:00:00", "excluded_layouts": {"foot": 3}},
     )
-    assert DataPackage.from_dict(package.to_dict()) == package
+    assert DataPackage.model_validate(package.model_dump()) == package

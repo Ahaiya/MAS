@@ -1,6 +1,7 @@
 from src.agents import feedback
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
+from src.contracts.reports import DimensionFeedback, RadarPoint
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
@@ -77,7 +78,7 @@ def test_build_radar_data_returns_score_per_dimension_sorted() -> None:
 
     radar = feedback.build_radar_data(decisions)
 
-    assert radar == [{"code": "A4-1", "score": 3}, {"code": "A4-2", "score": 4}]
+    assert radar == [RadarPoint(code="A4-1", score=3), RadarPoint(code="A4-2", score=4)]
 
 
 # ── generate_feedback_text ───────────────────────────────────────────────────
@@ -108,20 +109,20 @@ def test_build_feedback_report_has_primary_score_radar_and_per_dim_fields() -> N
         _package(), decisions, _rubric(), provider, _feedback_template()
     )
 
-    assert result["primary_score"] == 4.0
-    assert result["radar"] == [{"code": "A4-1", "score": 3}, {"code": "A4-2", "score": 5}]
-    assert result["dimensions"]["A4-1"] == {
-        "final_score": 3,
-        "source": "consensus",
-        "unit_ids": [0],
-        "feedback": "反馈1",
-    }
-    assert result["dimensions"]["A4-2"] == {
-        "final_score": 5,
-        "source": "adjudicated",
-        "unit_ids": [2],
-        "feedback": "反馈2",
-    }
+    assert result.primary_score == 4.0
+    assert result.radar == [RadarPoint(code="A4-1", score=3), RadarPoint(code="A4-2", score=5)]
+    assert result.dimensions["A4-1"] == DimensionFeedback(
+        final_score=3,
+        source=ScoreSource.CONSENSUS,
+        unit_ids=[0],
+        feedback="反馈1",
+    )
+    assert result.dimensions["A4-2"] == DimensionFeedback(
+        final_score=5,
+        source=ScoreSource.ADJUDICATED,
+        unit_ids=[2],
+        feedback="反馈2",
+    )
 
 
 def test_feedback_report_unit_ids_resolve_back_to_package_text() -> None:
@@ -133,9 +134,7 @@ def test_feedback_report_unit_ids_resolve_back_to_package_text() -> None:
         package, decisions, _rubric(), provider, _feedback_template()
     )
 
-    cited_texts = [
-        package.get_unit(uid).markdown for uid in result["dimensions"]["A4-1"]["unit_ids"]
-    ]
+    cited_texts = [package.get_unit(uid).markdown for uid in result.dimensions["A4-1"].unit_ids]
     assert cited_texts == ["text 3", "text 4"]
 
 
@@ -152,11 +151,10 @@ def test_build_rater_chains_report_includes_both_full_chains_and_final_decisions
 
     result = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
 
-    assert set(result.keys()) == {"chains", "final_decisions"}
-    assert len(result["chains"]) == 4
-    assert {c["rater_id"] for c in result["chains"]} == {"rater_1", "rater_2"}
-    assert [d["code"] for d in result["final_decisions"]] == ["A4-1", "A4-2"]
-    assert result["final_decisions"][1]["source"] == "adjudicated"
+    assert len(result.chains) == 4
+    assert {c.rater_id for c in result.chains} == {"rater_1", "rater_2"}
+    assert [d.code for d in result.final_decisions] == ["A4-1", "A4-2"]
+    assert result.final_decisions[1].source == ScoreSource.ADJUDICATED
 
 
 def test_build_rater_chains_report_does_not_collide_when_rater_ids_match() -> None:
@@ -166,4 +164,4 @@ def test_build_rater_chains_report_does_not_collide_when_rater_ids_match() -> No
 
     result = feedback.build_rater_chains_report(chains_a, chains_b, [])
 
-    assert len(result["chains"]) == 2
+    assert len(result.chains) == 2

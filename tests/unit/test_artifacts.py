@@ -9,6 +9,7 @@ from src.artifacts import (
 )
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
+from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.scoring import FinalDecision, ScoreSource
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
@@ -20,31 +21,61 @@ def _package() -> DataPackage:
 
 
 def test_write_feedback_artifact_lands_at_dim_layer(tmp_path: Path) -> None:
-    path = write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", {"primary_score": 4.0})
+    report = FeedbackReport(primary_score=4.0, radar=[], dimensions={})
+    path = write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", report)
 
     assert path == dim_dir(tmp_path, "maker_hackathon", "s1", "a4") / "feedback.json"
-    assert json.loads(path.read_text(encoding="utf-8")) == {"primary_score": 4.0}
+    assert json.loads(path.read_text(encoding="utf-8")) == {
+        "primary_score": 4.0,
+        "radar": [],
+        "dimensions": {},
+    }
 
 
 def test_write_rater_chains_artifact_lands_at_dim_layer(tmp_path: Path) -> None:
-    path = write_rater_chains_artifact(tmp_path, "maker_hackathon", "s1", "a4", {"rater_1": []})
+    report = RaterChainsReport(chains=[], final_decisions=[])
+    path = write_rater_chains_artifact(tmp_path, "maker_hackathon", "s1", "a4", report)
 
     assert path == dim_dir(tmp_path, "maker_hackathon", "s1", "a4") / "rater_chains.json"
-    assert json.loads(path.read_text(encoding="utf-8")) == {"rater_1": []}
+    assert json.loads(path.read_text(encoding="utf-8")) == {"chains": [], "final_decisions": []}
 
 
 def test_package_json_is_not_copied_into_artifacts(tmp_path: Path) -> None:
     """package.json 是 parse 花钱买来的输入，住在 packages/；同一份包评 N 次，
     往 artifacts/ 里各存一份只会得到 N 份一模一样的副本。"""
-    write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
-    write_rater_chains_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
+    write_feedback_artifact(
+        tmp_path,
+        "maker_hackathon",
+        "s1",
+        "a4",
+        FeedbackReport(primary_score=None, radar=[], dimensions={}),
+    )
+    write_rater_chains_artifact(
+        tmp_path,
+        "maker_hackathon",
+        "s1",
+        "a4",
+        RaterChainsReport(chains=[], final_decisions=[]),
+    )
 
     assert list(tmp_path.rglob("package.json")) == []
 
 
 def test_artifacts_use_three_level_layout(tmp_path: Path) -> None:
-    write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
-    write_rater_chains_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
+    write_feedback_artifact(
+        tmp_path,
+        "maker_hackathon",
+        "s1",
+        "a4",
+        FeedbackReport(primary_score=None, radar=[], dimensions={}),
+    )
+    write_rater_chains_artifact(
+        tmp_path,
+        "maker_hackathon",
+        "s1",
+        "a4",
+        RaterChainsReport(chains=[], final_decisions=[]),
+    )
 
     relative_paths = sorted(p.relative_to(tmp_path) for p in tmp_path.rglob("*.json"))
     assert [str(p) for p in relative_paths] == [
@@ -117,7 +148,7 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     package_json_path = tmp_path / "packages" / "maker_hackathon" / "s1" / "package.json"
     package_json_path.parent.mkdir(parents=True)
     package_json_path.write_text(
-        json.dumps(package.to_dict(), ensure_ascii=False), encoding="utf-8"
+        json.dumps(package.model_dump(mode="json"), ensure_ascii=False), encoding="utf-8"
     )
 
     # 从磁盘重新读回，不复用内存里的 package/feedback_report 对象

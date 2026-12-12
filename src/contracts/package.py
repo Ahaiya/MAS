@@ -9,7 +9,8 @@ DataPackage 是引擎的最小输入单元：量规 + DataPackage → 评价。�
 从哪来（由外部的文档解析服务产出）。
 
 设计不变式：
-- Unit / DataPackage 均为冻结（不可变）dataclass。
+- Unit / DataPackage 均为冻结的 pydantic 模型；读写 package.json 用
+  `model_validate` / `model_dump`。
 - Unit.id 全局唯一；跨多文件共享同一编号空间。
 - Unit.type 是解析服务的原值，本系统不维护取值表，契约只存值。
 - DataPackage.provenance 记「这份包是怎么来的」（如解析时间、源文件清单），
@@ -17,14 +18,12 @@ DataPackage 是引擎的最小输入单元：量规 + DataPackage → 评价。�
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 
-# ── Unit ─────────────────────────────────────────────────────────────────────
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
-@dataclass(frozen=True)
-class Unit:
+class Unit(BaseModel):
     """一个版面块对应的最小可引用片段。
 
     Attributes：
@@ -34,37 +33,16 @@ class Unit:
         source_file: 该单元来自这次提交里的哪个文件。
         page: 页码，**0 起**（对齐解析服务的 pageNum）。"""
 
+    model_config = ConfigDict(frozen=True)
+
     id: int
     markdown: str
     type: str
     source_file: str
     page: int
 
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "id": self.id,
-            "markdown": self.markdown,
-            "type": self.type,
-            "source_file": self.source_file,
-            "page": self.page,
-        }
 
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Unit:
-        return cls(
-            id=int(data["id"]),
-            markdown=str(data["markdown"]),
-            type=str(data["type"]),
-            source_file=str(data["source_file"]),
-            page=int(data["page"]),
-        )
-
-
-# ── DataPackage ──────────────────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class DataPackage:
+class DataPackage(BaseModel):
     """引擎的最小输入单元：量规 + DataPackage → 评价。
 
     Attributes：
@@ -72,16 +50,20 @@ class DataPackage:
         units: 全局连续编号的 Unit 列表。
         provenance: 溯源信息（由产出方填写，引擎不解读）。"""
 
+    model_config = ConfigDict(frozen=True)
+
     package_id: str
     units: list[Unit]
-    provenance: dict[str, Any]
+    provenance: dict[str, Any] = Field(default_factory=dict)
 
-    def __post_init__(self) -> None:
-        seen_ids = set()
+    @model_validator(mode="after")
+    def _unit_ids_unique(self) -> DataPackage:
+        seen_ids: set[int] = set()
         for unit in self.units:
             if unit.id in seen_ids:
                 raise ValueError(f"DataPackage '{self.package_id}': duplicate unit id {unit.id}.")
             seen_ids.add(unit.id)
+        return self
 
     def get_unit(self, unit_id: int) -> Unit | None:
         """返回给定编号的 Unit；不存在则返回 None。"""
@@ -89,19 +71,3 @@ class DataPackage:
             if unit.id == unit_id:
                 return unit
         return None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "package_id": self.package_id,
-            "units": [u.to_dict() for u in self.units],
-            "provenance": dict(self.provenance),
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> DataPackage:
-        """读回 package.json——产物里的 unit_ids 要解读回原文就得有这一步。"""
-        return cls(
-            package_id=str(data["package_id"]),
-            units=[Unit.from_dict(u) for u in data["units"]],
-            provenance=dict(data.get("provenance", {})),
-        )

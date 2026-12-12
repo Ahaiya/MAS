@@ -196,7 +196,7 @@ def test_evaluate_single_dim_returns_only_that_dim(configs_root: Path) -> None:
 
     assert set(results.keys()) == {"d1"}
     assert isinstance(results["d1"], DimensionEvaluation)
-    assert results["d1"].feedback_report["dimensions"]["D1-1"]["source"] == "consensus"
+    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
 
 
 # ── 全 dim（缺省） ───────────────────────────────────────────────────────────
@@ -241,7 +241,7 @@ def test_consensus_scenario_does_not_call_rater_3(configs_root: Path) -> None:
 
     results = engine.evaluate(_package(), dim="d1")
 
-    assert results["d1"].feedback_report["dimensions"]["D1-1"]["source"] == "consensus"
+    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
     assert results["d1"].run_trace.adjudicated_codes == []
     assert len(rater_3.calls) == 0
 
@@ -282,10 +282,10 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
 
     results = engine.evaluate(_package(), dim="d1")
 
-    dim_entry = results["d1"].feedback_report["dimensions"]["D1-1"]
-    assert dim_entry["source"] == "adjudicated"
-    assert dim_entry["final_score"] == 3
-    assert dim_entry["unit_ids"] == [2]
+    dim_entry = results["d1"].feedback_report.dimensions["D1-1"]
+    assert dim_entry.source == "adjudicated"
+    assert dim_entry.final_score == 3
+    assert dim_entry.unit_ids == [2]
     assert results["d1"].run_trace.adjudicated_codes == ["D1-1"]
     assert len(rater_3.calls) == 1
 
@@ -308,7 +308,7 @@ def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path)
 
     results = engine.evaluate(_package(), dim="d1")  # 一致场景，用不到 rater_3
 
-    assert results["d1"].feedback_report["dimensions"]["D1-1"]["source"] == "consensus"
+    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
 
 
 def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> None:
@@ -477,7 +477,7 @@ providers:
 def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path: Path) -> None:
     """max_workers=1（串行）与 max_workers=3（并发）跑同一份数据，产出必须一致。"""
 
-    def _run(max_workers: int) -> dict:
+    def _run(max_workers: int):
         providers: dict[str, BaseChatModel] = {
             "rater_1": _stage_aware_model(score=3, name="r1"),
             "rater_2": _stage_aware_model(score=3, name="r2"),
@@ -496,9 +496,9 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
     sequential = _run(max_workers=1)
     concurrent = _run(max_workers=3)
 
-    assert set(sequential["dimensions"]) == {"D1-1", "D1-2", "D1-3"}
-    assert sequential["dimensions"] == concurrent["dimensions"]
-    assert sequential["primary_score"] == concurrent["primary_score"]
+    assert set(sequential.dimensions) == {"D1-1", "D1-2", "D1-3"}
+    assert sequential.dimensions == concurrent.dimensions
+    assert sequential.primary_score == concurrent.primary_score
 
 
 def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
@@ -560,7 +560,7 @@ def test_primary_score_uses_observation_point_weights(
 
     results = engine.evaluate(_package(), dim="d1")
 
-    assert results["d1"].feedback_report["primary_score"] == pytest.approx(3.6)
+    assert results["d1"].feedback_report.primary_score == pytest.approx(3.6)
 
 
 def test_primary_score_renormalizes_weights_when_a_point_fails(
@@ -578,8 +578,8 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
 
     results = engine.evaluate(_package(), dim="d1")
 
-    assert [f["code"] for f in results["d1"].run_trace.failed_codes] == ["D1-3"]
-    assert results["d1"].feedback_report["primary_score"] == pytest.approx(2.2)
+    assert [f.code for f in results["d1"].run_trace.failed_codes] == ["D1-3"]
+    assert results["d1"].feedback_report.primary_score == pytest.approx(2.2)
 
 
 # ── 失败隔离 ──────────────────────────────────────────────────────────────────
@@ -603,13 +603,13 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
 
     results = engine.evaluate(_package(), dim="d1")
 
-    dimensions_out = results["d1"].feedback_report["dimensions"]
+    dimensions_out = results["d1"].feedback_report.dimensions
     assert set(dimensions_out) == {"D1-1", "D1-3"}
 
     failed = results["d1"].run_trace.failed_codes
     assert len(failed) == 1
-    assert failed[0]["code"] == "D1-2"
-    assert "boom on D1-2" in failed[0]["error"]
+    assert failed[0].code == "D1-2"
+    assert "boom on D1-2" in failed[0].error
 
     import json
 
@@ -617,7 +617,7 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
     feedback_data = json.loads((dim_dir / "feedback.json").read_text(encoding="utf-8"))
     assert set(feedback_data["dimensions"]) == {"D1-1", "D1-3"}
     run_trace_data = json.loads((dim_dir / "run_trace.json").read_text(encoding="utf-8"))
-    assert run_trace_data["failed_codes"] == [{"code": "D1-2", "error": failed[0]["error"]}]
+    assert run_trace_data["failed_codes"] == [{"code": "D1-2", "error": failed[0].error}]
 
 
 def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> None:
@@ -631,7 +631,7 @@ def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> No
 
     entries = [(s.stage, s.rater, s.code, s.tokens) for s in trace.run_trace.stage_traces]
     assert entries == [("select", "rater_1", "D1-1", 0)]
-    assert [f["code"] for f in trace.run_trace.failed_codes] == ["D1-1"]
+    assert [f.code for f in trace.run_trace.failed_codes] == ["D1-1"]
 
 
 def test_all_dimensions_failing_records_errors_without_masking_them(
@@ -659,11 +659,11 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
     results = engine.evaluate(_package(), dim="d1")
 
     evaluation = results["d1"]
-    assert evaluation.feedback_report["dimensions"] == {}
-    assert evaluation.feedback_report["primary_score"] is None
-    failed_ids = {f["code"] for f in evaluation.run_trace.failed_codes}
+    assert evaluation.feedback_report.dimensions == {}
+    assert evaluation.feedback_report.primary_score is None
+    failed_ids = {f.code for f in evaluation.run_trace.failed_codes}
     assert failed_ids == {"D1-1", "D1-2", "D1-3"}
-    assert all("boom" in f["error"] for f in evaluation.run_trace.failed_codes)
+    assert all("boom" in f.error for f in evaluation.run_trace.failed_codes)
 
     import json
 
@@ -693,9 +693,9 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
     results = engine.evaluate(_package())
 
     assert set(results) == {"d1", "d2"}
-    assert results["d1"].feedback_report["dimensions"] == {}
-    assert [f["code"] for f in results["d1"].run_trace.failed_codes] == ["D1-1"]
-    assert set(results["d2"].feedback_report["dimensions"]) == {"D2-1"}
+    assert results["d1"].feedback_report.dimensions == {}
+    assert [f.code for f in results["d1"].run_trace.failed_codes] == ["D1-1"]
+    assert set(results["d2"].feedback_report.dimensions) == {"D2-1"}
 
 
 def test_indicator_description_reaches_select_and_extract_but_not_score(configs_root: Path) -> None:
@@ -732,7 +732,7 @@ def test_run_trace_records_rubric_and_score_fingerprints(configs_root: Path) -> 
         load_dimension_rubric(configs_root, "testtask", "d1")
     )
     assert trace.score_fingerprint == score_fingerprint({"D1-1": (3, "consensus")})
-    assert trace.to_dict()["rubric_fingerprint"] == trace.rubric_fingerprint
+    assert trace.model_dump(mode="json")["rubric_fingerprint"] == trace.rubric_fingerprint
 
 
 def test_rerun_with_identical_scores_keeps_the_same_score_fingerprint(configs_root: Path) -> None:
@@ -810,7 +810,7 @@ def test_run_trace_records_the_guidance_text_and_fingerprint(configs_root: Path)
 
     assert trace.guidance == "留意误差分析这一节。"
     assert trace.guidance_fingerprint
-    assert trace.to_dict()["guidance"] == "留意误差分析这一节。"
+    assert trace.model_dump(mode="json")["guidance"] == "留意误差分析这一节。"
 
 
 def test_no_guidance_file_leaves_prompts_and_trace_clean(configs_root: Path) -> None:

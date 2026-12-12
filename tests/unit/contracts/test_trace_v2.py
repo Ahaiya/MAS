@@ -1,8 +1,7 @@
-import dataclasses
-
 import pytest
+from pydantic import ValidationError
 
-from src.contracts.trace import RunTraceSummary, StageTrace
+from src.contracts.trace import RunTrace, StageTrace
 
 
 def _stage_trace(stage: str = "select", ms: float = 120.5) -> StageTrace:
@@ -20,12 +19,12 @@ def test_stage_trace_constructs_with_valid_fields() -> None:
 
 def test_stage_trace_is_immutable() -> None:
     st = _stage_trace()
-    with pytest.raises(dataclasses.FrozenInstanceError):
+    with pytest.raises(ValidationError):
         st.tokens = 999  # type: ignore[misc]
 
 
 def test_stage_trace_rejects_negative_values() -> None:
-    with pytest.raises(ValueError, match="llm_calls must be >= 0"):
+    with pytest.raises(ValidationError, match="llm_calls"):
         StageTrace(stage="select", rater=None, code=None, llm_calls=-1, tokens=0, ms=0.0)
 
 
@@ -35,8 +34,8 @@ def test_stage_trace_allows_none_rater_and_code_for_cross_dimension_stages() -> 
     assert st.code is None
 
 
-def test_run_trace_summary_constructs_with_valid_fields() -> None:
-    summary = RunTraceSummary(
+def test_run_trace_constructs_with_valid_fields() -> None:
+    trace = RunTrace(
         run_id="run-1",
         configs_ref="configs",
         dim="a4",
@@ -45,14 +44,14 @@ def test_run_trace_summary_constructs_with_valid_fields() -> None:
         adjudicated_codes=["A4-2"],
         stage_traces=[_stage_trace()],
     )
-    assert summary.run_id == "run-1"
-    assert summary.adjudicated_codes == ["A4-2"]
-    assert summary.to_dict()["dim"] == "a4"
-    assert summary.to_dict()["stage_traces"] == [_stage_trace().to_dict()]
+    assert trace.run_id == "run-1"
+    assert trace.adjudicated_codes == ["A4-2"]
+    assert trace.model_dump(mode="json")["dim"] == "a4"
+    assert trace.model_dump(mode="json")["stage_traces"] == [_stage_trace().model_dump(mode="json")]
 
 
-def test_run_trace_summary_is_immutable() -> None:
-    summary = RunTraceSummary(
+def test_run_trace_is_immutable() -> None:
+    trace = RunTrace(
         run_id="run-1",
         configs_ref="configs",
         dim="a4",
@@ -61,5 +60,5 @@ def test_run_trace_summary_is_immutable() -> None:
         adjudicated_codes=[],
         stage_traces=[],
     )
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        summary.total_tokens = 1  # type: ignore[misc]
+    with pytest.raises(ValidationError):
+        trace.total_tokens = 1  # type: ignore[misc]
