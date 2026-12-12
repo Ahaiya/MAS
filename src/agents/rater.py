@@ -12,7 +12,6 @@ Engine 用 `build_rater_chain()` 执行评价，CLI `prompt` 命令用 `render_r
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
@@ -32,9 +31,9 @@ from src.agents.prompt_builders import (
     build_rater_scoring_prompt,
     build_rater_select_prompt,
 )
-from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
+from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
 
 DEFAULT_SELECT_PREVIEW_BYTES = 200
@@ -58,7 +57,8 @@ class RaterInput:
 
     package: DataPackage
     point_id: str
-    rubric: RubricSnapshot
+    dim: Dim
+    scale: Scale
     guidance: str
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES
 
@@ -66,13 +66,13 @@ class RaterInput:
 @dataclass(frozen=True)
 class _ChainState:
     request: RaterInput
-    point: dict[str, Any]
+    point: Point
     selected_unit_ids: list[int] = field(default_factory=list)
     evidence_unit_ids: list[int] = field(default_factory=list)
 
 
 def _resolve_state(request: RaterInput) -> _ChainState:
-    point = request.rubric.get_dimension(request.point_id)
+    point = request.dim.get_point(request.point_id)
     if point is None:
         raise EvaluationError(f"观测点 '{request.point_id}' 不在量规里")
     return _ChainState(request=request, point=point)
@@ -82,7 +82,7 @@ def _prompt_target(state: _ChainState) -> PromptTarget:
     return PromptTarget(
         package=state.request.package,
         point=state.point,
-        scale_levels=state.request.rubric.scale_levels,
+        scale=state.request.scale,
     )
 
 
@@ -91,7 +91,7 @@ def _select_prompt(state: _ChainState, templates: RaterTemplates) -> str:
     return build_rater_select_prompt(
         _prompt_target(state),
         templates.select,
-        dim_description=state.request.rubric.indicator_description,
+        dim_description=state.request.dim.description,
         guidance=state.request.guidance,
         preview_bytes=state.request.preview_bytes,
     )
@@ -102,7 +102,7 @@ def _extract_prompt(state: _ChainState, templates: RaterTemplates) -> str:
         _prompt_target(state),
         state.selected_unit_ids,
         templates.extraction,
-        dim_description=state.request.rubric.indicator_description,
+        dim_description=state.request.dim.description,
         guidance=state.request.guidance,
     )
 
@@ -130,13 +130,13 @@ def _validate_evidence(state: _ChainState, output: EvidenceUnits, *, rater_id: s
 def _build_chain_result(
     state: _ChainState, output: RaterScore, *, rater_id: str
 ) -> RaterChainResult:
-    rubric = state.request.rubric
-    score_val = max(rubric.scale_min, min(rubric.scale_max, output.proposed_score))
+    scale = state.request.scale
+    score_val = max(scale.min, min(scale.max, output.proposed_score))
     supporting = dedupe_ids(output.supporting_unit_ids)
     reject_out_of_bounds(supporting, set(state.evidence_unit_ids), rater_id=rater_id, stage="score")
     return RaterChainResult(
         rater_id=rater_id,
-        code=state.request.point_id,
+        point_id=state.request.point_id,
         selected_unit_ids=state.selected_unit_ids,
         evidence_unit_ids=state.evidence_unit_ids,
         score=PointScore(

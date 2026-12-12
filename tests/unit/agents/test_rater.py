@@ -4,34 +4,34 @@ import pytest
 
 from src.agents import rater
 from src.agents.rater import RaterInput, RaterTemplates
-from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import (
     EvaluationError,
     EvidenceOutOfBoundsError,
     StructuredOutputError,
 )
 from src.contracts.package import DataPackage, Unit
+from src.contracts.rubric import Dim, Point, Scale
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
 _INDICATOR = "二级指标的完整解释（供选段/取证判断相关性）"
 
-_DIMENSION = {
-    "code": "A4-1",
-    "name": "用户群体识别的全面性",
-    "anchors": {r: f"level {r}" for r in range(1, 6)},
-}
+_SCALE = Scale(min=1, max=5, levels={r: str(r) for r in range(1, 6)})
+
+_POINT = Point(
+    id="A4-1",
+    name="用户群体识别的全面性",
+    weight=1.0,
+    descriptors={r: f"level {r}" for r in range(1, 6)},
+)
 
 
-def _rubric() -> RubricSnapshot:
-    return RubricSnapshot(
-        dim_id="a4",
-        dim_name="A4 用户研究",
-        indicator_description=_INDICATOR,
-        dimensions=[_DIMENSION],
-        scale_min=1,
-        scale_max=5,
-        scale_levels={r: str(r) for r in range(1, 6)},
+def _dim() -> Dim:
+    return Dim(
+        id="A4",
+        name="用户研究",
+        description=_INDICATOR,
+        points=[_POINT],
     )
 
 
@@ -57,13 +57,14 @@ def _templates() -> RaterTemplates:
 def _request(
     package: DataPackage | None = None,
     *,
-    code: str = "A4-1",
+    point_id: str = "A4-1",
     guidance: str = "",
 ) -> RaterInput:
     return RaterInput(
         package=package or _package(),
-        point_id=code,
-        rubric=_rubric(),
+        point_id=point_id,
+        dim=_dim(),
+        scale=_SCALE,
         guidance=guidance,
     )
 
@@ -180,14 +181,13 @@ def test_build_rater_chain_produces_result_end_to_end() -> None:
     result = chain.invoke(_request())
 
     assert result.rater_id == "rater_1"
-    assert result.code == "A4-1"
+    assert result.point_id == "A4-1"
     assert result.selected_unit_ids == [0, 1]
     assert result.evidence_unit_ids == [0]
     assert result.score.score == 4
     assert result.score.supporting_unit_ids == [0]
     assert result.score.confidence == 0.85
     assert result.score.rationale == "有清晰证据"
-    # 三趟共用同一个模型实例，且按 select→extract→score 顺序各调用一次
     assert [c.stage for c in model.calls] == ["select", "extract", "score"]
 
 
@@ -225,12 +225,12 @@ def test_rater_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
     assert cited_texts == ["老年用户经常无法看懂界面文字。", "与本维度无关的一句话。"]
 
 
-def test_rater_chain_raises_on_unknown_dimension() -> None:
+def test_rater_chain_raises_on_unknown_point() -> None:
     model = fake_model([])
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
 
     with pytest.raises(EvaluationError, match="不在量规里"):
-        chain.invoke(_request(code="does_not_exist"))
+        chain.invoke(_request(point_id="does_not_exist"))
 
 
 def test_render_rater_prompts_matches_actual_prompts_sent_by_chain() -> None:

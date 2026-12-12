@@ -33,7 +33,7 @@ def aggregate_final_decisions(
         KeyError:   某个观测点 code 不在 weights 中（量规与决策对不上）。"""
     if not decisions:
         raise ValueError("aggregate_final_decisions: decisions 不能为空")
-    return aggregate_scores({d.code: d.final_score for d in decisions}, weights)
+    return aggregate_scores({d.point_id: d.final_score for d in decisions}, weights)
 
 
 def aggregate_scores(scores: Mapping[str, float], weights: Mapping[str, float]) -> float:
@@ -54,6 +54,6 @@ def aggregate_scores(scores: Mapping[str, float], weights: Mapping[str, float]) 
         KeyError:   某个观测点 code 不在 weights 中（量规与分数对不上）。"""
     if not scores:
         raise ValueError("aggregate_scores: scores 不能为空")
-    total_weight = sum(weights[code] for code in scores)
-    weighted = sum(weights[code] * score for code, score in scores.items())
+    total_weight = sum(weights[point_id] for point_id in scores)
+    weighted = sum(weights[point_id] * score for point_id, score in scores.items())
     return weighted / total_weight

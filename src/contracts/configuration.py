@@ -1,63 +1,29 @@
 """
-configuration schema：量规 / 指引 / 裁决策略。
+configuration schema：评阅指引与仲裁策略。
 
-  RubricSnapshot      —— 一个二级指标的完整量规（留到阶段 3 按新结构重写）
   Guidance            —— 一个任务的评阅指引（教师写给评委的定向，可缺省）
   AdjudicationPolicy  —— 仲裁触发阈值等策略配置
 
-设计不变式：
-- `Guidance` 与 `AdjudicationPolicy` 为冻结的 pydantic 模型，禁止未声明字段。
-- `RubricSnapshot` 为冻结 dataclass，加载后不再改动。
+量规结构见 `src/contracts/rubric.py`。两者均为冻结的 pydantic 模型，禁止未声明字段。
 """
 
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 
-@dataclass(frozen=True)
-class RubricSnapshot:
-    """一个二级指标的量规快照，编译一次供整轮评价读取，不重复解析 YAML。
-
-    Attributes:
-        dim_id: 二级指标
-        dim_name: 二级指标名称
-        indicator_description: 二级指标的完整解释，选段/取证阶段给模型看
-        dimensions: 观测点定义列表（code / name / weight / anchors）
-        scale_min / scale_max: 量表分数范围，全部观测点共用
-        scale_levels: 量表档位标签 {档位: 名称}，如 {4: "优秀"}
-
-    观测点由 code（"D1-1"）唯一标识，全系统（产物 JSON、trace、决策）同一个键。
-    anchors 与 scale_levels 都保持量规原样 {档位: 文本}，档位号 + 档位标签 +
-    锚点正文的拼接在 prompt 渲染时现场做，快照不预合成中间结构。"""
-
-    dim_id: str
-    dim_name: str
-    indicator_description: str
-    dimensions: list[dict[str, Any]]
-    scale_min: int
-    scale_max: int
-    scale_levels: dict[int, str] = field(default_factory=dict)
-
-    def get_dimension(self, code: str) -> dict[str, Any] | None:
-        """按观测点 code 取定义；没有就返回 None。一份量规不过十来个观测点，
-        线性扫足够，不额外维护一张查找表。"""
-        return next((d for d in self.dimensions if d["code"] == code), None)
-
-
 class Guidance(BaseModel):
     """一个任务的评阅指引（`configs/tasks/<task>/guidance.yaml`）。
 
-    **不塞进 RubricSnapshot**：量规是跨轮次复用的官方标准，指引是本轮次的临时
+    **不塞进 Rubric**：量规是跨轮次复用的官方标准，指引是本轮次的临时
     定向，混在一起量规就不再可复用。整份可缺省——这是它与量规的根本区别。
 
     Attributes:
         overall: 全局段，进该任务下每一个二级指标的 select / extract prompt。
-        by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时校验。"""
+        by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时按原文 id 校验。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -105,11 +71,11 @@ class AdjudicationPolicy(BaseModel):
     两条触发规则各由一个整数决定，没有通用规则引擎——加规则一定要改代码。
 
     Attributes:
-        score_gap_threshold : 任意观测点上两位评委分差 > 此值即触发仲裁。
-        drift_min_dimensions: 分差恰为 1 且同向的观测点数 ≥ 此值时，
-                              这些观测点全部触发仲裁（≤ 0 表示关闭该规则）。"""
+        score_gap_threshold: 任意观测点上两位评委分差 > 此值即触发仲裁。
+        drift_min_points: 分差恰为 1 且同向的观测点数 ≥ 此值时，
+            这些观测点全部触发仲裁（≤ 0 表示关闭该规则）。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     score_gap_threshold: StrictInt
-    drift_min_dimensions: StrictInt
+    drift_min_points: StrictInt

@@ -4,7 +4,7 @@
 两条规则，阈值全部来自 configs/adjudication.yaml：
 
   1. 分差过大  —— 任意观测点上两位评委分差 > score_gap_threshold；
-  2. 同向漂移  —— 分差恰为 1 且方向一致的观测点数 ≥ drift_min_dimensions。
+  2. 同向漂移  —— 分差恰为 1 且方向一致的观测点数 ≥ drift_min_points。
 
 """
 
@@ -54,12 +54,12 @@ def needs_adjudication(
 
     Returns:
         触发仲裁的观测点标识符集合；未触发的视为一致（consensus）。"""
-    scores_a = {c.code: c.score.score for c in chains_a}
-    scores_b = {c.code: c.score.score for c in chains_b}
+    scores_a = {c.point_id: c.score.score for c in chains_a}
+    scores_b = {c.point_id: c.score.score for c in chains_b}
 
     gap_triggered = {
         point_id
         for point_id in set(scores_a) & set(scores_b)
         if abs(scores_a[point_id] - scores_b[point_id]) > policy.score_gap_threshold
     }
-    return gap_triggered | _drift_triggered_points(scores_a, scores_b, policy.drift_min_dimensions)
+    return gap_triggered | _drift_triggered_points(scores_a, scores_b, policy.drift_min_points)

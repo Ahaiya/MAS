@@ -44,32 +44,32 @@ _ADJUDICATED = {"D1-2": (3, [3]), "D1-3": (2, [2, 3]), "D1-4": (4, [4, 6])}
 
 
 def _respond(call: LLMCall) -> dict[str, Any] | str:
-    assert call.code is not None
+    assert call.point_id is not None
     if call.stage == "feedback":
-        return f"  {call.code} 的反馈：证据扎实，继续保持。\n"
+        return f"  {call.point_id} 的反馈：证据扎实，继续保持。\n"
     if call.stage == "adjudicate":
-        score, unit_ids = _ADJUDICATED[call.code]
+        score, unit_ids = _ADJUDICATED[call.point_id]
         return {
             "proposed_score": score,
             "supporting_unit_ids": unit_ids,
             "confidence": 0.9,
-            "rationale": f"仲裁认为 {call.code} 应得 {score} 分",
+            "rationale": f"仲裁认为 {call.point_id} 应得 {score} 分",
         }
     assert call.rater in ("rater_1", "rater_2")
     rater = call.rater
     if call.stage == "select":
         return {"selected_unit_ids": _SELECTED[rater]}
     if call.stage == "extract":
-        evidence = [6] if (rater, call.code) == ("rater_1", "D1-5") else _EVIDENCE[rater]
+        evidence = [6] if (rater, call.point_id) == ("rater_1", "D1-5") else _EVIDENCE[rater]
         return {"evidence_unit_ids": evidence}
     if call.stage == "score":
-        score = _SCORES[call.code][0 if rater == "rater_1" else 1]
-        supporting = [5] if (rater, call.code) == ("rater_1", "D2-1") else _SUPPORTING[rater]
+        score = _SCORES[call.point_id][0 if rater == "rater_1" else 1]
+        supporting = [5] if (rater, call.point_id) == ("rater_1", "D2-1") else _SUPPORTING[rater]
         return {
             "proposed_score": score,
             "supporting_unit_ids": supporting,
             "confidence": 0.8 if rater == "rater_1" else 0.6,
-            "rationale": f"{rater} 认为 {call.code} 得 {score} 分",
+            "rationale": f"{rater} 认为 {call.point_id} 得 {score} 分",
         }
     raise AssertionError(f"未预期的阶段：{call.stage}")
 
@@ -120,7 +120,7 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Ca
     return tmp_path / "artifacts" / _TASK / _SUBMISSION, log
 
 
-@pytest.mark.parametrize("dim", ["d1", "d2"])
+@pytest.mark.parametrize("dim", ["D1", "D2"])
 @pytest.mark.parametrize("artifact", ["feedback", "rater_chains", "run_trace"])
 def test_artifact_matches_snapshot(
     evaluated: tuple[Path, CallLog], snapshot: SnapshotAssertion, dim: str, artifact: str
@@ -146,7 +146,7 @@ def test_prompt_matches_snapshot(
 ) -> None:
     """D1-2 走完全部五个阶段，取它的 prompt 做快照。"""
     _, log = evaluated
-    prompts = log.prompts(stage=stage, code="D1-2", rater=rater)
+    prompts = log.prompts(stage=stage, point_id="D1-2", rater=rater)
 
     assert len(prompts) == 1
     assert prompts[0] == snapshot.use_extension(_PlainText)

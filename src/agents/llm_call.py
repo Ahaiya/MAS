@@ -40,7 +40,7 @@ def _call_config(meta: CallMeta, config: RunnableConfig | None) -> RunnableConfi
     return merge_configs(
         config,
         RunnableConfig(
-            metadata=call_metadata(stage=meta.stage, code=meta.point_id, rater=meta.rater_id)
+            metadata=call_metadata(stage=meta.stage, point_id=meta.point_id, rater=meta.rater_id)
         ),
     )
 

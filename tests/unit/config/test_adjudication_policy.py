@@ -17,10 +17,10 @@ def _write(tmp_path: Path, body: str) -> Path:
 
 def test_loads_valid_adjudication_policy(tmp_path: Path) -> None:
     policy = load_adjudication_policy(
-        _write(tmp_path, "score_gap_threshold: 1\ndrift_min_dimensions: 2\n")
+        _write(tmp_path, "score_gap_threshold: 1\ndrift_min_points: 2\n")
     )
 
-    assert policy == AdjudicationPolicy(score_gap_threshold=1, drift_min_dimensions=2)
+    assert policy == AdjudicationPolicy(score_gap_threshold=1, drift_min_points=2)
     with pytest.raises(ValidationError):
         policy.score_gap_threshold = 9  # type: ignore[misc]
 
@@ -36,14 +36,14 @@ def test_missing_required_field_reports_file_field_and_reason(tmp_path: Path) ->
 
     msg = str(exc.value)
     assert "adjudication.yaml" in msg
-    assert "drift_min_dimensions：缺少必填字段" in msg
+    assert "drift_min_points：缺少必填字段" in msg
 
 
 @pytest.mark.parametrize("bad_value", ["true", '"2"', "1.5"])
 def test_non_integer_threshold_is_rejected(tmp_path: Path, bad_value: str) -> None:
     with pytest.raises(ConfigCompileError) as exc:
         load_adjudication_policy(
-            _write(tmp_path, f"score_gap_threshold: {bad_value}\ndrift_min_dimensions: 2\n")
+            _write(tmp_path, f"score_gap_threshold: {bad_value}\ndrift_min_points: 2\n")
         )
 
     msg = str(exc.value)
@@ -54,7 +54,7 @@ def test_non_integer_threshold_is_rejected(tmp_path: Path, bad_value: str) -> No
 def test_unknown_field_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigCompileError) as exc:
         load_adjudication_policy(
-            _write(tmp_path, "score_gap_threshold: 1\ndrift_min_dimensions: 2\nscore_gap: 3\n")
+            _write(tmp_path, "score_gap_threshold: 1\ndrift_min_points: 2\nscore_gap: 3\n")
         )
 
     msg = str(exc.value)

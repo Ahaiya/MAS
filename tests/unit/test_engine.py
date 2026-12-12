@@ -19,90 +19,86 @@ _PROMPT_NAMES = [
     "feedback.yaml",
 ]
 
-_DIM_YAML_TEMPLATE = """
-dim_id: "{dim_id}"
-dim_name: "test {dim_id}"
-indicator_description: "desc"
-scale:
-  min: 1
-  max: 5
-  levels: {{1: 待改进, 2: 合格, 3: 良好, 4: 优秀, 5: 卓越}}
-dimensions:
-{sub_dims}
-"""
-
-_SUB_DIM_TEMPLATE = (
-    '  - {{code: "{code}", name: "sub {code}", weight: {weight}, '
-    "anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}"
-)
+_DESCRIPTORS = "{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}"
 
 
-def _write_dim_yaml(
-    dim_dir: Path, dim_id: str, sub_dim_codes: list, weights: list | None = None
+def _write_rubric_yaml(
+    task_dir: Path, dims: list[tuple[str, list[str], list[float] | None]]
 ) -> None:
-    # 权重必须和为 1.0（量规校验要求）；缺省按观测点数均分
-    weights = weights or [1 / len(sub_dim_codes)] * len(sub_dim_codes)
-    sub_dims = "\n".join(
-        _SUB_DIM_TEMPLATE.format(code=code, weight=w)
-        for code, w in zip(sub_dim_codes, weights, strict=True)
+    dim_blocks: list[str] = []
+    for dim_id, point_ids, weights in dims:
+        resolved_weights = weights or [1 / len(point_ids)] * len(point_ids)
+        points_yaml = "\n".join(
+            f'          - {{id: "{pid}", name: "sub {pid}", weight: {w}, '
+            f"descriptors: {_DESCRIPTORS}}}"
+            for pid, w in zip(point_ids, resolved_weights, strict=True)
+        )
+        dim_blocks.append(
+            f'      - id: "{dim_id}"\n'
+            f'        name: "test {dim_id}"\n'
+            f'        description: "desc"\n'
+            f"        points:\n{points_yaml}"
+        )
+    body = (
+        'id: "test-rubric"\n'
+        'name: "测试量规"\n'
+        "scale:\n"
+        "  min: 1\n"
+        "  max: 5\n"
+        "  levels: {1: 待改进, 2: 合格, 3: 良好, 4: 优秀, 5: 卓越}\n"
+        "domains:\n"
+        '  - id: "D"\n'
+        '    name: "测试域"\n'
+        "    dims:\n" + "\n".join(dim_blocks) + "\n"
     )
-    (dim_dir / f"{dim_id}_rubric.yaml").write_text(
-        _DIM_YAML_TEMPLATE.format(dim_id=dim_id, sub_dims=sub_dims), encoding="utf-8"
-    )
+    (task_dir / "rubric.yaml").write_text(body, encoding="utf-8")
 
 
 @pytest.fixture
 def configs_root(tmp_path: Path) -> Path:
-    """一个最小 configs_root：一个任务下两个二级指标（d1 有 1 个观测点，
-    d2 有 1 个观测点），复用仓库真实的 v2 prompt yaml + adjudication policy。"""
+    """最小 configs_root：一个任务下两个二级指标（D1 有 1 个观测点，D2 有 1 个观测点）。"""
     root = tmp_path / "configs"
-    (root / "tasks" / "testtask" / "dimension").mkdir(parents=True)
+    task_dir = root / "tasks" / "testtask"
+    task_dir.mkdir(parents=True)
     (root / "prompts").mkdir(parents=True)
 
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
 
-    dim_dir = root / "tasks" / "testtask" / "dimension"
-    _write_dim_yaml(dim_dir, "d1", ["D1-1"])
-    _write_dim_yaml(dim_dir, "d2", ["D2-1"])
-
+    _write_rubric_yaml(task_dir, [("D1", ["D1-1"], None), ("D2", ["D2-1"], None)])
     return root
 
 
 @pytest.fixture
 def configs_root_multi(tmp_path: Path) -> Path:
-    """一个最小 configs_root：一个任务下一个二级指标 d1，含 3 个观测点
-    （D1-1/D1-2/D1-3）——用于练到观测点级并发（单个观测点不足以触发并发）。"""
+    """最小 configs_root：二级指标 D1 含 3 个观测点（D1-1/D1-2/D1-3）。"""
     root = tmp_path / "configs"
-    (root / "tasks" / "testtask" / "dimension").mkdir(parents=True)
+    task_dir = root / "tasks" / "testtask"
+    task_dir.mkdir(parents=True)
     (root / "prompts").mkdir(parents=True)
 
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
 
-    dim_dir = root / "tasks" / "testtask" / "dimension"
-    _write_dim_yaml(dim_dir, "d1", ["D1-1", "D1-2", "D1-3"])
-
+    _write_rubric_yaml(task_dir, [("D1", ["D1-1", "D1-2", "D1-3"], None)])
     return root
 
 
 @pytest.fixture
 def configs_root_weighted(tmp_path: Path) -> Path:
-    """一个最小 configs_root：二级指标 d1 含 3 个观测点，权重 0.2/0.3/0.5（非均分）——
-    用于验证量规里的 weight 真的影响 dim 汇总分。"""
+    """最小 configs_root：二级指标 D1 含 3 个观测点，权重 0.2/0.3/0.5。"""
     root = tmp_path / "configs"
-    (root / "tasks" / "testtask" / "dimension").mkdir(parents=True)
+    task_dir = root / "tasks" / "testtask"
+    task_dir.mkdir(parents=True)
     (root / "prompts").mkdir(parents=True)
 
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
 
-    _write_dim_yaml(
-        root / "tasks" / "testtask" / "dimension", "d1", ["D1-1", "D1-2", "D1-3"], [0.2, 0.3, 0.5]
-    )
+    _write_rubric_yaml(task_dir, [("D1", ["D1-1", "D1-2", "D1-3"], [0.2, 0.3, 0.5])])
     return root
 
 
@@ -133,11 +129,11 @@ def _stage_aware_model(
     验证单个观测点失败被隔离、不拖垮其余观测点。"""
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
-        if fail_on_code in ("*", call.code):
-            return RuntimeError(f"boom on {call.code}")
+        if fail_on_code in ("*", call.point_id):
+            return RuntimeError(f"boom on {call.point_id}")
         if call.stage == "score":
             return {
-                "proposed_score": (scores or {}).get(str(call.code), score),
+                "proposed_score": (scores or {}).get(str(call.point_id), score),
                 "supporting_unit_ids": [0],
                 "confidence": 0.8,
                 "rationale": "ok",
@@ -193,11 +189,11 @@ def _engine(
 def test_evaluate_single_dim_returns_only_that_dim(configs_root: Path) -> None:
     engine = _engine(configs_root)
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    assert set(results.keys()) == {"d1"}
-    assert isinstance(results["d1"], DimEvaluation)
-    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
+    assert set(results.keys()) == {"D1"}
+    assert isinstance(results["D1"], DimEvaluation)
+    assert results["D1"].feedback_report.points["D1-1"].source == "consensus"
 
 
 # ── 全 dim（缺省） ───────────────────────────────────────────────────────────
@@ -230,7 +226,7 @@ def test_evaluate_without_dim_covers_all_primary_dimensions(configs_root: Path) 
 
     results = engine.evaluate(_package())
 
-    assert set(results.keys()) == {"d1", "d2"}
+    assert set(results.keys()) == {"D1", "D2"}
 
 
 # ── 一致场景 ─────────────────────────────────────────────────────────────────
@@ -240,10 +236,10 @@ def test_consensus_scenario_does_not_call_rater_3(configs_root: Path) -> None:
     rater_3 = fake_model([])  # 一次调用都不该发生
     engine = _engine(configs_root, extra_providers={"rater_3": rater_3})
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
-    assert results["d1"].run_trace.adjudicated_codes == []
+    assert results["D1"].feedback_report.points["D1-1"].source == "consensus"
+    assert results["D1"].run_trace.adjudicated_points == []
     assert len(rater_3.calls) == 0
 
 
@@ -281,13 +277,13 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
         configs_root, rater_providers=rater_providers, extra_providers={"rater_3": rater_3}
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    dim_entry = results["d1"].feedback_report.dimensions["D1-1"]
+    dim_entry = results["D1"].feedback_report.points["D1-1"]
     assert dim_entry.source == "adjudicated"
     assert dim_entry.final_score == 3
     assert dim_entry.unit_ids == [2]
-    assert results["d1"].run_trace.adjudicated_codes == ["D1-1"]
+    assert results["D1"].run_trace.adjudicated_points == ["D1-1"]
     assert len(rater_3.calls) == 1
 
 
@@ -307,9 +303,9 @@ def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path)
     """没有 rater_3 时构造 Engine 不该报错——只有真正触发仲裁才需要它。"""
     engine = _engine(configs_root)  # 没有传 rater_3
 
-    results = engine.evaluate(_package(), dim="d1")  # 一致场景，用不到 rater_3
+    results = engine.evaluate(_package(), dim="D1")  # 一致场景，用不到 rater_3
 
-    assert results["d1"].feedback_report.dimensions["D1-1"].source == "consensus"
+    assert results["D1"].feedback_report.points["D1-1"].source == "consensus"
 
 
 def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> None:
@@ -332,7 +328,7 @@ def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> 
     engine = _engine(configs_root, rater_providers=rater_providers)  # 没有 rater_3
 
     with pytest.raises(AdjudicationError, match="rater_3"):
-        engine.evaluate(_package(), dim="d1")
+        engine.evaluate(_package(), dim="D1")
 
 
 # ── 主接缝：rate → reconcile → adjudicate → feedback 全链 + 落盘 ─────────────
@@ -342,23 +338,23 @@ def test_full_chain_writes_all_artifacts_with_resolvable_unit_ids(configs_root: 
     output_dir = configs_root.parent / "artifacts"
     engine = _engine(configs_root, output_dir=output_dir)
 
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
 
     import json
 
     written = sorted(p.relative_to(output_dir) for p in output_dir.rglob("*.json"))
     # package.json 不落在 artifacts/ 里——它是 parse 花钱买来的输入，住在 packages/。
     assert [str(p) for p in written] == [
-        "testtask/student1/d1/feedback.json",
-        "testtask/student1/d1/rater_chains.json",
-        "testtask/student1/d1/run_trace.json",
+        "testtask/student1/D1/feedback.json",
+        "testtask/student1/D1/rater_chains.json",
+        "testtask/student1/D1/run_trace.json",
     ]
 
     feedback_data = json.loads(
-        (output_dir / "testtask" / "student1" / "d1" / "feedback.json").read_text(encoding="utf-8")
+        (output_dir / "testtask" / "student1" / "D1" / "feedback.json").read_text(encoding="utf-8")
     )
     unit_markdown_by_id = {u.id: u.markdown for u in _package().units}
-    cited = feedback_data["dimensions"]["D1-1"]["unit_ids"]
+    cited = feedback_data["points"]["D1-1"]["unit_ids"]
     assert [unit_markdown_by_id[uid] for uid in cited] == ["text 0"]
 
 
@@ -374,15 +370,15 @@ def test_run_trace_json_includes_stage_level_detail(configs_root: Path) -> None:
         configs_root, extra_providers={"rater_3": fake_model([])}, output_dir=output_dir
     )
 
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
 
     import json
 
     run_trace = json.loads(
-        (output_dir / "testtask" / "student1" / "d1" / "run_trace.json").read_text(encoding="utf-8")
+        (output_dir / "testtask" / "student1" / "D1" / "run_trace.json").read_text(encoding="utf-8")
     )
     stages = run_trace["stage_traces"]
-    assert {(s["stage"], s["rater"], s["code"]) for s in stages} == {
+    assert {(s["stage"], s["rater"], s["point_id"]) for s in stages} == {
         ("select", "rater_1", "D1-1"),
         ("extract", "rater_1", "D1-1"),
         ("score", "rater_1", "D1-1"),
@@ -409,14 +405,16 @@ def test_run_trace_records_adjudicate_stage_per_observation_point(configs_root_m
         configs_root_multi, rater_providers=rater_providers, extra_providers={"rater_3": rater_3}
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    traces = results["d1"].run_trace.stage_traces
+    traces = results["D1"].run_trace.stage_traces
     adjudicate_entries = [s for s in traces if s.stage == "adjudicate"]
-    assert [(s.rater, s.code, s.llm_calls) for s in adjudicate_entries] == [("rater_3", "D1-1", 1)]
-    assert results["d1"].run_trace.adjudicated_codes == ["D1-1"]
+    assert [(s.rater, s.point_id, s.llm_calls) for s in adjudicate_entries] == [
+        ("rater_3", "D1-1", 1)
+    ]
+    assert results["D1"].run_trace.adjudicated_points == ["D1-1"]
     # 同一观测点的条目按流水线顺序排列，adjudicate 落在 score 之后
-    d1_1_stages = [s.stage for s in traces if s.code == "D1-1"]
+    d1_1_stages = [s.stage for s in traces if s.point_id == "D1-1"]
     assert d1_1_stages.index("adjudicate") > d1_1_stages.index("score")
 
 
@@ -491,15 +489,15 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
             model_config_path=_model_config_with_max_workers(tmp_path, max_workers),
             output_dir=tmp_path / f"artifacts_{max_workers}",
         )
-        results = engine.evaluate(_package(), dim="d1")
-        return results["d1"].feedback_report
+        results = engine.evaluate(_package(), dim="D1")
+        return results["D1"].feedback_report
 
     sequential = _run(max_workers=1)
     concurrent = _run(max_workers=3)
 
-    assert set(sequential.dimensions) == {"D1-1", "D1-2", "D1-3"}
-    assert sequential.dimensions == concurrent.dimensions
-    assert sequential.primary_score == concurrent.primary_score
+    assert set(sequential.points) == {"D1-1", "D1-2", "D1-3"}
+    assert sequential.points == concurrent.points
+    assert sequential.dim_score == concurrent.dim_score
 
 
 def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
@@ -529,7 +527,7 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
     )
 
     started = time.perf_counter()
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
     elapsed = time.perf_counter() - started
 
     assert elapsed < 0.9 * 3  # 远低于 3 个观测点完全串行的下界
@@ -559,9 +557,9 @@ def test_primary_score_uses_observation_point_weights(
         output_dir=tmp_path / "artifacts",
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    assert results["d1"].feedback_report.primary_score == pytest.approx(3.6)
+    assert results["D1"].feedback_report.dim_score == pytest.approx(3.6)
 
 
 def test_primary_score_renormalizes_weights_when_a_point_fails(
@@ -577,10 +575,10 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
         output_dir=tmp_path / "artifacts",
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    assert [f.code for f in results["d1"].run_trace.failed_codes] == ["D1-3"]
-    assert results["d1"].feedback_report.primary_score == pytest.approx(2.2)
+    assert [f.point_id for f in results["D1"].run_trace.failed_points] == ["D1-3"]
+    assert results["D1"].feedback_report.dim_score == pytest.approx(2.2)
 
 
 # ── 失败隔离 ──────────────────────────────────────────────────────────────────
@@ -602,23 +600,23 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
         output_dir=output_dir,
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    dimensions_out = results["d1"].feedback_report.dimensions
+    dimensions_out = results["D1"].feedback_report.points
     assert set(dimensions_out) == {"D1-1", "D1-3"}
 
-    failed = results["d1"].run_trace.failed_codes
+    failed = results["D1"].run_trace.failed_points
     assert len(failed) == 1
-    assert failed[0].code == "D1-2"
+    assert failed[0].point_id == "D1-2"
     assert "boom on D1-2" in failed[0].error
 
     import json
 
-    dim_dir = output_dir / "testtask" / "student1" / "d1"
+    dim_dir = output_dir / "testtask" / "student1" / "D1"
     feedback_data = json.loads((dim_dir / "feedback.json").read_text(encoding="utf-8"))
-    assert set(feedback_data["dimensions"]) == {"D1-1", "D1-3"}
+    assert set(feedback_data["points"]) == {"D1-1", "D1-3"}
     run_trace_data = json.loads((dim_dir / "run_trace.json").read_text(encoding="utf-8"))
-    assert run_trace_data["failed_codes"] == [{"code": "D1-2", "error": failed[0].error}]
+    assert run_trace_data["failed_points"] == [{"point_id": "D1-2", "error": failed[0].error}]
 
 
 def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> None:
@@ -628,11 +626,11 @@ def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> No
         "rater_2": _stage_aware_model(score=3, name="r2"),
     }
 
-    trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"]
+    trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="D1")["D1"]
 
-    entries = [(s.stage, s.rater, s.code, s.tokens) for s in trace.run_trace.stage_traces]
+    entries = [(s.stage, s.rater, s.point_id, s.tokens) for s in trace.run_trace.stage_traces]
     assert entries == [("select", "rater_1", "D1-1", 0)]
-    assert [f.code for f in trace.run_trace.failed_codes] == ["D1-1"]
+    assert [f.point_id for f in trace.run_trace.failed_points] == ["D1-1"]
 
 
 def test_all_dimensions_failing_records_errors_without_masking_them(
@@ -657,21 +655,21 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
         output_dir=output_dir,
     )
 
-    results = engine.evaluate(_package(), dim="d1")
+    results = engine.evaluate(_package(), dim="D1")
 
-    evaluation = results["d1"]
-    assert evaluation.feedback_report.dimensions == {}
-    assert evaluation.feedback_report.primary_score is None
-    failed_ids = {f.code for f in evaluation.run_trace.failed_codes}
+    evaluation = results["D1"]
+    assert evaluation.feedback_report.points == {}
+    assert evaluation.feedback_report.dim_score is None
+    failed_ids = {f.point_id for f in evaluation.run_trace.failed_points}
     assert failed_ids == {"D1-1", "D1-2", "D1-3"}
-    assert all("boom" in f.error for f in evaluation.run_trace.failed_codes)
+    assert all("boom" in f.error for f in evaluation.run_trace.failed_points)
 
     import json
 
     run_trace_data = json.loads(
-        (output_dir / "testtask" / "student1" / "d1" / "run_trace.json").read_text(encoding="utf-8")
+        (output_dir / "testtask" / "student1" / "D1" / "run_trace.json").read_text(encoding="utf-8")
     )
-    assert {f["code"] for f in run_trace_data["failed_codes"]} == {"D1-1", "D1-2", "D1-3"}
+    assert {f["point_id"] for f in run_trace_data["failed_points"]} == {"D1-1", "D1-2", "D1-3"}
 
 
 def test_one_primary_dimension_failing_does_not_kill_the_others(
@@ -693,10 +691,10 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
 
     results = engine.evaluate(_package())
 
-    assert set(results) == {"d1", "d2"}
-    assert results["d1"].feedback_report.dimensions == {}
-    assert [f.code for f in results["d1"].run_trace.failed_codes] == ["D1-1"]
-    assert set(results["d2"].feedback_report.dimensions) == {"D2-1"}
+    assert set(results) == {"D1", "D2"}
+    assert results["D1"].feedback_report.points == {}
+    assert [f.point_id for f in results["D1"].run_trace.failed_points] == ["D1-1"]
+    assert set(results["D2"].feedback_report.points) == {"D2-1"}
 
 
 def test_indicator_description_reaches_select_and_extract_but_not_score(configs_root: Path) -> None:
@@ -705,7 +703,7 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
     engine = _engine(
         configs_root, rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3)}
     )
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
 
     by_stage = {r.stage: r.prompt for r in rater_1.calls}
     assert "desc" in by_stage["select"]
@@ -719,24 +717,25 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
 def test_run_trace_records_rubric_and_score_fingerprints(configs_root: Path) -> None:
     """界面据这两个指纹分别说「量规改了，需要重跑」与「重跑过了，分数变了，
     你的改判要重新确认」——教师完全不同的两个动作，原因必须能分开说。"""
-    from src.config.compiler import load_dimension_rubric
+    from src.config.compiler import load_rubric
     from src.fingerprints import rubric_fingerprint, score_fingerprint
 
     engine = _engine(configs_root)
 
-    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+    trace = engine.evaluate(_package(), dim="D1")["D1"].run_trace
 
-    assert trace.rubric_fingerprint == rubric_fingerprint(
-        load_dimension_rubric(configs_root, "testtask", "d1")
-    )
+    rubric = load_rubric(configs_root, "testtask")
+    dim = rubric.get_dim("D1")
+    assert dim is not None
+    assert trace.rubric_fingerprint == rubric_fingerprint(dim, rubric.scale)
     assert trace.score_fingerprint == score_fingerprint({"D1-1": (3, "consensus")})
     assert trace.model_dump(mode="json")["rubric_fingerprint"] == trace.rubric_fingerprint
 
 
 def test_rerun_with_identical_scores_keeps_the_same_score_fingerprint(configs_root: Path) -> None:
     """重跑但分数与来源相同 → 分数指纹不变，教师的审核继续有效。"""
-    first = _engine(configs_root).evaluate(_package(), dim="d1")["d1"].run_trace
-    second = _engine(configs_root).evaluate(_package(), dim="d1")["d1"].run_trace
+    first = _engine(configs_root).evaluate(_package(), dim="D1")["D1"].run_trace
+    second = _engine(configs_root).evaluate(_package(), dim="D1")["D1"].run_trace
 
     assert first.run_id != second.run_id  # run_id 每次必新——正因如此它不能当失效判据
     assert first.score_fingerprint == second.score_fingerprint
@@ -751,7 +750,7 @@ def test_all_codes_failed_still_records_the_rubric_fingerprint(configs_root: Pat
     }
 
     trace = (
-        _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"].run_trace
+        _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="D1")["D1"].run_trace
     )
 
     assert trace.score_fingerprint == ""
@@ -775,7 +774,7 @@ def test_guidance_reaches_both_chains_select_and_extract_but_not_score(configs_r
     }
     engine = _engine(configs_root, rater_providers=raters)
 
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
 
     for provider in raters.values():
         by_stage = {r.stage: r.prompt for r in provider.calls}
@@ -785,18 +784,18 @@ def test_guidance_reaches_both_chains_select_and_extract_but_not_score(configs_r
 
 
 def test_by_dim_guidance_only_reaches_its_own_dim(configs_root: Path) -> None:
-    _write_guidance(configs_root, 'overall: "全局背景。"\nby_dim:\n  d2: "只给 d2 看的一句。"\n')
+    _write_guidance(configs_root, 'overall: "全局背景。"\nby_dim:\n  D2: "只给 D2 看的一句。"\n')
     rater_1 = _stage_aware_model(score=3, name="r1")
     engine = _engine(
         configs_root,
         rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3, name="r2")},
     )
 
-    engine.evaluate(_package(), dim="d1")
+    engine.evaluate(_package(), dim="D1")
 
     select_prompt = next(r.prompt for r in rater_1.calls if r.stage == "select")
     assert "全局背景。" in select_prompt
-    assert "只给 d2 看的一句。" not in select_prompt
+    assert "只给 D2 看的一句。" not in select_prompt
 
 
 def test_run_trace_records_the_guidance_text_and_fingerprint(configs_root: Path) -> None:
@@ -804,7 +803,7 @@ def test_run_trace_records_the_guidance_text_and_fingerprint(configs_root: Path)
     _write_guidance(configs_root, 'overall: "留意误差分析这一节。"\n')
     engine = _engine(configs_root)
 
-    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+    trace = engine.evaluate(_package(), dim="D1")["D1"].run_trace
 
     assert trace.guidance == "留意误差分析这一节。"
     assert trace.guidance_fingerprint
@@ -818,7 +817,7 @@ def test_no_guidance_file_leaves_prompts_and_trace_clean(configs_root: Path) -> 
         rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3, name="r2")},
     )
 
-    trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
+    trace = engine.evaluate(_package(), dim="D1")["D1"].run_trace
 
     assert trace.guidance == ""
     assert trace.guidance_fingerprint == ""
@@ -847,10 +846,55 @@ def test_one_engine_can_serve_concurrent_evaluations(configs_root_multi: Path) -
     def run(submission: str) -> int:
         units = _package().units
         package = DataPackage(package_id=f"testtask/{submission}", units=units, provenance={})
-        return len(engine.evaluate(package, dim="d1")["d1"].run_trace.stage_traces)
+        return len(engine.evaluate(package, dim="D1")["D1"].run_trace.stage_traces)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         counts = list(pool.map(run, [f"s{i}" for i in range(4)]))
 
     # 3 个观测点 × (2 位评委 × 3 个阶段 + 1 次反馈)
     assert counts == [21, 21, 21, 21]
+
+
+def test_implicit_dim_marks_implicit_true_in_artifacts(tmp_path: Path) -> None:
+    """没有写 points、只写 descriptors 的 dim 会生成隐含观测点，产物里标记 implicit=True。"""
+    import json
+
+    root = tmp_path / "configs"
+    task_dir = root / "tasks" / "testtask"
+    task_dir.mkdir(parents=True)
+    (root / "prompts").mkdir(parents=True)
+    for name in _PROMPT_NAMES:
+        shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
+    shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
+    (task_dir / "rubric.yaml").write_text(
+        'id: "r"\nname: "r"\n'
+        "scale:\n  min: 1\n  max: 4\n  levels: {4: 优秀, 3: 良好, 2: 合格, 1: 待改进}\n"
+        "domains:\n  - id: A\n    name: A\n    dims:\n"
+        '      - id: "A2"\n        name: "整体指标"\n        description: "desc"\n'
+        "        descriptors: {4: 四档, 3: 三档, 2: 二档, 1: 一档}\n",
+        encoding="utf-8",
+    )
+
+    output_dir = tmp_path / "artifacts"
+    engine = Engine.from_configs(
+        root,
+        "testtask",
+        models={
+            "rater_1": _stage_aware_model(score=4, name="r1"),
+            "rater_2": _stage_aware_model(score=4, name="r2"),
+            "feedback": fake_model(["整体反馈"]),
+        },
+        output_dir=output_dir,
+    )
+
+    result = engine.evaluate(_package(), dim="A2")["A2"]
+
+    assert result.feedback_report.dim_score == 4.0
+    assert result.feedback_report.points["A2"].implicit is True
+    assert result.rater_chains_report.final_decisions[0].implicit is True
+
+    feedback_json = json.loads(
+        (output_dir / "testtask" / "student1" / "A2" / "feedback.json").read_text(encoding="utf-8")
+    )
+    assert feedback_json["schema_version"] == 2
+    assert feedback_json["points"]["A2"]["implicit"] is True

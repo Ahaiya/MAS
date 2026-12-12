@@ -1,6 +1,5 @@
-"""配置子系统入口：按约定路径加载 configs/ 下的量规、提示词与仲裁策略。
+"""配置加载与校验：把 configs/ 下的 YAML 读成契约层的不可变模型。
 
-- `compiler`: 量规/策略/提示词的路径约定与加载（RubricSnapshot、Guidance、AdjudicationPolicy）
-- `rubric_validation`: 量规结构校验，缺字段在加载时就报错
-- `errors`: ConfigCompileError
+- `compiler`: 量规、指引、仲裁策略、提示词的加载（`Rubric`/`Guidance`/`AdjudicationPolicy`）
+- `errors`: 把 pydantic 校验错误格式化为中文「文件 + 字段 + 原因」
 """

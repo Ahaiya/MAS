@@ -7,10 +7,10 @@ _SCALE_REF = "ordinal_1_5"
 
 
 def _decision(
-    code: str, score_val: int, source: ScoreSource = ScoreSource.CONSENSUS
+    point_id: str, score_val: int, source: ScoreSource = ScoreSource.CONSENSUS
 ) -> FinalDecision:
     return FinalDecision(
-        code=code,
+        point_id=point_id,
         final_score=score_val,
         source=source,
         unit_ids=[0],

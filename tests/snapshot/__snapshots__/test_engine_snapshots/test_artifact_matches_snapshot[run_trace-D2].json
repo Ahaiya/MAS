@@ -1,15 +1,16 @@
 {
+  "schema_version": 2,
   "run_id": "<run_id>",
   "configs_ref": "configs",
-  "dim": "d2",
+  "dim_id": "D2",
   "total_tokens": 240,
   "total_ms": "<ms>",
-  "adjudicated_codes": [],
+  "adjudicated_points": [],
   "stage_traces": [
     {
       "stage": "select",
       "rater": "rater_1",
-      "code": "D2-1",
+      "point_id": "D2-1",
       "llm_calls": 1,
       "tokens": 100,
       "ms": "<ms>"
@@ -17,7 +18,7 @@
     {
       "stage": "extract",
       "rater": "rater_1",
-      "code": "D2-1",
+      "point_id": "D2-1",
       "llm_calls": 1,
       "tokens": 80,
       "ms": "<ms>"
@@ -25,20 +26,20 @@
     {
       "stage": "score",
       "rater": "rater_1",
-      "code": "D2-1",
+      "point_id": "D2-1",
       "llm_calls": 1,
       "tokens": 60,
       "ms": "<ms>"
     }
   ],
-  "failed_codes": [
+  "failed_points": [
     {
-      "code": "D2-1",
+      "point_id": "D2-1",
       "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
     }
   ],
   "guidance": "本轮实验是单摆测重力加速度。",
   "guidance_fingerprint": "7b75e49007807aa2",
-  "rubric_fingerprint": "9b778fc6b405015a",
+  "rubric_fingerprint": "99a9e55b5d2aa2bc",
   "score_fingerprint": ""
 }

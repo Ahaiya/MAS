@@ -3,34 +3,25 @@ import pytest
 from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
-from src.contracts.configuration import RubricSnapshot
 from src.contracts.errors import (
     AdjudicationError,
     EvidenceOutOfBoundsError,
     StructuredOutputError,
 )
 from src.contracts.package import DataPackage, Unit
+from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
-_DIMENSION = {
-    "code": "A4-1",
-    "name": "用户群体识别的全面性",
-    "anchors": {r: f"level {r}" for r in range(1, 6)},
-}
+_SCALE = Scale(min=1, max=5, levels={r: str(r) for r in range(1, 6)})
 
-
-def _rubric() -> RubricSnapshot:
-    return RubricSnapshot(
-        dim_id="a4",
-        dim_name="A4 用户研究",
-        indicator_description="desc",
-        dimensions=[_DIMENSION],
-        scale_min=1,
-        scale_max=5,
-        scale_levels={r: str(r) for r in range(1, 6)},
-    )
+_POINT = Point(
+    id="A4-1",
+    name="用户群体识别的全面性",
+    weight=1.0,
+    descriptors={r: f"level {r}" for r in range(1, 6)},
+)
 
 
 def _package() -> DataPackage:
@@ -51,7 +42,7 @@ def _chain(
 ) -> RaterChainResult:
     return RaterChainResult(
         rater_id=rater_id,
-        code="A4-1",
+        point_id="A4-1",
         selected_unit_ids=list(evidence_unit_ids),
         evidence_unit_ids=list(evidence_unit_ids),
         score=PointScore(
@@ -66,8 +57,8 @@ def _chain(
 def _request(chain_a: RaterChainResult, chain_b: RaterChainResult) -> AdjudicationInput:
     return AdjudicationInput(
         package=_package(),
-        point=_DIMENSION,
-        rubric=_rubric(),
+        point=_POINT,
+        scale=_SCALE,
         chain_a=chain_a,
         chain_b=chain_b,
     )
@@ -77,7 +68,7 @@ def _template():
     return load_prompt("configs/prompts/adjudication.yaml")
 
 
-def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
+def test_adjudicate_produces_point_score_from_scripted_response() -> None:
     provider = fake_model(
         [
             {
@@ -99,7 +90,6 @@ def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
 
 
 def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
-    """Rater3 看得到完整原文，引用范围是整个 package，不局限于双链各自的证据子集。"""
     provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [2]}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
@@ -119,7 +109,6 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
 
 
 def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
-    """强制引用证据 unit_ids：仲裁分不允许零引用的裸分数。"""
     provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": []}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
@@ -147,11 +136,9 @@ def test_adjudicate_rejects_a_response_without_a_score() -> None:
 
 
 def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:
-    """Rater3 要看到双方的判档理由（分歧的实质在理由里），但仍不给分数与
-    confidence——自报的置信度是没有论证的权威感，不该成为它的偏向依据。"""
     chain_a = _chain("rater_1", 2, [0], rationale="只覆盖了一类用户")
     chain_b = _chain("rater_2", 4, [1], rationale="识别了多类用户及其差异")
-    target = PromptTarget(package=_package(), point=_DIMENSION, scale_levels={})
+    target = PromptTarget(package=_package(), point=_POINT, scale=_SCALE)
 
     prompt = build_adjudication_prompt(target, chain_a, chain_b, template=_template())
 
@@ -159,4 +146,4 @@ def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:
     assert "识别了多类用户及其差异" in prompt
     cited_lines = [line.strip() for line in prompt.splitlines() if "cited units" in line]
     assert cited_lines == ["cited units: [0]", "cited units: [1]"]
-    assert "0.8" not in prompt  # confidence 不进 prompt
+    assert "0.8" not in prompt

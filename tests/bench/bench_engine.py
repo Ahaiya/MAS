@@ -27,7 +27,7 @@ from tests.support.fake_llm import CallLog, LLMCall, scripted_models
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TASK = "bench"
-_DIM = "b1"
+_DIM = "B1"
 
 
 @dataclass(frozen=True)
@@ -61,23 +61,25 @@ def _codes(points: int) -> list[str]:
 def _write_configs(root: Path, scenario: Scenario) -> None:
     shutil.copytree(_REPO_ROOT / "configs" / "prompts", root / "prompts")
     (root / "adjudication.yaml").write_text(
-        "score_gap_threshold: 1\ndrift_min_dimensions: 2\n", encoding="utf-8"
+        "score_gap_threshold: 1\ndrift_min_points: 2\n", encoding="utf-8"
     )
     (root / "model_config.yaml").write_text(
         f"runtime:\n  max_workers: {scenario.max_workers}\n", encoding="utf-8"
     )
     weight = 1 / scenario.points
     points = "\n".join(
-        f'  - {{code: "{code}", name: "观测点 {code}", weight: {weight}, '
-        "anchors: {4: 四档, 3: 三档, 2: 二档, 1: 一档}}"
+        f'          - {{id: "{code}", name: "观测点 {code}", weight: {weight}, '
+        "descriptors: {4: 四档, 3: 三档, 2: 二档, 1: 一档}}"
         for code in _codes(scenario.points)
     )
-    dim_dir = root / "tasks" / _TASK / "dimension"
-    dim_dir.mkdir(parents=True)
-    (dim_dir / f"{_DIM}_rubric.yaml").write_text(
-        f'dim_id: "{_DIM}"\ndim_name: "基准"\nindicator_description: "基准用"\n'
+    task_dir = root / "tasks" / _TASK
+    task_dir.mkdir(parents=True)
+    (task_dir / "rubric.yaml").write_text(
+        'id: "bench-rubric"\nname: "基准"\n'
         "scale:\n  min: 1\n  max: 4\n  levels: {4: 优秀, 3: 良好, 2: 合格, 1: 待改进}\n"
-        f"dimensions:\n{points}\n",
+        "domains:\n  - id: B\n    name: 基准域\n    dims:\n"
+        f'      - id: "{_DIM}"\n        name: "基准"\n        description: "基准用"\n'
+        f"        points:\n{points}\n",
         encoding="utf-8",
     )
 
@@ -90,7 +92,7 @@ def _responder(adjudicated: set[str]) -> Any:
             return {"evidence_unit_ids": [0, 1]}
         if call.stage == "score":
             # 触发仲裁的观测点两位评委分差 3，其余完全一致。
-            disagree = call.code in adjudicated
+            disagree = call.point_id in adjudicated
             score = (1 if call.rater == "rater_1" else 4) if disagree else 3
             return {"proposed_score": score, "supporting_unit_ids": [0], "rationale": "基准"}
         if call.stage == "adjudicate":
@@ -167,7 +169,7 @@ def _timeline(results: list[BenchResult]) -> list[dict[str, Any]]:
                     "role": rec.role,
                     "stage": rec.call.stage,
                     "rater": rec.call.rater,
-                    "code": rec.call.code,
+                    "point_id": rec.call.point_id,
                     "start_ms": round(rec.start * 1000, 1),
                     "end_ms": round(rec.end * 1000, 1),
                 }

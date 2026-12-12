@@ -36,7 +36,7 @@ class LLMCall:
 
     stage: str
     rater: str | None
-    code: str | None
+    point_id: str | None
     prompt: str
 
 
@@ -76,13 +76,13 @@ class CallLog:
             self._in_flight -= 1
             self.records.append(CallRecord(call=call, role=role, start=start, end=end))
 
-    def prompts(self, *, stage: str, code: str, rater: str | None = None) -> list[str]:
+    def prompts(self, *, stage: str, point_id: str, rater: str | None = None) -> list[str]:
         """按 stage / 观测点 / rater 过滤出已发送的 prompt。"""
         return [
             r.call.prompt
             for r in self.records
             if r.call.stage == stage
-            and r.call.code == code
+            and r.call.point_id == point_id
             and (rater is None or r.call.rater == rater)
         ]
 
@@ -129,7 +129,7 @@ class ScriptedChatModel(BaseChatModel):
         call = LLMCall(
             stage=str(metadata.get("stage")),
             rater=metadata.get("rater"),
-            code=metadata.get("code"),
+            point_id=metadata.get("point_id"),
             prompt=prompt if isinstance(prompt, str) else str(prompt),
         )
         start = self.log.enter()

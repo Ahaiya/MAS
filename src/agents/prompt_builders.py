@@ -14,35 +14,33 @@ from typing import Any
 from langchain_core.prompts import ChatPromptTemplate
 
 from src.contracts.package import DataPackage
+from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.providers.prompt_loader import render_prompt
 
 
 @dataclass(frozen=True)
 class PromptTarget:
-    """各阶段构造提示词共享的评价对象：数据包、观测点定义与量表档位标签。"""
+    """各阶段构造提示词共享的评价对象：数据包、观测点定义与量表。"""
 
     package: DataPackage
-    point: dict[str, Any]
-    scale_levels: dict[int, str]
+    point: Point
+    scale: Scale
 
 
-def _point_descriptor_entries(
-    point: dict[str, Any], scale_levels: dict[int, str]
-) -> list[dict[str, Any]]:
+def _point_descriptor_entries(point: Point, scale: Scale) -> list[dict[str, Any]]:
     """把观测点的档位描述与量表档位标签合成 [{rank, label, text}]，按档位从高到低。
 
     档位标签（优秀/良好/…）来自量表、正文来自观测点，渲染成 `4（优秀）：…`；
     量规里没写标签时退化成裸的 `4：…`。"""
-    raw_descriptors = point.get("descriptors", point.get("anchors", {}))
     return [
         {
             "rank": rank,
-            "label": f"（{label}）" if (label := str(scale_levels.get(rank, "")).strip()) else "",
+            "label": f"（{label}）" if (label := scale.levels.get(rank, "").strip()) else "",
             "text": text,
         }
-        for rank, descriptor_text in sorted(raw_descriptors.items(), reverse=True)
-        if (text := str(descriptor_text).strip())
+        for rank, descriptor_text in sorted(point.descriptors.items(), reverse=True)
+        if (text := descriptor_text.strip())
     ]
 
 
@@ -60,10 +58,6 @@ def _preview_by_bytes(text: str, max_bytes: int) -> str:
     """按 UTF-8 字节数截断预览，而非字符数——中文字符按字符切会让预览远超预期长度。
     忽略被截断处的半个多字节字符，不做完整性校验（纯展示用途）。"""
     return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
-
-
-def _point_name(point: dict[str, Any]) -> str:
-    return str(point.get("name", point.get("id", point.get("code", ""))))
 
 
 def build_rater_select_prompt(
@@ -87,8 +81,8 @@ def build_rater_select_prompt(
         for unit in target.package.units
     ]
     context = {
-        "point_name": _point_name(target.point),
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "point_name": target.point.name,
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
         "dim_description": dim_description,
         "guidance": guidance,
         "units": units,
@@ -109,8 +103,8 @@ def build_rater_extraction_prompt(
     `guidance` 同 select，无指引传空串。
     """
     context = {
-        "point_name": _point_name(target.point),
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "point_name": target.point.name,
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
         "dim_description": dim_description,
         "guidance": guidance,
         "units": _units_by_ids(target.package, selected_unit_ids),
@@ -125,8 +119,8 @@ def build_rater_scoring_prompt(
 ) -> str:
     """为 score 阶段构建 prompt：给模型 extract 阶段确认的证据单元全文 + 档位描述。"""
     context = {
-        "point_name": _point_name(target.point),
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "point_name": target.point.name,
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
         "units": _units_by_ids(target.package, evidence_unit_ids),
     }
     return render_prompt(template, context)
@@ -141,8 +135,8 @@ def build_adjudication_prompt(
 ) -> str:
     """为 adjudicate 阶段构建 prompt：Rater3 看双链证据、判档理由与完整原文（不含分数和置信度）。"""
     context = {
-        "point_name": _point_name(target.point),
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "point_name": target.point.name,
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
         "units": [
             {"id": unit.id, "type": unit.type, "markdown": unit.markdown}
             for unit in target.package.units
@@ -166,8 +160,8 @@ def build_feedback_prompt(
 ) -> str:
     """为 feedback 阶段构建 prompt：给模型最终分、定分理由、引用证据全文与档位描述。"""
     context = {
-        "point_name": _point_name(target.point),
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale_levels),
+        "point_name": target.point.name,
+        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
         "final_score": decision.final_score,
         "rationale": decision.rationale,
         "units": _units_by_ids(target.package, decision.unit_ids),

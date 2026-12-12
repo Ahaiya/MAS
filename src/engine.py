@@ -18,9 +18,9 @@ config 传下去，按每次调用的 metadata 记一条 StageTrace（stage/rate
 仲裁调用同样带着回调，「跑没跑 Rater3、在哪个观测点上跑的」逐条在案。
 
 失败隔离：一个观测点的双链评价（select→extract→score ×2）失败（LLM 报错/
-超时/越界证据）只把该观测点计入 run_trace 的 failed_codes，不参与 reconcile/
-feedback，也不中断其余观测点；二级指标内其余维度照常产出。全部观测点都失败
-时短路掉 reconcile/feedback，产出 primary_score=None 的空评价（失败原因仍逐条在
+超时/越界证据）只把该观测点计入 run_trace 的 failed_points，不参与 reconcile/
+feedback，也不中断其余观测点；二级指标内其余观测点照常产出。全部观测点都失败
+时短路掉 reconcile/feedback，产出 dim_score=None 的空评价（失败原因仍逐条在
 run_trace 里），同样不抛异常。
 """
 
@@ -47,18 +47,18 @@ from src.artifacts import (
 )
 from src.config.compiler import (
     PROMPT_STAGES,
-    list_task_dimension_ids,
     load_adjudication_policy,
-    load_dimension_rubric,
+    load_rubric,
     load_stage_prompt,
     load_task_guidance,
 )
-from src.contracts.configuration import AdjudicationPolicy, Guidance, RubricSnapshot
+from src.contracts.configuration import AdjudicationPolicy, Guidance
 from src.contracts.errors import ConfigCompileError, EngineConfigError
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
+from src.contracts.rubric import Dim, Rubric
 from src.contracts.scoring import RaterChainResult, ScoreSource
-from src.contracts.trace import FailedCode, RunTrace, StageTrace
+from src.contracts.trace import FailedPoint, RunTrace, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
     build_chat_models,
@@ -69,9 +69,6 @@ from src.fingerprints import rubric_fingerprint, score_fingerprint
 
 _REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
-
-
-# ── Engine ───────────────────────────────────────────────────────────────────
 
 
 class DimEvaluation(BaseModel):
@@ -93,7 +90,7 @@ class Engine:
         *,
         configs_ref: str,
         active_task_id: str,
-        configs_root: Path,
+        rubric: Rubric,
         policy: AdjudicationPolicy,
         guidance: Guidance,
         templates: dict[str, ChatPromptTemplate],
@@ -110,14 +107,13 @@ class Engine:
 
         self._configs_ref = configs_ref
         self._active_task_id = active_task_id
-        self._configs_root = Path(configs_root)
+        self._rubric = rubric
         self._policy = policy
         self._guidance = guidance
         self._templates = templates
         self._models = dict(models)
         self._output_dir = Path(output_dir)
         self._max_workers = max_workers
-        self._rubric_cache: dict[str, RubricSnapshot] = {}
 
         rater_templates = RaterTemplates(
             select=templates["select"],
@@ -140,25 +136,12 @@ class Engine:
         output_dir: Path | str = "artifacts",
         max_workers: int | None = None,
     ) -> Engine:
-        """按约定路径读配置：仲裁策略 + prompts + model_config，建出 Engine。
-
-        Args:
-            configs_root: 配置根目录（如 `configs`）。
-            task_id: 要评价的任务，对应 `{configs_root}/tasks/{task_id}/`。
-            model_config_path: 覆盖默认的 `{configs_root}/model_config.yaml`。
-            models: 测试注入用（如脚本化的 fake chat model）；提供时完全替代从
-                model_config 构建的真实模型，键为 "rater_1"/"rater_2"/
-                "rater_3"（可选）/"feedback"。
-            output_dir: 产物落盘根目录，默认 "artifacts"。
-            max_workers: 覆盖 runtime 段里的观测点级并发上限。外层自己做并发调度时
-                传 1，避免两层相乘让「同时几路 LLM 调用」失控。
-
-        Returns:
-            构造完成的 Engine。"""
+        """按约定路径读配置：量规 + 仲裁策略 + 指引 + prompts + model_config，建出 Engine。"""
         configs_root = Path(configs_root)
+        rubric = load_rubric(configs_root, task_id)
         policy = load_adjudication_policy(configs_root)
-        # 指引可缺省：没有 guidance.yaml 时是一份空快照，注入的就是空串。
-        guidance = load_task_guidance(configs_root, task_id)
+        # 指引可缺省：没有 guidance.yaml 时是一份空指引，注入的就是空串。
+        guidance = load_task_guidance(configs_root, task_id, rubric=rubric)
         templates = {name: load_stage_prompt(configs_root, name) for name in PROMPT_STAGES}
 
         resolved_model_config_path = (
@@ -178,7 +161,7 @@ class Engine:
         return cls(
             configs_ref=str(configs_root),
             active_task_id=task_id,
-            configs_root=configs_root,
+            rubric=rubric,
             policy=policy,
             guidance=guidance,
             templates=templates,
@@ -186,20 +169,6 @@ class Engine:
             output_dir=Path(output_dir),
             max_workers=effective_max_workers,
         )
-
-    # ── 内部：rubric 发现/加载 ───────────────────────────────────────────────
-
-    def _rubric_for(self, dim_id: str) -> RubricSnapshot:
-        if dim_id not in self._rubric_cache:
-            self._rubric_cache[dim_id] = load_dimension_rubric(
-                self._configs_root, self._active_task_id, dim_id
-            )
-        return self._rubric_cache[dim_id]
-
-    def _discover_dim_ids(self) -> list[str]:
-        return list_task_dimension_ids(self._configs_root, self._active_task_id)
-
-    # ── 内部：单个观测点的双链评价 ───────────────────────────────────────────
 
     def _run_point_chains(
         self,
@@ -215,91 +184,90 @@ class Engine:
 
     def _empty_evaluation(
         self,
-        dim_id: str,
-        rubric: RubricSnapshot,
+        dim: Dim,
         *,
         stage_traces: list[StageTrace],
-        failed_codes: list[FailedCode],
+        failed_points: list[FailedPoint],
         guidance_text: str,
     ) -> DimEvaluation:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
-        `primary_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
+        `dim_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
         两者对下游和教师是完全不同的意思，不能混。"""
         return DimEvaluation(
-            dim_id=dim_id,
-            feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
+            dim_id=dim.id,
+            feedback_report=FeedbackReport(dim_score=None, radar=[], points={}),
             rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
             run_trace=RunTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
                 configs_ref=self._configs_ref,
-                dim=dim_id,
+                dim_id=dim.id,
                 total_tokens=sum(t.tokens for t in stage_traces),
                 total_ms=sum(t.ms for t in stage_traces),
-                adjudicated_codes=[],
+                adjudicated_points=[],
                 stage_traces=stage_traces,
-                failed_codes=failed_codes,
+                failed_points=failed_points,
                 guidance=guidance_text,
-                guidance_fingerprint=self._guidance.fingerprint(dim_id),
+                guidance_fingerprint=self._guidance.fingerprint(dim.id),
                 # 没跑出分，但「这次是拿哪一版量规跑的」照记。
-                rubric_fingerprint=rubric_fingerprint(rubric),
+                rubric_fingerprint=rubric_fingerprint(dim, self._rubric.scale),
                 score_fingerprint="",
             ),
         )
 
-    # ── 内部：一个二级指标的完整评价 ─────────────────────────────────────────
-
     def _evaluate_one(self, package: DataPackage, dim_id: str) -> DimEvaluation:
-        rubric = self._rubric_for(dim_id)
+        dim = self._rubric.get_dim(dim_id)
+        if dim is None:
+            raise ConfigCompileError(
+                f"二级指标 '{dim_id}' 不在任务 '{self._active_task_id}' 的量规里，"
+                f"可选：{self._rubric.dim_ids()}"
+            )
         # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
-        guidance_text = self._guidance.for_dim(dim_id)
+        guidance_text = self._guidance.for_dim(dim.id)
+        scale = self._rubric.scale
 
         collector = CallTraceCollector()
         run_config = RunnableConfig(callbacks=[collector])
 
-        point_ids = [str(d["code"]) for d in rubric.dimensions]
-        for point_id in point_ids:
-            if rubric.get_dimension(point_id) is None:
-                raise ConfigCompileError(f"观测点 '{point_id}' 不在二级指标 '{dim_id}' 的量规里")
-
         # 观测点级并发：每个观测点的双链评价（select→extract→score ×2）
         # 是一整个 IO 密集单元，互相独立、互不共享状态，天然适合
         # ThreadPoolExecutor（GIL 不碍事）。失败隔离落在这一层——一个观测点
-        # 抛错（LLM 报错/超时/越界证据）只把它计入 failed_codes，其余
+        # 抛错（LLM 报错/超时/越界证据）只把它计入 failed_points，其余
         # 观测点不受影响照常产出；不在这里重试或降级。
         chains_a: list[RaterChainResult] = []
         chains_b: list[RaterChainResult] = []
-        failed_codes: list[FailedCode] = []
+        failed_points: list[FailedPoint] = []
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             future_to_point = {
                 executor.submit(
                     self._run_point_chains,
                     RaterInput(
                         package=package,
-                        point_id=point_id,
-                        rubric=rubric,
+                        point_id=point.id,
+                        dim=dim,
+                        scale=scale,
                         guidance=guidance_text,
                     ),
                     config=run_config,
-                ): point_id
-                for point_id in point_ids
+                ): point.id
+                for point in dim.points
             }
             for future in as_completed(future_to_point):
                 point_id = future_to_point[future]
                 try:
                     chain_a, chain_b = future.result()
                 except Exception as exc:
-                    failed_codes.append(FailedCode(code=point_id, error=str(exc)))
+                    # 失败隔离边界：单观测点异常不中断同 dim 内其他观测点
+                    failed_points.append(FailedPoint(point_id=point_id, error=str(exc)))
                     continue
                 chains_a.append(chain_a)
                 chains_b.append(chain_b)
 
         if not chains_a:
             return self._empty_evaluation(
-                dim_id,
-                rubric,
+                dim,
                 stage_traces=collector.stage_traces(),
-                failed_codes=failed_codes,
+                failed_points=failed_points,
                 guidance_text=guidance_text,
             )
 
@@ -318,7 +286,8 @@ class Engine:
                 package=package,
                 chains_a=chains_a,
                 chains_b=chains_b,
-                rubric=rubric,
+                dim=dim,
+                scale=scale,
                 policy=self._policy,
             ),
             adjudicator_runtime=adjudicator_runtime,
@@ -326,7 +295,7 @@ class Engine:
         )
 
         feedback_report = feedback.build_feedback_report(
-            FeedbackInput(package=package, decisions=decisions, rubric=rubric),
+            FeedbackInput(package=package, decisions=decisions, dim=dim, scale=scale),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
@@ -335,32 +304,30 @@ class Engine:
 
         rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
 
-        adjudicated_codes = [d.code for d in decisions if d.source == ScoreSource.ADJUDICATED]
+        adjudicated_points = [d.point_id for d in decisions if d.source == ScoreSource.ADJUDICATED]
         run_trace = RunTrace(
             run_id=f"run-{uuid.uuid4().hex[:12]}",
             configs_ref=self._configs_ref,
-            dim=dim_id,
+            dim_id=dim.id,
             total_tokens=sum(t.tokens for t in stage_traces),
             total_ms=sum(t.ms for t in stage_traces),
-            adjudicated_codes=adjudicated_codes,
+            adjudicated_points=adjudicated_points,
             stage_traces=stage_traces,
-            failed_codes=failed_codes,
+            failed_points=failed_points,
             guidance=guidance_text,
-            guidance_fingerprint=self._guidance.fingerprint(dim_id),
-            rubric_fingerprint=rubric_fingerprint(rubric),
+            guidance_fingerprint=self._guidance.fingerprint(dim.id),
+            rubric_fingerprint=rubric_fingerprint(dim, scale),
             score_fingerprint=score_fingerprint(
-                {d.code: (d.final_score, d.source.value) for d in decisions}
+                {d.point_id: (d.final_score, d.source.value) for d in decisions}
             ),
         )
 
         return DimEvaluation(
-            dim_id=dim_id,
+            dim_id=dim.id,
             feedback_report=feedback_report,
             rater_chains_report=rater_chains_report,
             run_trace=run_trace,
         )
-
-    # ── Facade ─────────────────────────────────────────────────────────────────
 
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         """执行 rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback；
@@ -368,16 +335,11 @@ class Engine:
 
         Args:
             package: DataPackage（由外部产生）。
-            dim: 指定单个二级指标；缺省评当前任务下全部二级指标。
-
-        写盘：feedback.json/rater_chains.json/run_trace.json 到每个评价过的
-        dim 层。package.json **不**在这里另存一份——它是输入，住在
-        `packages/{task}/{submission}/`，同一份包评多次会存出多份
-        一模一样的副本。
+            dim: 指定单个二级指标（原文 id，区分大小写）；缺省评当前任务下全部二级指标。
 
         Returns:
             {dim_id: DimEvaluation}，每个被评价的二级指标一条。"""
-        dim_ids = [dim] if dim is not None else self._discover_dim_ids()
+        dim_ids = [dim] if dim is not None else self._rubric.dim_ids()
         task = self._active_task_id
         # package_id 是 "{task}/{submission}"，产物目录只用后半段。
         submission = package.package_id.split("/")[-1]

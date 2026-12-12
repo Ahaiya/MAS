@@ -12,13 +12,15 @@ from pydantic import BaseModel, ConfigDict
 
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 
+ARTIFACT_SCHEMA_VERSION = 2
+
 
 class RadarPoint(BaseModel):
     """雷达图上的一个观测点。"""
 
     model_config = ConfigDict(frozen=True)
 
-    code: str
+    point_id: str
     score: int
 
 
@@ -29,6 +31,7 @@ class PointFeedback(BaseModel):
 
     final_score: int
     source: ScoreSource
+    implicit: bool = False
     unit_ids: list[int]
     feedback: str
 
@@ -36,14 +39,15 @@ class PointFeedback(BaseModel):
 class FeedbackReport(BaseModel):
     """feedback.json 的内容。
 
-    `primary_score` 为 None 表示该二级指标下全部观测点都失败、没评出分——
+    `dim_score` 为 None 表示该二级指标下全部观测点都失败、没评出分——
     与「评了、得零分」是两回事。"""
 
     model_config = ConfigDict(frozen=True)
 
-    primary_score: float | None
+    schema_version: int = ARTIFACT_SCHEMA_VERSION
+    dim_score: float | None
     radar: list[RadarPoint]
-    dimensions: dict[str, PointFeedback]
+    points: dict[str, PointFeedback]
 
 
 class RaterChainsReport(BaseModel):
@@ -54,5 +58,6 @@ class RaterChainsReport(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    schema_version: int = ARTIFACT_SCHEMA_VERSION
     chains: list[RaterChainResult]
     final_decisions: list[FinalDecision]

@@ -22,9 +22,9 @@ from src.contracts.trace import StageTrace
 _STAGE_ORDER = {"select": 0, "extract": 1, "score": 2, "adjudicate": 3, "feedback": 4}
 
 
-def call_metadata(*, stage: str, code: str, rater: str | None = None) -> dict[str, str]:
+def call_metadata(*, stage: str, point_id: str, rater: str | None = None) -> dict[str, str]:
     """组装一次调用的追踪 metadata。"""
-    metadata = {"stage": stage, "code": code}
+    metadata = {"stage": stage, "point_id": point_id}
     if rater is not None:
         metadata["rater"] = rater
     return metadata
@@ -80,7 +80,7 @@ class CallTraceCollector(BaseCallbackHandler):
         trace = StageTrace(
             stage=str(metadata.get("stage") or "unknown"),
             rater=_optional_str(metadata.get("rater")),
-            code=_optional_str(metadata.get("code")),
+            point_id=_optional_str(metadata.get("point_id")),
             llm_calls=1,
             tokens=tokens,
             ms=(time.perf_counter() - started) * 1000,
@@ -93,5 +93,6 @@ class CallTraceCollector(BaseCallbackHandler):
         with self._lock:
             traces = list(self._traces)
         return sorted(
-            traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or "")
+            traces,
+            key=lambda t: (t.point_id or "", _STAGE_ORDER.get(t.stage, 99), t.rater or ""),
         )

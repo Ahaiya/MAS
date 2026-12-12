@@ -27,7 +27,7 @@ from src.contracts.errors import (
 from src.contracts.package import DataPackage, Unit
 from src.contracts.reports import FeedbackReport, PointFeedback, RaterChainsReport
 from src.contracts.scoring import ScoreSource
-from src.contracts.trace import FailedCode, RunTrace
+from src.contracts.trace import FailedPoint, RunTrace
 from src.engine import DimEvaluation
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -36,24 +36,34 @@ runner = CliRunner()
 
 _PROMPT_NAMES = [f"{stage}.yaml" for stage in cli.PROMPT_STAGES]
 
-_DIM_YAML = """
-dim_id: "{dim_id}"
-dim_name: "test {dim_id}"
-indicator_description: "desc"
+_RUBRIC_YAML = """
+id: "test-rubric"
+name: "测试量规"
 scale:
   min: 1
   max: 5
-  levels: {{1: 待改进, 2: 合格, 3: 良好, 4: 优秀, 5: 卓越}}
-dimensions:
-  - code: "{code}"
-    name: "sub {code}"
-    weight: 1.0
-    anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}
+  levels: {1: 待改进, 2: 合格, 3: 良好, 4: 优秀, 5: 卓越}
+domains:
+  - id: "D"
+    name: "测试域"
+    dims:
+      - id: "D1"
+        name: "测试 D1"
+        description: "desc"
+        points:
+          - id: "D1-1"
+            name: "sub D1-1"
+            weight: 1.0
+            descriptors: {1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}
+      - id: "D2"
+        name: "测试 D2"
+        description: "desc"
+        descriptors: {1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}
 """
 
 _ADJUDICATION_YAML = """
 score_gap_threshold: 1
-drift_min_dimensions: 2
+drift_min_points: 2
 """
 
 
@@ -69,22 +79,16 @@ runtime:
 
 @pytest.fixture
 def configs_root(tmp_path: Path) -> Path:
-    """最小 configs 树：一个任务 testtask，两个二级指标 d1/d2，复用仓库真实的
-    prompt yaml；路径全部按约定固定，没有 bundle 文件。"""
+    """最小 configs 树：一个任务 testtask，两个二级指标 D1/D2（含显式与隐含观测点）。"""
     root = tmp_path / "configs"
-    (root / "tasks" / "testtask" / "dimension").mkdir(parents=True)
+    task_dir = root / "tasks" / "testtask"
+    task_dir.mkdir(parents=True)
     (root / "prompts").mkdir(parents=True)
 
     for name in _PROMPT_NAMES:
         shutil.copy(_PROJECT_ROOT / "configs" / "prompts" / name, root / "prompts" / name)
     (root / "adjudication.yaml").write_text(_ADJUDICATION_YAML, encoding="utf-8")
-
-    dim_dir = root / "tasks" / "testtask" / "dimension"
-    for dim_id, code in (("d1", "D1-1"), ("d2", "D2-1")):
-        (dim_dir / f"{dim_id}_rubric.yaml").write_text(
-            _DIM_YAML.format(dim_id=dim_id, code=code), encoding="utf-8"
-        )
-
+    (task_dir / "rubric.yaml").write_text(_RUBRIC_YAML, encoding="utf-8")
     (root / "model_config.yaml").write_text(_MODEL_CONFIG_OK, encoding="utf-8")
     return root
 
@@ -144,20 +148,20 @@ class _RecordingEngine:
 
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         self.evaluate_calls.append((package, dim))
-        return {"d1": _evaluation("d1")}
+        return {"D1": _evaluation("D1")}
 
 
 def _evaluation(
     dim_id: str,
     *,
-    failed_codes: list[FailedCode] | None = None,
+    failed_points: list[FailedPoint] | None = None,
 ) -> DimEvaluation:
     return DimEvaluation(
         dim_id=dim_id,
         feedback_report=FeedbackReport(
-            primary_score=3.5,
+            dim_score=3.5,
             radar=[],
-            dimensions={
+            points={
                 f"{dim_id}_1": PointFeedback(
                     final_score=3,
                     source=ScoreSource.CONSENSUS,
@@ -176,12 +180,12 @@ def _evaluation(
         run_trace=RunTrace(
             run_id="run-1",
             configs_ref="configs",
-            dim=dim_id,
+            dim_id=dim_id,
             total_tokens=1234,
             total_ms=5678.0,
-            adjudicated_codes=[f"{dim_id}_2"],
+            adjudicated_points=[f"{dim_id}_2"],
             stage_traces=[],
-            failed_codes=failed_codes or [],
+            failed_points=failed_points or [],
         ),
     )
 
@@ -190,17 +194,17 @@ def _evaluation_all_failed(dim_id: str) -> DimEvaluation:
     """二级指标下全部观测点都失败时 engine 产出的空评价。"""
     return DimEvaluation(
         dim_id=dim_id,
-        feedback_report=FeedbackReport(primary_score=None, radar=[], dimensions={}),
+        feedback_report=FeedbackReport(dim_score=None, radar=[], points={}),
         rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
         run_trace=RunTrace(
             run_id="run-2",
             configs_ref="configs",
-            dim=dim_id,
+            dim_id=dim_id,
             total_tokens=0,
             total_ms=0.0,
-            adjudicated_codes=[],
+            adjudicated_points=[],
             stage_traces=[],
-            failed_codes=[FailedCode(code=f"{dim_id}_1", error="401 unauthorized")],
+            failed_points=[FailedPoint(point_id=f"{dim_id}_1", error="401 unauthorized")],
         ),
     )
 
@@ -223,13 +227,13 @@ def test_eval_reads_back_parsed_package(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """eval 不再吃文件路径：按约定去 packages/{task}/{submission}/package.json 找包。"""
-    result = _run_eval(packages_root, configs_root, "--dim", "d1")
+    result = _run_eval(packages_root, configs_root, "--dim", "D1")
 
     assert result.exit_code == 0, result.output
     package, dim = recorded["engine"].evaluate_calls[0]
     assert package.package_id == "testtask/student1"
     assert [u.markdown for u in package.units] == ["# 标题", "这是第一句。"]
-    assert dim == "d1"
+    assert dim == "D1"
 
 
 def test_eval_without_dim_evaluates_all_dims(
@@ -395,13 +399,13 @@ def test_render_summary_shows_scores_sources_and_totals() -> None:
     assert "1234" in text
 
 
-def test_render_summary_surfaces_failed_dimensions() -> None:
+def test_render_summary_surfaces_failed_points() -> None:
     """失败隔离下被跳过的观测点必须打印出来，否则用户以为评了全部维度。"""
-    evaluation = _evaluation("d1", failed_codes=[FailedCode(code="d1_3", error="boom")])
+    evaluation = _evaluation("D1", failed_points=[FailedPoint(point_id="D1_3", error="boom")])
 
-    text = cli._render_summary({"d1": evaluation})
+    text = cli._render_summary({"D1": evaluation})
 
-    assert "d1_3" in text
+    assert "D1_3" in text
     assert "boom" in text
 
 
@@ -413,8 +417,9 @@ def test_config_validate_passes_on_valid_configs(configs_root: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "testtask" in result.output
-    assert "d1" in result.output
-    assert "d2" in result.output
+    assert "D1" in result.output
+    assert "D2" in result.output
+    assert "隐含观测点" in result.output
     assert "PASS: 配置校验通过。" in result.output
 
 
@@ -444,9 +449,8 @@ def test_config_validate_fails_when_prompt_reference_is_broken(configs_root: Pat
     assert "select.yaml" in result.output
 
 
-def test_config_validate_fails_when_task_has_no_rubrics(configs_root: Path) -> None:
-    for path in (configs_root / "tasks" / "testtask" / "dimension").glob("*_rubric.yaml"):
-        path.unlink()
+def test_config_validate_fails_when_task_has_no_rubric(configs_root: Path) -> None:
+    (configs_root / "tasks" / "testtask" / "rubric.yaml").unlink()
 
     result = _run_validate(configs_root)
 
@@ -560,7 +564,7 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
         models=scripted_models(_respond, log),
         output_dir=output_dir,
     )
-    engine.evaluate(package, dim="d1")
+    engine.evaluate(package, dim="D1")
 
     for stage in ("select", "extract", "score"):
         result = runner.invoke(
@@ -572,7 +576,7 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
                 "--submission",
                 "student1",
                 "--dim",
-                "d1",
+                "D1",
                 "--stage",
                 stage,
                 "--configs",
@@ -584,5 +588,5 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
             ],
         )
         assert result.exit_code == 0, result.output
-        sent = log.prompts(stage=stage, code="D1-1", rater="rater_1")[0]
+        sent = log.prompts(stage=stage, point_id="D1-1", rater="rater_1")[0]
         assert sent in result.output

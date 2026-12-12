@@ -9,7 +9,6 @@ Name: 关键变量的识别
 
 
 
-
 ## Teacher Guidance
 本轮实验是单摆测重力加速度。
 

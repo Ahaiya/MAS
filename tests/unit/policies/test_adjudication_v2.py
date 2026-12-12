@@ -5,10 +5,10 @@ from src.policies.adjudication import needs_adjudication
 _SCALE_REF = "ordinal_1_5"
 
 
-def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
+def _chain(rater_id: str, point_id: str, score_val: int) -> RaterChainResult:
     return RaterChainResult(
         rater_id=rater_id,
-        code=code,
+        point_id=point_id,
         selected_unit_ids=[0],
         evidence_unit_ids=[0],
         score=PointScore(
@@ -20,10 +20,10 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
     )
 
 
-def _policy(score_gap_threshold: int = 1, drift_min_dimensions: int = 2) -> AdjudicationPolicy:
+def _policy(score_gap_threshold: int = 1, drift_min_points: int = 2) -> AdjudicationPolicy:
     return AdjudicationPolicy(
         score_gap_threshold=score_gap_threshold,
-        drift_min_dimensions=drift_min_dimensions,
+        drift_min_points=drift_min_points,
     )
 
 
@@ -92,14 +92,14 @@ def test_drift_min_dimensions_zero_never_triggers() -> None:
     chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 3)]
     chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
 
-    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_dimensions=0)) == set()
+    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_points=0)) == set()
 
 
 def test_drift_min_dimensions_negative_never_triggers() -> None:
     chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 3)]
     chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
 
-    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_dimensions=-1)) == set()
+    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_points=-1)) == set()
 
 
 def test_gap_and_drift_results_are_unioned() -> None:

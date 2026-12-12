@@ -11,9 +11,9 @@ from src.policies.aggregation import aggregate_final_decisions, aggregate_scores
 _WEIGHTS = {"A1-1": 0.6, "A1-2": 0.4}
 
 
-def _decision(code: str, score: int) -> FinalDecision:
+def _decision(point_id: str, score: int) -> FinalDecision:
     return FinalDecision(
-        code=code,
+        point_id=point_id,
         final_score=score,
         source=ScoreSource.CONSENSUS,
         unit_ids=[0],

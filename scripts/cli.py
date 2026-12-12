@@ -2,13 +2,13 @@
 """MAS 命令行入口——单文件 CLI
 
 用法：
-  python scripts/cli.py eval --task experiment --submission 2025213223 --dim a4
+  python scripts/cli.py eval --task experiment --submission 2025213223 --dim A1
                                                                  # 评单个二级指标
   python scripts/cli.py eval --task experiment --submission 2025213223
                                                                  # 评该任务下全部二级指标
   python scripts/cli.py config validate --task experiment
                                                                  # 校验配置能否加载
-  python scripts/cli.py prompt --task experiment --submission 2025213223 --dim d1
+  python scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1
                                                                  # 回看那次运行发给模型的 prompt
 
 """
@@ -38,15 +38,15 @@ from src.agents.rater import RaterInput, RaterTemplates, render_rater_prompts
 from src.artifacts import dim_dir
 from src.config.compiler import (
     PROMPT_STAGES,
-    list_task_dimension_ids,
     load_adjudication_policy,
-    load_dimension_rubric,
+    load_rubric,
     load_stage_prompt,
+    load_task_guidance,
 )
-from src.contracts.configuration import RubricSnapshot
-from src.contracts.errors import ConfigCompileError, MasError
+from src.contracts.errors import MasError
 from src.contracts.package import DataPackage
 from src.contracts.reports import RaterChainsReport
+from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.engine import DimEvaluation, Engine
 from src.engine_config import load_model_config
@@ -70,11 +70,11 @@ def _exit_with_error(message: str) -> typer.Exit:
 
 
 def _available_tasks(configs_root: Path) -> list[str]:
-    """列出 `{configs_root}/tasks/` 下的任务 id（有 dimension 子目录的才算）。"""
+    """列出 `{configs_root}/tasks/` 下的任务 id（含 rubric.yaml 的目录才算）。"""
     tasks_dir = configs_root / "tasks"
     if not tasks_dir.is_dir():
         return []
-    return sorted(p.name for p in tasks_dir.iterdir() if (p / "dimension").is_dir())
+    return sorted(p.name for p in tasks_dir.iterdir() if (p / "rubric.yaml").is_file())
 
 
 def _require_task(configs_root: Path, task: str | None) -> str:
@@ -98,7 +98,7 @@ def _require_task(configs_root: Path, task: str | None) -> str:
 def _render_summary(results: dict[str, DimEvaluation]) -> str:
     """把 evaluate() 的返回渲染成给人看的摘要。
 
-    失败隔离 下被跳过的观测点必须一并打印——否则用户会以为所有观测点都评过，
+    失败隔离下被跳过的观测点必须一并打印——否则用户会以为所有观测点都评过，
     而实际上 feedback.json 里少了几个观测点。"""
     lines: list[str] = []
     for dim_id in sorted(results):
@@ -106,15 +106,15 @@ def _render_summary(results: dict[str, DimEvaluation]) -> str:
         report = evaluation.feedback_report
         trace = evaluation.run_trace
 
-        # primary_score 为 None = 该二级指标下全部观测点都失败，没评出分；
+        # dim_score 为 None = 该二级指标下全部观测点都失败，没评出分；
         # 与"评了、得低分"是两回事，不能印成 0.00。
-        primary_score = report.primary_score
-        headline = "全部观测点评价失败" if primary_score is None else f"{primary_score:.2f}"
+        dim_score = report.dim_score
+        headline = "全部观测点评价失败" if dim_score is None else f"{dim_score:.2f}"
         lines.append(f"[{dim_id}] 二级指标分：{headline}")
-        for code, entry in sorted(report.dimensions.items()):
-            lines.append(f"  {code}: {entry.final_score}  ({entry.source})")
-        for failed in trace.failed_codes:
-            lines.append(f"  {failed.code}: 评价失败 — {failed.error}")
+        for point_id, entry in sorted(report.points.items()):
+            lines.append(f"  {point_id}: {entry.final_score}  ({entry.source})")
+        for failed in trace.failed_points:
+            lines.append(f"  {failed.point_id}: 评价失败 — {failed.error}")
         lines.append(f"  tokens={trace.total_tokens}  耗时={trace.total_ms / 1000:.1f}s")
     return "\n".join(lines)
 
@@ -148,7 +148,7 @@ def eval_command(
     ] = _DEFAULT_CONFIGS_ROOT,
     dim: Annotated[
         str | None,
-        typer.Option("--dim", help="二级指标（如 a4）；缺省评该任务下全部二级指标。"),
+        typer.Option("--dim", help="二级指标原文 id（如 A1）；缺省评该任务下全部二级指标。"),
     ] = None,
     packages: Annotated[
         Path,
@@ -175,7 +175,7 @@ def eval_command(
     typer.echo(f"产物已写入：{output_dir}")
 
     # 一个分都没评出来时退非零：脚本/CI 才能发现这次"跑完了"其实什么都没产出。
-    if all(not r.feedback_report.dimensions for r in results.values()):
+    if all(not r.feedback_report.points for r in results.values()):
         raise _exit_with_error("本次评价没有产出任何观测点分数——见上方各观测点失败原因。")
 
 
@@ -186,30 +186,34 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     """按约定路径走一遍全部配置，返回给人看的 OK 行；任何一处解析不了就抛错。
 
     刻意不建 provider：配置是否自洽与密钥是否就位是两件事，`config validate` 只答
-    前一件（含 model_config 的结构），因此没有 .env 也能在 CI 里跑。路径解析与
-    仲裁策略加载都与 Engine 共用同一批函数，避免"校验通过但引擎跑不起来"。"""
+    前一件（含 model_config 的结构），因此没有 .env 也能在 CI 里跑。"""
     lines = [f"OK  task           : {task_id}"]
 
     policy = load_adjudication_policy(configs_root)
     lines.append(
         f"OK  adjudication   : score_gap>{policy.score_gap_threshold} "
-        f"drift>={policy.drift_min_dimensions}"
+        f"drift>={policy.drift_min_points}"
     )
     for stage in PROMPT_STAGES:
         load_stage_prompt(configs_root, stage)  # 顺带校验 prompt yaml 的结构
         lines.append(f"OK  prompt         : {stage}")
 
-    dim_ids = list_task_dimension_ids(configs_root, task_id)
-    if not dim_ids:
-        raise ConfigCompileError(f"任务 '{task_id}' 下没有任何 *_rubric.yaml——无可评的二级指标。")
-    for dim_id in dim_ids:
-        rubric = load_dimension_rubric(configs_root, task_id, dim_id)
-        codes = [str(d["code"]) for d in rubric.dimensions]
-        lines.append(f"OK  二级指标       : {dim_id}（{len(codes)} 个观测点：{', '.join(codes)}）")
+    rubric = load_rubric(configs_root, task_id)
+    load_task_guidance(configs_root, task_id, rubric=rubric)
+    lines.append(
+        f"OK  rubric         : {rubric.id}（{rubric.name}，"
+        f"量表 {rubric.scale.min}–{rubric.scale.max}）"
+    )
+    for domain in rubric.domains:
+        lines.append(f"    {domain.id}  {domain.name}")
+        for dim in domain.dims:
+            if len(dim.points) == 1 and dim.points[0].implicit:
+                summary = "直接评分（隐含观测点）"
+            else:
+                ids = ", ".join(p.id for p in dim.points)
+                summary = f"{len(dim.points)} 个观测点：{ids}"
+            lines.append(f"      ├─ {dim.id}  {dim.name}（{summary}）")
 
-    # model_config 是模型/参数的唯一来源且必填项不少，一并校验结构——否则漏填
-    # model 要等到真跑评价、建 provider 时才炸。只看字段在不在，不读密钥、不建
-    # provider，因此 CI 里没有 .env 也能跑。
     model_config = load_model_config(configs_root / "model_config.yaml")
     for name, entry in sorted(model_config.providers.items()):
         lines.append(
@@ -236,7 +240,7 @@ def config_validate(
         typer.Option("--configs", help="配置根目录。"),
     ] = _DEFAULT_CONFIGS_ROOT,
 ) -> None:
-    """校验配置：仲裁策略 / 提示词 / 任务下各二级指标量规 / model_config 都能加载。"""
+    """校验配置：仲裁策略 / 提示词 / 量规与指引 / model_config 都能加载。"""
     task_id = _require_task(configs, task)
 
     try:
@@ -260,23 +264,24 @@ def _read_json(path: Path) -> dict[str, Any]:
 
 def _render_stage_prompts(
     package: DataPackage,
-    rubric: RubricSnapshot,
-    point: dict[str, Any],
+    dim: Dim,
+    point: Point,
     *,
+    scale: Scale,
     templates: dict[str, ChatPromptTemplate],
     chains: list[RaterChainResult],
     decision: FinalDecision,
     guidance: str,
 ) -> dict[str, str]:
-    """按流水线顺序渲染五个阶段的 prompt，复用评委链与各阶段同一套构造逻辑。
-
-    chains[0] 决定 extract/score 看到的单元（该 Rater 上一步真实选出的编号）；
-    仲裁看两条链，反馈看最终决策——全部来自 rater_chains.json，无一处代填。
-    guidance 同理取自 run_trace.json 里记下的**当时那一版全文**，而不是现在的
-    guidance.yaml——教师改过指引之后，后者已经不是当时发出去的文本了。"""
-    point_id = str(point["code"])
+    """按流水线顺序渲染五个阶段的 prompt，复用评委链与各阶段同一套构造逻辑。"""
     rater_prompts = render_rater_prompts(
-        RaterInput(package=package, point_id=point_id, rubric=rubric, guidance=guidance),
+        RaterInput(
+            package=package,
+            point_id=point.id,
+            dim=dim,
+            scale=scale,
+            guidance=guidance,
+        ),
         RaterTemplates(
             select=templates["select"],
             extraction=templates["extraction"],
@@ -284,7 +289,7 @@ def _render_stage_prompts(
         ),
         chains[0],
     )
-    target = PromptTarget(package=package, point=point, scale_levels=rubric.scale_levels)
+    target = PromptTarget(package=package, point=point, scale=scale)
     return {
         **rater_prompts,
         "adjudicate": build_adjudication_prompt(
@@ -296,7 +301,7 @@ def _render_stage_prompts(
 
 @app.command("prompt")
 def prompt_command(
-    dim: Annotated[str, typer.Option("--dim", help="二级指标（如 d1）。")],
+    dim: Annotated[str, typer.Option("--dim", help="二级指标原文 id（如 D1）。")],
     task: Annotated[
         str | None,
         typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
@@ -305,9 +310,9 @@ def prompt_command(
         str | None,
         typer.Option("--submission", help="提交标识（学号），如 2025213223。"),
     ] = None,
-    code: Annotated[
+    point: Annotated[
         str | None,
-        typer.Option("--code", help="观测点 code（如 D1-1）；缺省取该二级指标下第一个。"),
+        typer.Option("--point", help="观测点 id（如 D1-1）；缺省取该二级指标下第一个。"),
     ] = None,
     stage: Annotated[
         str | None,
@@ -330,48 +335,51 @@ def prompt_command(
         typer.Option("--output-dir", help="产物根目录，从这里读回这次运行的真实数据。"),
     ] = _DEFAULT_OUTPUT_DIR,
 ) -> None:
-    """打印某次真实运行里各阶段进模型的 prompt 全文——不调 LLM，也不代填任何输入。
-
-    单元全文读 package.json，选段/证据编号与双链读 rater_chains.json，最终分读
-    final_decisions——都是那次运行模型真实产出的值，因此渲染出来的就是当时发出去
-    的文本。前提是这份提交 + 二级指标已经 eval 过一次。"""
+    """打印某次真实运行里各阶段进模型的 prompt 全文——不调 LLM，也不代填任何输入。"""
     task_id = _require_task(configs, task)
     if not submission:
         raise _exit_with_error("必须用 --submission 指定看的是哪份提交。")
     try:
-        rubric = load_dimension_rubric(configs, task_id, dim)
+        rubric = load_rubric(configs, task_id)
         templates = {s: load_stage_prompt(configs, s) for s in PROMPT_STAGES}
     except MasError as exc:
         raise _exit_with_error(f"[{exc.code}] {exc}") from exc
 
+    dim_obj = rubric.get_dim(dim)
+    if dim_obj is None:
+        raise _exit_with_error(
+            f"二级指标 '{dim}' 不在任务 '{task_id}' 的量规里。可选：{'、'.join(rubric.dim_ids())}"
+        )
+
     package = _load_package(packages, task_id, submission)
     rater_chains = RaterChainsReport.model_validate(
-        _read_json(dim_dir(output_dir, task_id, submission, dim) / "rater_chains.json")
+        _read_json(dim_dir(output_dir, task_id, submission, dim_obj.id) / "rater_chains.json")
     )
 
-    target_code = code or str(rubric.dimensions[0]["code"])
-    dimension = rubric.get_dimension(target_code)
-    if dimension is None:
-        available = "、".join(str(d["code"]) for d in rubric.dimensions)
-        raise _exit_with_error(f"观测点 '{target_code}' 不在 {dim} 的量规里。可选：{available}")
+    target_point_id = point or dim_obj.points[0].id
+    point_obj = dim_obj.get_point(target_point_id)
+    if point_obj is None:
+        available = "、".join(p.id for p in dim_obj.points)
+        raise _exit_with_error(
+            f"观测点 '{target_point_id}' 不在 {dim_obj.id} 的量规里。可选：{available}"
+        )
 
-    chains = [c for c in rater_chains.chains if c.code == target_code]
+    chains = [c for c in rater_chains.chains if c.point_id == target_point_id]
     if not chains:
         raise _exit_with_error(
-            f"rater_chains.json 里没有观测点 '{target_code}' 的链——它这次评价失败了？"
+            f"rater_chains.json 里没有观测点 '{target_point_id}' 的链——它这次评价失败了？"
         )
-    # 指定的 rater 排到首位：extract/score 看的是这条链上一步的真实输出。
     chains.sort(key=lambda c: c.rater_id != rater)
-    decisions = [d for d in rater_chains.final_decisions if d.code == target_code]
+    decisions = [d for d in rater_chains.final_decisions if d.point_id == target_point_id]
     if not decisions:
-        raise _exit_with_error(f"rater_chains.json 里没有观测点 '{target_code}' 的最终决策。")
+        raise _exit_with_error(f"rater_chains.json 里没有观测点 '{target_point_id}' 的最终决策。")
 
-    # 老产物没有这个字段——那时还没有指引这回事，空串就是当时的实情。
-    run_trace = _read_json(dim_dir(output_dir, task_id, submission, dim) / "run_trace.json")
+    run_trace = _read_json(dim_dir(output_dir, task_id, submission, dim_obj.id) / "run_trace.json")
     prompts = _render_stage_prompts(
         package,
-        rubric,
-        dimension,
+        dim_obj,
+        point_obj,
+        scale=rubric.scale,
         templates=templates,
         chains=chains,
         decision=decisions[0],
@@ -385,7 +393,7 @@ def prompt_command(
     for name, text in prompts.items():
         typer.echo("=" * 78)
         typer.echo(
-            f"  {task_id} / {submission} / {dim} / {target_code} / stage={name}"
+            f"  {task_id} / {submission} / {dim_obj.id} / {target_point_id} / stage={name}"
             f"  （{len(text)} 字符，{chains[0].rater_id} 链）"
         )
         typer.echo("=" * 78)
