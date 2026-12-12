@@ -1,5 +1,5 @@
-id: engineering-competency
-name: 复杂工程问题解决能力评价指标
+id: experiment
+name: 物理实验评价量规
 scale:
   min: 1
   max: 4

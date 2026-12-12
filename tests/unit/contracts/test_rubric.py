@@ -298,7 +298,8 @@ def test_load_rubric_reads_yaml_and_formats_chinese_errors(tmp_path: Path) -> No
 def test_shipped_experiment_rubric_loads_cleanly() -> None:
     rubric = load_rubric("configs", "experiment")
 
-    assert rubric.id == "engineering-competency"
+    assert rubric.id == "experiment"
+    assert rubric.name == "物理实验评价量规"
     assert [d.id for d in rubric.domains] == ["A", "B", "C", "D", "F"]
     assert rubric.dim_ids() == ["A1", "A3", "B1", "C3", "D1", "D3", "F2"]
     assert sum(len(d.points) for d in rubric.all_dims()) == 22
