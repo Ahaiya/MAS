@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from src.config.errors import ConfigCompileError, format_validation_error
 from src.config.rubric_validation import validate_rubric
 from src.contracts.configuration import AdjudicationPolicy, Guidance, RubricSnapshot
+from src.contracts.rubric import Rubric
 from src.providers.prompt_loader import load_prompt
 
 # 提示词阶段名 = 文件名（`{configs_root}/prompts/{stage}.yaml`）。
@@ -131,6 +132,19 @@ def load_task_guidance(configs_root: Path | str, task_id: str) -> Guidance:
         )
 
     return guidance
+
+
+def load_rubric(configs_root: Path | str, task_id: str) -> Rubric:
+    """读 `{configs_root}/tasks/{task_id}/rubric.yaml` 构建 `Rubric`。"""
+    path = Path(configs_root) / "tasks" / task_id / "rubric.yaml"
+    if not path.exists():
+        raise ConfigCompileError(f"量规文件不存在：{path}")
+    raw = _read_yaml(path)
+    data = {} if raw is None else raw
+    try:
+        return Rubric.model_validate(data)
+    except ValidationError as exc:
+        raise ConfigCompileError(format_validation_error(str(path), exc)) from exc
 
 
 def load_dimension_rubric(configs_root: Path | str, task_id: str, dim_id: str) -> RubricSnapshot:

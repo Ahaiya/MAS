@@ -29,10 +29,14 @@ def _reason(error: Any) -> str:
         "dict_type": "应是一组键值对",
         "model_type": "应是一组键值对",
         "model_attributes_type": "应是一组键值对",
+        "list_type": "必须是列表",
+        "too_short": "不能为空",
         "string_type": "必须是字符串",
     }
     if kind in reasons:
         return reasons[kind]
+    if kind == "value_error" and "error" in ctx:
+        return str(ctx["error"])
     if kind == "greater_than_equal":
         return f"必须 >= {ctx.get('ge')}"
     if kind == "greater_than":
