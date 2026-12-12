@@ -1,0 +1,204 @@
+{
+  "chains": [
+    {
+      "rater_id": "rater_1",
+      "code": "D1-1",
+      "selected_unit_ids": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "evidence_unit_ids": [
+        2,
+        3
+      ],
+      "score": 3,
+      "supporting_unit_ids": [
+        2
+      ],
+      "rationale": "rater_1 认为 D1-1 得 3 分",
+      "confidence": 0.8
+    },
+    {
+      "rater_id": "rater_2",
+      "code": "D1-1",
+      "selected_unit_ids": [
+        2,
+        3,
+        4
+      ],
+      "evidence_unit_ids": [
+        3,
+        4
+      ],
+      "score": 3,
+      "supporting_unit_ids": [
+        3,
+        4
+      ],
+      "rationale": "rater_2 认为 D1-1 得 3 分",
+      "confidence": 0.6
+    },
+    {
+      "rater_id": "rater_1",
+      "code": "D1-2",
+      "selected_unit_ids": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "evidence_unit_ids": [
+        2,
+        3
+      ],
+      "score": 1,
+      "supporting_unit_ids": [
+        2
+      ],
+      "rationale": "rater_1 认为 D1-2 得 1 分",
+      "confidence": 0.8
+    },
+    {
+      "rater_id": "rater_2",
+      "code": "D1-2",
+      "selected_unit_ids": [
+        2,
+        3,
+        4
+      ],
+      "evidence_unit_ids": [
+        3,
+        4
+      ],
+      "score": 4,
+      "supporting_unit_ids": [
+        3,
+        4
+      ],
+      "rationale": "rater_2 认为 D1-2 得 4 分",
+      "confidence": 0.6
+    },
+    {
+      "rater_id": "rater_1",
+      "code": "D1-3",
+      "selected_unit_ids": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "evidence_unit_ids": [
+        2,
+        3
+      ],
+      "score": 2,
+      "supporting_unit_ids": [
+        2
+      ],
+      "rationale": "rater_1 认为 D1-3 得 2 分",
+      "confidence": 0.8
+    },
+    {
+      "rater_id": "rater_2",
+      "code": "D1-3",
+      "selected_unit_ids": [
+        2,
+        3,
+        4
+      ],
+      "evidence_unit_ids": [
+        3,
+        4
+      ],
+      "score": 3,
+      "supporting_unit_ids": [
+        3,
+        4
+      ],
+      "rationale": "rater_2 认为 D1-3 得 3 分",
+      "confidence": 0.6
+    },
+    {
+      "rater_id": "rater_1",
+      "code": "D1-4",
+      "selected_unit_ids": [
+        1,
+        2,
+        3,
+        5
+      ],
+      "evidence_unit_ids": [
+        2,
+        3
+      ],
+      "score": 3,
+      "supporting_unit_ids": [
+        2
+      ],
+      "rationale": "rater_1 认为 D1-4 得 3 分",
+      "confidence": 0.8
+    },
+    {
+      "rater_id": "rater_2",
+      "code": "D1-4",
+      "selected_unit_ids": [
+        2,
+        3,
+        4
+      ],
+      "evidence_unit_ids": [
+        3,
+        4
+      ],
+      "score": 4,
+      "supporting_unit_ids": [
+        3,
+        4
+      ],
+      "rationale": "rater_2 认为 D1-4 得 4 分",
+      "confidence": 0.6
+    }
+  ],
+  "final_decisions": [
+    {
+      "code": "D1-1",
+      "final_score": 3,
+      "source": "consensus",
+      "unit_ids": [
+        2
+      ],
+      "rationale": "rater_1 认为 D1-1 得 3 分"
+    },
+    {
+      "code": "D1-2",
+      "final_score": 3,
+      "source": "adjudicated",
+      "unit_ids": [
+        3
+      ],
+      "rationale": "仲裁认为 D1-2 应得 3 分"
+    },
+    {
+      "code": "D1-3",
+      "final_score": 2,
+      "source": "adjudicated",
+      "unit_ids": [
+        2,
+        3
+      ],
+      "rationale": "仲裁认为 D1-3 应得 2 分"
+    },
+    {
+      "code": "D1-4",
+      "final_score": 4,
+      "source": "adjudicated",
+      "unit_ids": [
+        4,
+        6
+      ],
+      "rationale": "仲裁认为 D1-4 应得 4 分"
+    }
+  ]
+}

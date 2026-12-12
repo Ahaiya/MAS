@@ -1,0 +1,288 @@
+{
+  "run_id": "<run_id>",
+  "configs_ref": "configs",
+  "dim": "d1",
+  "total_tokens": 2660,
+  "total_ms": "<ms>",
+  "adjudicated_codes": [
+    "D1-2",
+    "D1-3",
+    "D1-4"
+  ],
+  "stage_traces": [
+    {
+      "stage": "select",
+      "rater": "rater_1",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_2",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_1",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_2",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_1",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_2",
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "feedback",
+      "rater": null,
+      "code": "D1-1",
+      "llm_calls": 1,
+      "tokens": 50,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_1",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_2",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_1",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_2",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_1",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_2",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "adjudicate",
+      "rater": "rater_3",
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 120,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "feedback",
+      "rater": null,
+      "code": "D1-2",
+      "llm_calls": 1,
+      "tokens": 50,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_1",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_2",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_1",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_2",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_1",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_2",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "adjudicate",
+      "rater": "rater_3",
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 120,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "feedback",
+      "rater": null,
+      "code": "D1-3",
+      "llm_calls": 1,
+      "tokens": 50,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_1",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_2",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_1",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_2",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_1",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "score",
+      "rater": "rater_2",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 60,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "adjudicate",
+      "rater": "rater_3",
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 120,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "feedback",
+      "rater": null,
+      "code": "D1-4",
+      "llm_calls": 1,
+      "tokens": 50,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "select",
+      "rater": "rater_1",
+      "code": "D1-5",
+      "llm_calls": 1,
+      "tokens": 100,
+      "ms": "<ms>"
+    },
+    {
+      "stage": "extract",
+      "rater": "rater_1",
+      "code": "D1-5",
+      "llm_calls": 1,
+      "tokens": 80,
+      "ms": "<ms>"
+    }
+  ],
+  "failed_codes": [
+    {
+      "code": "D1-5",
+      "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+    }
+  ],
+  "guidance": "本轮实验是单摆测重力加速度。\n\n重点看变量控制是否落到操作层面。",
+  "guidance_fingerprint": "87da7414f8f081d5",
+  "rubric_fingerprint": "5ef0537c8ef225fa",
+  "score_fingerprint": "da8e45b50eacd10a"
+}

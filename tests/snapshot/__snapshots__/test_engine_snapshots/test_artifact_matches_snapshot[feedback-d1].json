@@ -1,0 +1,57 @@
+{
+  "primary_score": 3.0,
+  "radar": [
+    {
+      "code": "D1-1",
+      "score": 3
+    },
+    {
+      "code": "D1-2",
+      "score": 3
+    },
+    {
+      "code": "D1-3",
+      "score": 2
+    },
+    {
+      "code": "D1-4",
+      "score": 4
+    }
+  ],
+  "dimensions": {
+    "D1-1": {
+      "final_score": 3,
+      "source": "consensus",
+      "unit_ids": [
+        2
+      ],
+      "feedback": "D1-1 的反馈：证据扎实，继续保持。"
+    },
+    "D1-2": {
+      "final_score": 3,
+      "source": "adjudicated",
+      "unit_ids": [
+        3
+      ],
+      "feedback": "D1-2 的反馈：证据扎实，继续保持。"
+    },
+    "D1-3": {
+      "final_score": 2,
+      "source": "adjudicated",
+      "unit_ids": [
+        2,
+        3
+      ],
+      "feedback": "D1-3 的反馈：证据扎实，继续保持。"
+    },
+    "D1-4": {
+      "final_score": 4,
+      "source": "adjudicated",
+      "unit_ids": [
+        4,
+        6
+      ],
+      "feedback": "D1-4 的反馈：证据扎实，继续保持。"
+    }
+  }
+}

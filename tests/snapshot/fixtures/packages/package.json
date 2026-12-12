@@ -1,0 +1,13 @@
+{
+  "package_id": "snap/20250001",
+  "units": [
+    {"id": 0, "markdown": "# 单摆测重力加速度实验报告", "type": "title", "source_file": "report.docx", "page": 0},
+    {"id": 1, "markdown": "## 一、实验目的", "type": "title", "source_file": "report.docx", "page": 0},
+    {"id": 2, "markdown": "测量当地重力加速度 g，并检验周期与摆长的平方根成正比。", "type": "text", "source_file": "report.docx", "page": 0},
+    {"id": 3, "markdown": "关键变量包括摆长 L、摆角 θ、摆球质量 m 和空气阻力。实验中保持摆角小于 5°，以满足小角近似；摆球选用密度较大的钢球，以减小空气阻力的影响；摆长用钢卷尺从悬点量到球心，每组测量三次取平均值，以降低读数误差。周期用光电门计时，连续记录 30 个周期再求平均。", "type": "text", "source_file": "report.docx", "page": 1},
+    {"id": 4, "markdown": "| L/m | T/s |\n|---|---|\n| 0.50 | 1.42 |\n| 0.80 | 1.79 |", "type": "table", "source_file": "report.docx", "page": 1},
+    {"id": 5, "markdown": "实验过程中注意摆球不要碰到人，结束后整理器材。", "type": "text", "source_file": "report.docx", "page": 2},
+    {"id": 6, "markdown": "误差主要来自计时的反应时间。", "type": "text", "source_file": "appendix.pdf", "page": 0}
+  ],
+  "provenance": {"parser": "snapshot-fixture"}
+}

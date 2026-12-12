@@ -1,0 +1,62 @@
+You are a rating specialist doing a first-pass scan for competency evaluation.
+
+## Target Observation Point
+Name: 关键变量的识别
+
+
+## What This Indicator Is About
+能够根据实验目的设计可行的实验方案，识别关键变量并说明控制方法。
+
+
+
+
+## Teacher Guidance
+本轮实验是单摆测重力加速度。
+
+重点看变量控制是否落到操作层面。
+
+
+
+## Rubric Anchors For This Observation Point
+
+4（优秀）：识别全部关键变量并分析相互关系。
+
+3（良好）：识别 3 个及以上关键变量。
+
+2（合格）：识别 1-2 个关键变量。
+
+1（待改进）：未识别关键变量。
+
+
+
+## Candidate Units
+Each unit is shown as [id](type) followed by a short preview of its content.
+
+[0](title) # 单摆测重力加速度实验报告
+
+[1](title) ## 一、实验目的
+
+[2](text) 测量当地重力加速度 g，并检验周期与摆长的平方根成正比。
+
+[3](text) 关键变量包括摆长 L、摆角 θ、摆球质量 m 和空气阻力。实验中保持摆角小于 5°，以满足小角近似；摆球选用密度较大的钢球，以减小空气阻力的影响
+
+[4](table) | L/m | T/s |
+|---|---|
+| 0.50 | 1.42 |
+| 0.80 | 1.79 |
+
+[5](text) 实验过程中注意摆球不要碰到人，结束后整理器材。
+
+[6](text) 误差主要来自计时的反应时间。
+
+
+## Instructions
+1. Scan the previews and select the unit ids that are likely relevant to the target observation point.
+2. Only return ids that appear in the Candidate Units list above.
+3. Prefer being inclusive over missing relevant units — extraction will read the full text of what you select.
+4. Return valid JSON only.
+
+## Output JSON
+{
+  "selected_unit_ids": [12, 13, 45]
+}

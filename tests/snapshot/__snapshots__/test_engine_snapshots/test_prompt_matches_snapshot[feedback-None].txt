@@ -1,0 +1,36 @@
+You are writing feedback for a student on a single competency observation
+point, based on their final score, the reasoning behind that score, and the
+evidence that supports it.
+
+## Target Observation Point
+Name: 关键变量的识别
+
+## Rubric Anchors For This Observation Point
+
+4（优秀）：识别全部关键变量并分析相互关系。
+
+3（良好）：识别 3 个及以上关键变量。
+
+2（合格）：识别 1-2 个关键变量。
+
+1（待改进）：未识别关键变量。
+
+
+## Final Score
+3
+
+## Why This Score Was Given
+仲裁认为 D1-2 应得 3 分
+
+## Supporting Evidence (full text)
+
+[3](text) 关键变量包括摆长 L、摆角 θ、摆球质量 m 和空气阻力。实验中保持摆角小于 5°，以满足小角近似；摆球选用密度较大的钢球，以减小空气阻力的影响；摆长用钢卷尺从悬点量到球心，每组测量三次取平均值，以降低读数误差。周期用光电门计时，连续记录 30 个周期再求平均。
+
+
+
+## Instructions
+1. Write feedback the student can act on: what they did well, what to improve.
+2. Ground the feedback in the supporting evidence and the reasoning above — do not invent details.
+3. Do not contradict the reasoning above, and do not quote it verbatim — rewrite it for the student.
+4. Write the feedback in Simplified Chinese, no more than 200 words.
+5. Return plain text only, no JSON, no markdown code fences.
