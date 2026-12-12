@@ -14,13 +14,14 @@ langchain_core 自带的 fake chat model 不支持 `bind_tools`，也拿不到�
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.callbacks import AsyncCallbackManagerForLLMRun, CallbackManagerForLLMRun
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.messages.ai import UsageMetadata
@@ -117,28 +118,21 @@ class ScriptedChatModel(BaseChatModel):
         name = convert_to_openai_tool(tools[0])["function"]["name"]
         return self.bind(tool_name=name)
 
-    def _generate(
+    def _build_call(
         self,
         messages: list[BaseMessage],
-        stop: list[str] | None = None,
-        run_manager: CallbackManagerForLLMRun | None = None,
-        **kwargs: Any,
-    ) -> ChatResult:
+        run_manager: CallbackManagerForLLMRun | AsyncCallbackManagerForLLMRun | None,
+    ) -> LLMCall:
         metadata = run_manager.metadata if run_manager else {}
         prompt = messages[-1].content
-        call = LLMCall(
+        return LLMCall(
             stage=str(metadata.get("stage")),
             rater=metadata.get("rater"),
             point_id=metadata.get("point_id"),
             prompt=prompt if isinstance(prompt, str) else str(prompt),
         )
-        start = self.log.enter()
-        try:
-            if self.delay_seconds:
-                time.sleep(self.delay_seconds)
-            result = self.responder(call)
-        finally:
-            self.log.leave(call, self.role, start)
+
+    def _build_result(self, call: LLMCall, result: Any, **kwargs: Any) -> ChatResult:
         if isinstance(result, Exception):
             raise result
 
@@ -158,6 +152,40 @@ class ScriptedChatModel(BaseChatModel):
                 raise TypeError(f"文本阶段 {call.stage} 的应答应为 str，实际是 {result!r}")
             message = AIMessage(content=result, usage_metadata=usage)
         return ChatResult(generations=[ChatGeneration(message=message)])
+
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        call = self._build_call(messages, run_manager)
+        start = self.log.enter()
+        try:
+            if self.delay_seconds:
+                time.sleep(self.delay_seconds)
+            result = self.responder(call)
+        finally:
+            self.log.leave(call, self.role, start)
+        return self._build_result(call, result, **kwargs)
+
+    async def _agenerate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: AsyncCallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        call = self._build_call(messages, run_manager)
+        start = self.log.enter()
+        try:
+            if self.delay_seconds:
+                await asyncio.sleep(self.delay_seconds)
+            result = self.responder(call)
+        finally:
+            self.log.leave(call, self.role, start)
+        return self._build_result(call, result, **kwargs)
 
 
 def fake_model(
