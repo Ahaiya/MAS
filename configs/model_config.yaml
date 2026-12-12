@@ -55,6 +55,5 @@ runtime:
   max_workers: 8
   timeout_seconds: 60       # 单次 LLM 调用的挂钟超时
   max_retries: 3            # 首次失败后的额外重试次数；只重试连接错误、429、5xx
-  context_budget_tokens: 48000  # 数据包进模型的 token 上限；与上方 providers 的模型
-                                # 上下文窗口耦合——换窗口更小的模型要一起调小。
-                                # 注意：**当前没有任何代码消费它**，引擎侧的预算策略待重新设计。
+  context_budget_tokens: 48000  # 数据包估算 token 数的准入上限，超限直接拒绝（不截断）
+  max_units: 2000               # 单份数据包允许的最大单元数，超限直接拒绝

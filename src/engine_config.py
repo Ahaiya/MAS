@@ -39,7 +39,8 @@ class RuntimeConfig(BaseModel):
         max_workers: 全局同时进行的 LLM 调用数上限（同一 Engine 实例上所有请求共享）。
         timeout_seconds: 单次 LLM 调用的超时。
         max_retries: 首次失败后的额外重试次数（只对连接错误、429、5xx 生效）。
-        context_budget_tokens: 数据包进模型的 token 上限，当前没有代码消费。
+        context_budget_tokens: 数据包估算 token 数的准入上限，超限直接拒绝。
+        max_units: 单份数据包允许的最大单元数，超限直接拒绝。
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -48,6 +49,7 @@ class RuntimeConfig(BaseModel):
     timeout_seconds: float = Field(default=60.0, gt=0)
     max_retries: int = Field(default=3, ge=0)
     context_budget_tokens: int = Field(default=48000, ge=1)
+    max_units: int = Field(default=2000, ge=1)
 
 
 DEFAULT_RUNTIME = RuntimeConfig()

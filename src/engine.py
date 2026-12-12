@@ -78,6 +78,7 @@ from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 from src.contracts.trace import FailedPoint, RunTrace, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
+    RuntimeConfig,
     build_chat_models,
     load_model_config,
     load_runtime_config,
@@ -89,6 +90,7 @@ from src.fingerprints import (
     rubric_fingerprint,
     score_fingerprint,
 )
+from src.policies.admission import validate_package_admission
 
 _REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
@@ -122,8 +124,8 @@ class Engine:
         policy: AdjudicationPolicy,
         templates: dict[str, ChatPromptTemplate],
         models: dict[str, BaseChatModel],
+        runtime: RuntimeConfig = DEFAULT_RUNTIME,
         configs_ref: str = "",
-        max_workers: int = DEFAULT_RUNTIME.max_workers,
     ) -> None:
         missing_models = _REQUIRED_MODELS - models.keys()
         if missing_models:
@@ -135,8 +137,9 @@ class Engine:
         self._policy = policy
         self._templates = dict(templates)
         self._models = dict(models)
-        self._max_workers = max_workers
-        self._gate = ConcurrencyGate(max_workers)
+        self._runtime = runtime
+        self._max_workers = runtime.max_workers
+        self._gate = ConcurrencyGate(runtime.max_workers)
         self._default_task: _TaskBinding | None = None
         self._engine_version = engine_version()
         self._model_ids = {
@@ -196,9 +199,13 @@ class Engine:
             if model_config_path is not None
             else configs_root / "model_config.yaml"
         )
-        # 注入模型（测试用）时也照读 runtime 段，好让并发上限在两条路径上保持一致。
+        # 注入模型（测试用）时也照读 runtime 段，好让并发上限与准入预算在两条路径上保持一致。
         runtime = load_runtime_config(resolved_model_config_path)
-        effective_max_workers = runtime.max_workers if max_workers is None else max_workers
+        effective_runtime = (
+            runtime
+            if max_workers is None
+            else runtime.model_copy(update={"max_workers": max_workers})
+        )
         resolved_models = (
             models
             if models is not None
@@ -209,7 +216,7 @@ class Engine:
             policy=policy,
             templates=templates,
             models=resolved_models,
-            max_workers=effective_max_workers,
+            runtime=effective_runtime,
         )
         if task_id is not None:
             rubric = load_rubric(configs_root, task_id)
@@ -564,6 +571,14 @@ class Engine:
             hooks.on_dim_end(evaluation)
         return evaluation
 
+    def _admit_request(self, request: EvaluationRequest) -> list[Dim]:
+        validate_package_admission(
+            request.package,
+            max_units=self._runtime.max_units,
+            context_budget_tokens=self._runtime.context_budget_tokens,
+        )
+        return self._resolve_dims(request)
+
     def run(
         self,
         request: EvaluationRequest,
@@ -588,7 +603,7 @@ class Engine:
         )
         if control is not None:
             control.check()
-        dims = self._resolve_dims(request)
+        dims = self._admit_request(request)
         results = {
             dim.id: self._evaluate_dim(request, dim, hooks=hooks, control=control) for dim in dims
         }
@@ -612,7 +627,7 @@ class Engine:
         )
         if control is not None:
             control.check()
-        dims = self._resolve_dims(request)
+        dims = self._admit_request(request)
         results: dict[str, DimEvaluation] = {}
         for dim in dims:
             results[dim.id] = await self._aevaluate_dim(request, dim, hooks=hooks, control=control)

@@ -1421,3 +1421,46 @@ def test_run_trace_records_models_prompt_fingerprints_version_and_path_independe
     assert len(trace_a.configs_ref) == 16
     assert trace_a.configs_ref == trace_b.configs_ref
     assert trace_a.configs_ref != trace_c.configs_ref
+
+
+# ── 输入准入检查 ──────────────────────────────────────────────────────────────
+
+
+def test_engine_rejects_package_exceeding_budget_before_any_llm_call(
+    configs_root: Path, tmp_path: Path
+) -> None:
+    """超过 context_budget_tokens 或 max_units 在发起任何模型调用前直接拒绝。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.errors import ErrorCode, InputRejectedError
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    model_cfg = tmp_path / "tight_budget.yaml"
+    model_cfg.write_text(
+        "runtime:\n  context_budget_tokens: 40\n  max_units: 3\n", encoding="utf-8"
+    )
+    log = CallLog()
+    engine = Engine.from_configs(
+        configs_root,
+        model_config_path=model_cfg,
+        models=scripted_models(lambda _c: {"selected_unit_ids": [0]}, log),
+    )
+    rubric = load_rubric(configs_root, "testtask")
+
+    too_long = DataPackage(
+        package_id="testtask/big",
+        units=[Unit(id=0, type="text", markdown="字" * 60)],
+    )
+    with pytest.raises(InputRejectedError, match="上下文预算上限 40") as exc_budget:
+        engine.run(EvaluationRequest(package=too_long, rubric=rubric, dims=["D1"]))
+    assert exc_budget.value.code == ErrorCode.INPUT_REJECTED
+    assert log.records == []
+
+    too_many = DataPackage(
+        package_id="testtask/many",
+        units=[Unit(id=i, type="text", markdown="x") for i in range(4)],
+    )
+    with pytest.raises(InputRejectedError, match="超过上限 3") as exc_units:
+        engine.run(EvaluationRequest(package=too_many, rubric=rubric, dims=["D1"]))
+    assert exc_units.value.code == ErrorCode.INPUT_REJECTED
+    assert log.records == []

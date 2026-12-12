@@ -23,6 +23,7 @@ class ErrorCode(StrEnum):
     EVALUATION_ERROR = "EVALUATION_ERROR"
     CANCELLED = "CANCELLED"
     DEADLINE_EXCEEDED = "DEADLINE_EXCEEDED"
+    INPUT_REJECTED = "INPUT_REJECTED"
 
 
 class MasError(Exception):
@@ -81,3 +82,9 @@ class DeadlineExceededError(MasError):
     """本次评价超过了调用方设置的整体截止时间。"""
 
     default_code: ClassVar[ErrorCode] = ErrorCode.DEADLINE_EXCEEDED
+
+
+class InputRejectedError(MasError):
+    """输入数据包未通过准入检查（为空、单元数超限或估算 token 数超过上下文预算）。"""
+
+    default_code: ClassVar[ErrorCode] = ErrorCode.INPUT_REJECTED

@@ -224,7 +224,7 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     lines.append(
         f"OK  runtime        : max_workers={runtime.max_workers} "
         f"timeout={runtime.timeout_seconds:g}s retries={runtime.max_retries} "
-        f"context_budget={runtime.context_budget_tokens}"
+        f"context_budget={runtime.context_budget_tokens} max_units={runtime.max_units}"
     )
 
     return lines
