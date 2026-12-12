@@ -29,14 +29,16 @@ from __future__ import annotations
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
 
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict
 
 from src.agents import feedback, rater, reconcile
+from src.agents.feedback import FeedbackInput
+from src.agents.rater import RaterInput, RaterTemplates
+from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.agents.tracing import CallTraceCollector
 from src.artifacts import (
     write_feedback_artifact,
@@ -119,6 +121,16 @@ class Engine:
         self._max_workers = max_workers
         self._rubric_cache: dict[str, RubricSnapshot] = {}
 
+        rater_templates = RaterTemplates(
+            select=templates["select"],
+            extraction=templates["extraction"],
+            scoring=templates["scoring"],
+        )
+        self._rater_chains = {
+            role: rater.build_rater_chain(self._models[role], rater_templates, rater_id=role)
+            for role in ("rater_1", "rater_2")
+        }
+
     @classmethod
     def from_configs(
         cls,
@@ -189,101 +201,28 @@ class Engine:
     def _discover_dim_ids(self) -> list[str]:
         return list_task_dimension_ids(self._configs_root, self._active_task_id)
 
-    # ── 内部：单个 Rater 完整链（带 trace） ──────────────────────────────────
-
-    def _run_rater_chain(
-        self,
-        package: DataPackage,
-        code: str,
-        dimension: dict[str, Any],
-        rubric: RubricSnapshot,
-        model: BaseChatModel,
-        rater_id: str,
-        guidance: str,
-        callbacks: list[BaseCallbackHandler],
-    ) -> RaterChainResult:
-        selected = rater.select(
-            package,
-            dimension,
-            rubric,
-            model,
-            self._templates["select"],
-            rater_id,
-            rubric.indicator_description,
-            guidance,
-            callbacks=callbacks,
-        )
-        evidence = rater.extract(
-            package,
-            selected,
-            dimension,
-            rubric,
-            model,
-            self._templates["extraction"],
-            rater_id,
-            rubric.indicator_description,
-            guidance,
-            callbacks=callbacks,
-        )
-        dimension_score = rater.score(
-            package,
-            evidence,
-            dimension,
-            rubric,
-            model,
-            self._templates["scoring"],
-            rater_id,
-            callbacks=callbacks,
-        )
-        return RaterChainResult(
-            rater_id=rater_id,
-            code=code,
-            selected_unit_ids=selected,
-            evidence_unit_ids=evidence,
-            score=dimension_score,
-        )
+    # ── 内部：单个观测点的双链评价 ───────────────────────────────────────────
 
     def _run_dimension_chains(
         self,
-        package: DataPackage,
-        dimension: dict[str, Any],
-        rubric: RubricSnapshot,
-        guidance: str,
-        callbacks: list[BaseCallbackHandler],
+        request: RaterInput,
+        *,
+        config: RunnableConfig,
     ) -> tuple[RaterChainResult, RaterChainResult]:
-        """一个观测点的双链评价（rater_1 + rater_2），跑在ThreadPoolExecutor 的 worker 线程里。
-        异常原样向上抛出，由`_evaluate_one` 捕获并把这一个观测点标记失败。"""
-
-        code = str(dimension["code"])
-        chain_a = self._run_rater_chain(
-            package,
-            code,
-            dimension,
-            rubric,
-            self._models["rater_1"],
-            "rater_1",
-            guidance,
-            callbacks,
-        )
-        chain_b = self._run_rater_chain(
-            package,
-            code,
-            dimension,
-            rubric,
-            self._models["rater_2"],
-            "rater_2",
-            guidance,
-            callbacks,
-        )
+        """一个观测点的双链评价（rater_1 + rater_2），跑在 ThreadPoolExecutor 的 worker 线程里。
+        异常原样向上抛出，由 `_evaluate_one` 捕获并把这一个观测点标记失败。"""
+        chain_a = self._rater_chains["rater_1"].invoke(request, config=config)
+        chain_b = self._rater_chains["rater_2"].invoke(request, config=config)
         return chain_a, chain_b
 
     def _empty_evaluation(
         self,
         dim_id: str,
+        rubric: RubricSnapshot,
+        *,
         stage_traces: list[StageTrace],
         failed_codes: list[FailedCode],
         guidance_text: str,
-        rubric: RubricSnapshot,
     ) -> DimensionEvaluation:
         """一个二级指标下全部观测点都失败时的产物：没有分数，但失败原因逐条在案。
 
@@ -318,16 +257,12 @@ class Engine:
         guidance_text = self._guidance.for_dim(dim_id)
 
         collector = CallTraceCollector()
-        callbacks: list[BaseCallbackHandler] = [collector]
+        run_config = RunnableConfig(callbacks=[collector])
 
         codes = [str(d["code"]) for d in rubric.dimensions]
-
-        dimensions: list[dict[str, Any]] = []
         for code in codes:
-            dimension = rubric.get_dimension(code)
-            if dimension is None:
+            if rubric.get_dimension(code) is None:
                 raise ConfigCompileError(f"观测点 '{code}' 不在二级指标 '{dim_id}' 的量规里")
-            dimensions.append(dimension)
 
         # 观测点级并发：每个观测点的双链评价（select→extract→score ×2）
         # 是一整个 IO 密集单元，互相独立、互不共享状态，天然适合
@@ -341,13 +276,15 @@ class Engine:
             future_to_code = {
                 executor.submit(
                     self._run_dimension_chains,
-                    package,
-                    dimension,
-                    rubric,
-                    guidance_text,
-                    callbacks,
-                ): str(dimension["code"])
-                for dimension in dimensions
+                    RaterInput(
+                        package=package,
+                        code=code,
+                        rubric=rubric,
+                        guidance=guidance_text,
+                    ),
+                    config=run_config,
+                ): code
+                for code in codes
             }
             for future in as_completed(future_to_code):
                 code = future_to_code[future]
@@ -361,29 +298,40 @@ class Engine:
 
         if not chains_a:
             return self._empty_evaluation(
-                dim_id, collector.stage_traces(), failed_codes, guidance_text, rubric
+                dim_id,
+                rubric,
+                stage_traces=collector.stage_traces(),
+                failed_codes=failed_codes,
+                guidance_text=guidance_text,
             )
+
+        rater_3_model = self._models.get("rater_3")
+        adjudication_template = self._templates.get("adjudication")
+        adjudicator_runtime = (
+            AdjudicatorRuntime(model=rater_3_model, template=adjudication_template)
+            if rater_3_model is not None and adjudication_template is not None
+            else None
+        )
 
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
         # 触发仲裁时 Rater3 的调用带着同一个收集器，自动记成 stage="adjudicate" 的条目。
         decisions = reconcile.reconcile(
-            package,
-            chains_a,
-            chains_b,
-            rubric,
-            self._policy,
-            self._models.get("rater_3"),
-            self._templates.get("adjudication"),
-            callbacks=callbacks,
+            ReconcileInput(
+                package=package,
+                chains_a=chains_a,
+                chains_b=chains_b,
+                rubric=rubric,
+                policy=self._policy,
+            ),
+            adjudicator_runtime=adjudicator_runtime,
+            config=run_config,
         )
 
         feedback_report = feedback.build_feedback_report(
-            package,
-            decisions,
-            rubric,
+            FeedbackInput(package=package, decisions=decisions, rubric=rubric),
             self._models["feedback"],
             self._templates["feedback"],
-            callbacks=callbacks,
+            config=run_config,
         )
         stage_traces = collector.stage_traces()
 

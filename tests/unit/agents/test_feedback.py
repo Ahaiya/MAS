@@ -1,4 +1,6 @@
 from src.agents import feedback
+from src.agents.feedback import FeedbackInput
+from src.agents.prompt_builders import PromptTarget
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.reports import DimensionFeedback, RadarPoint
@@ -88,8 +90,9 @@ def test_generate_feedback_text_returns_llm_content() -> None:
     decision = _decision("A4-1", 3, ScoreSource.CONSENSUS, [0])
     provider = fake_model(["做得不错，继续加油。"])
 
+    target = PromptTarget(package=_package(), dimension=_DIMENSIONS[0], scale_levels={})
     text = feedback.generate_feedback_text(
-        _package(), decision, _DIMENSIONS[0], {}, provider, _feedback_template()
+        target, decision, provider, template=_feedback_template()
     )
 
     assert text == "做得不错，继续加油。"
@@ -106,7 +109,9 @@ def test_build_feedback_report_has_primary_score_radar_and_per_dim_fields() -> N
     provider = fake_model(["反馈1", "反馈2"])
 
     result = feedback.build_feedback_report(
-        _package(), decisions, _rubric(), provider, _feedback_template()
+        FeedbackInput(package=_package(), decisions=decisions, rubric=_rubric()),
+        provider,
+        _feedback_template(),
     )
 
     assert result.primary_score == 4.0
@@ -131,7 +136,9 @@ def test_feedback_report_unit_ids_resolve_back_to_package_text() -> None:
     package = _package()
 
     result = feedback.build_feedback_report(
-        package, decisions, _rubric(), provider, _feedback_template()
+        FeedbackInput(package=package, decisions=decisions, rubric=_rubric()),
+        provider,
+        _feedback_template(),
     )
 
     cited_texts = [package.get_unit(uid).markdown for uid in result.dimensions["A4-1"].unit_ids]

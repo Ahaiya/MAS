@@ -31,12 +31,11 @@ from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 
 from src.agents.prompt_builders import (
+    PromptTarget,
     build_adjudication_prompt,
     build_feedback_prompt,
-    build_rater_extraction_prompt,
-    build_rater_scoring_prompt,
-    build_rater_select_prompt,
 )
+from src.agents.rater import RaterInput, RaterTemplates, render_rater_prompts
 from src.artifacts import dim_dir
 from src.config.compiler import (
     PROMPT_STAGES,
@@ -286,41 +285,35 @@ def _render_stage_prompts(
     package: DataPackage,
     rubric: RubricSnapshot,
     dimension: dict[str, Any],
+    *,
     templates: dict[str, ChatPromptTemplate],
     chains: list[RaterChainResult],
     decision: FinalDecision,
     guidance: str,
 ) -> dict[str, str]:
-    """按流水线顺序渲染五个阶段的 prompt，用的是各阶段真正调用的那个构造函数。
+    """按流水线顺序渲染五个阶段的 prompt，复用评委链与各阶段同一套构造逻辑。
 
     chains[0] 决定 extract/score 看到的单元（该 Rater 上一步真实选出的编号）；
     仲裁看两条链，反馈看最终决策——全部来自 rater_chains.json，无一处代填。
     guidance 同理取自 run_trace.json 里记下的**当时那一版全文**，而不是现在的
     guidance.yaml——教师改过指引之后，后者已经不是当时发出去的文本了。"""
-    levels = rubric.scale_levels
-    chain = chains[0]
+    code = str(dimension["code"])
+    rater_prompts = render_rater_prompts(
+        RaterInput(package=package, code=code, rubric=rubric, guidance=guidance),
+        RaterTemplates(
+            select=templates["select"],
+            extraction=templates["extraction"],
+            scoring=templates["scoring"],
+        ),
+        chains[0],
+    )
+    target = PromptTarget(package=package, dimension=dimension, scale_levels=rubric.scale_levels)
     return {
-        "select": build_rater_select_prompt(
-            package, dimension, levels, templates["select"], rubric.indicator_description, guidance
-        ),
-        "extract": build_rater_extraction_prompt(
-            package,
-            chain.selected_unit_ids,
-            dimension,
-            levels,
-            templates["extraction"],
-            rubric.indicator_description,
-            guidance,
-        ),
-        "score": build_rater_scoring_prompt(
-            package, chain.evidence_unit_ids, dimension, levels, templates["scoring"]
-        ),
+        **rater_prompts,
         "adjudicate": build_adjudication_prompt(
-            package, dimension, levels, chains[0], chains[-1], templates["adjudication"]
+            target, chains[0], chains[-1], template=templates["adjudication"]
         ),
-        "feedback": build_feedback_prompt(
-            package, decision, dimension, levels, templates["feedback"]
-        ),
+        "feedback": build_feedback_prompt(target, decision, templates["feedback"]),
     }
 
 
@@ -402,10 +395,10 @@ def prompt_command(
         package,
         rubric,
         dimension,
-        templates,
-        chains,
-        decisions[0],
-        str(run_trace.get("guidance", "")),
+        templates=templates,
+        chains=chains,
+        decision=decisions[0],
+        guidance=str(run_trace.get("guidance", "")),
     )
     if stage is not None:
         if stage not in prompts:

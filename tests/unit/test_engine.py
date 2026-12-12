@@ -699,10 +699,7 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
 
 
 def test_indicator_description_reaches_select_and_extract_but_not_score(configs_root: Path) -> None:
-    """守一个真实 bug：Engine 不走 rater.run_chain，而是直接调 select/extract，
-    曾经漏传 indicator_description——单测 run_chain 抓不到，只有端到端能抓。
-
-    同时守住隔离方向：判档阶段绝不能拿到这段泛论，否则两位评委各自发挥它会放大分歧。"""
+    """端到端守住 indicator_description 的注入边界：选段/取证可见，判档不可见。"""
     rater_1 = _stage_aware_model(score=3)
     engine = _engine(
         configs_root, rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3)}

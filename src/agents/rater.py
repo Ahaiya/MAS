@@ -1,23 +1,33 @@
 """
 单 Rater 完整链：select → extract → score，产出 RaterChainResult。
 
+评委链只在这里定义一份，组装成 LCEL `Runnable`（同步与异步共用同一套代码）。
+Engine 用 `build_rater_chain()` 执行评价，CLI `prompt` 命令用 `render_rater_prompts()`
+回放同一套提示词组装逻辑。
+
 一个 Rater 三趟共用同一个模型，不拆分；取证与评分是两次独立 LLM 调用，保证证据
 先于分数生成。模型引用证据只能返回已存在的单元编号——select 阶段越界编号静默过滤
-（只是候选范围，不是证据主张），extract/score 阶段越界编号直接拒绝（消除自由复述
-+ 模糊匹配）。"""
+（只是候选范围，不是证据主张），extract/score 阶段越界编号直接拒绝。"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 
-from langchain_core.callbacks import Callbacks
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
-from src.agents.llm_call import call_structured, dedupe_ids, reject_out_of_bounds
+from src.agents.llm_call import (
+    CallMeta,
+    acall_structured,
+    call_structured,
+    dedupe_ids,
+    reject_out_of_bounds,
+)
 from src.agents.outputs import EvidenceUnits, RaterScore, SelectedUnits
 from src.agents.prompt_builders import (
+    PromptTarget,
     build_rater_extraction_prompt,
     build_rater_scoring_prompt,
     build_rater_select_prompt,
@@ -29,196 +39,203 @@ from src.contracts.scoring import DimensionScore, RaterChainResult
 DEFAULT_SELECT_PREVIEW_BYTES = 200
 
 
-def select(
-    package: DataPackage,
-    dimension: dict[str, Any],
-    rubric: RubricSnapshot,
-    model: BaseChatModel,
-    template: ChatPromptTemplate,
-    rater_id: str,
-    indicator_description: str,
-    guidance: str,
-    preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
-    *,
-    callbacks: Callbacks = None,
-) -> list[int]:
-    """看「unit_id + 每段前若干字节」选出与该观测点相关的unit_id（粗筛）。
+@dataclass(frozen=True)
+class RaterTemplates:
+    """单评委三个阶段的提示词模板。"""
 
-    模型幻觉出的编号会被静默过滤——这一步只是缩小候选范围，不是证据主张。
-
-    `guidance` 是教师写的评阅指引（无则空串），与 `indicator_description` 并列：
-    都是「判相关性」的背景，都不进判档阶段。"""
-    code = str(dimension["code"])
-    prompt_text = build_rater_select_prompt(
-        package,
-        dimension,
-        rubric.scale_levels,
-        template,
-        preview_bytes=preview_bytes,
-        indicator_description=indicator_description,
-        guidance=guidance,
-    )
-    output = call_structured(
-        model,
-        prompt_text,
-        SelectedUnits,
-        stage="select",
-        code=code,
-        rater_id=rater_id,
-        callbacks=callbacks,
-    )
-    valid_ids = {unit.id for unit in package.units}
-    return [uid for uid in dedupe_ids(output.selected_unit_ids) if uid in valid_ids]
+    select: ChatPromptTemplate
+    extraction: ChatPromptTemplate
+    scoring: ChatPromptTemplate
 
 
-def extract(
-    package: DataPackage,
-    selected_unit_ids: Sequence[int],
-    dimension: dict[str, Any],
-    rubric: RubricSnapshot,
-    model: BaseChatModel,
-    template: ChatPromptTemplate,
-    rater_id: str,
-    indicator_description: str,
-    guidance: str,
-    *,
-    callbacks: Callbacks = None,
-) -> list[int]:
-    """选中unit 全文 → 证据，返回其中真正构成证据的unit_id。
+@dataclass(frozen=True)
+class RaterInput:
+    """单评委评一个观测点的输入。
 
-    只有 select 阶段展示过的unit 才在有效范围内；越界编号直接拒绝。
-    `guidance` 同 select：教师的评阅指引，无则空串。"""
-    code = str(dimension["code"])
-    prompt_text = build_rater_extraction_prompt(
-        package,
-        selected_unit_ids,
-        dimension,
-        rubric.scale_levels,
-        template,
-        indicator_description=indicator_description,
-        guidance=guidance,
-    )
-    output = call_structured(
-        model,
-        prompt_text,
-        EvidenceUnits,
-        stage="extract",
-        code=code,
-        rater_id=rater_id,
-        callbacks=callbacks,
-    )
-    evidence_ids = dedupe_ids(output.evidence_unit_ids)
-    reject_out_of_bounds(evidence_ids, set(selected_unit_ids), rater_id=rater_id, stage="extract")
-    return evidence_ids
+    `guidance` 不给默认值，避免调用方静默丢掉评阅指引；无指引时显式传空串。
+    """
+
+    package: DataPackage
+    code: str
+    rubric: RubricSnapshot
+    guidance: str
+    preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES
 
 
-def score(
-    package: DataPackage,
-    evidence_unit_ids: Sequence[int],
-    dimension: dict[str, Any],
-    rubric: RubricSnapshot,
-    model: BaseChatModel,
-    template: ChatPromptTemplate,
-    rater_id: str,
-    *,
-    callbacks: Callbacks = None,
-) -> DimensionScore:
-    """证据 + 锚点 → DimensionScore。
-
-    supporting_unit_ids 只能引用 extract 阶段已确认的证据编号；越界直接拒绝。"""
-    code = str(dimension["code"])
-    prompt_text = build_rater_scoring_prompt(
-        package, evidence_unit_ids, dimension, rubric.scale_levels, template
-    )
-    output = call_structured(
-        model,
-        prompt_text,
-        RaterScore,
-        stage="score",
-        code=code,
-        rater_id=rater_id,
-        callbacks=callbacks,
-    )
-
-    scale_min, scale_max = rubric.scale_min, rubric.scale_max
-    score_val = max(scale_min, min(scale_max, output.proposed_score))
-
-    supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
-    reject_out_of_bounds(
-        supporting_unit_ids, set(evidence_unit_ids), rater_id=rater_id, stage="score"
-    )
-
-    return DimensionScore(
-        score=score_val,
-        supporting_unit_ids=supporting_unit_ids,
-        rationale=output.rationale,
-        confidence=output.confidence,
-    )
+@dataclass(frozen=True)
+class _ChainState:
+    request: RaterInput
+    dimension: dict[str, Any]
+    selected_unit_ids: list[int] = field(default_factory=list)
+    evidence_unit_ids: list[int] = field(default_factory=list)
 
 
-def run_chain(
-    package: DataPackage,
-    code: str,
-    rubric: RubricSnapshot,
-    model: BaseChatModel,
-    select_template: ChatPromptTemplate,
-    extraction_template: ChatPromptTemplate,
-    scoring_template: ChatPromptTemplate,
-    rater_id: str,
-    guidance: str,
-    preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
-    *,
-    callbacks: Callbacks = None,
-) -> RaterChainResult:
-    """跑完一个 Rater 对一个观测点的完整链：select → extract → score。
-
-    `guidance` **不给默认值**：给了就多一条能静默丢掉教师指引的路径——
-    宁可炸，不要教师写了却没进 prompt。没有指引时显式传空串。"""
-    dimension = rubric.get_dimension(code)
+def _resolve_state(request: RaterInput) -> _ChainState:
+    dimension = request.rubric.get_dimension(request.code)
     if dimension is None:
-        raise ValueError(f"观测点 '{code}' 不在量规里")
+        raise ValueError(f"观测点 '{request.code}' 不在量规里")
+    return _ChainState(request=request, dimension=dimension)
 
-    # 指标解释只进选段与取证：这两步判的是「相关不相关」，多给背景是净收益；
-    # 判档阶段它会和锚点抢判档依据，放大两位评委的分歧，故不注入。
-    selected_unit_ids = select(
-        package,
-        dimension,
-        rubric,
-        model,
-        select_template,
-        rater_id,
-        preview_bytes=preview_bytes,
-        indicator_description=rubric.indicator_description,
-        guidance=guidance,
-        callbacks=callbacks,
-    )
-    evidence_unit_ids = extract(
-        package,
-        selected_unit_ids,
-        dimension,
-        rubric,
-        model,
-        extraction_template,
-        rater_id,
-        indicator_description=rubric.indicator_description,
-        guidance=guidance,
-        callbacks=callbacks,
-    )
-    dimension_score = score(
-        package,
-        evidence_unit_ids,
-        dimension,
-        rubric,
-        model,
-        scoring_template,
-        rater_id,
-        callbacks=callbacks,
+
+def _prompt_target(state: _ChainState) -> PromptTarget:
+    return PromptTarget(
+        package=state.request.package,
+        dimension=state.dimension,
+        scale_levels=state.request.rubric.scale_levels,
     )
 
+
+def _select_prompt(state: _ChainState, templates: RaterTemplates) -> str:
+    # 指标解释和评阅指引只进选段与取证：这两步判相关性；判档阶段不给，避免与锚点争依据。
+    return build_rater_select_prompt(
+        _prompt_target(state),
+        templates.select,
+        indicator_description=state.request.rubric.indicator_description,
+        guidance=state.request.guidance,
+        preview_bytes=state.request.preview_bytes,
+    )
+
+
+def _extract_prompt(state: _ChainState, templates: RaterTemplates) -> str:
+    return build_rater_extraction_prompt(
+        _prompt_target(state),
+        state.selected_unit_ids,
+        templates.extraction,
+        indicator_description=state.request.rubric.indicator_description,
+        guidance=state.request.guidance,
+    )
+
+
+def _score_prompt(state: _ChainState, templates: RaterTemplates) -> str:
+    return build_rater_scoring_prompt(
+        _prompt_target(state),
+        state.evidence_unit_ids,
+        templates.scoring,
+    )
+
+
+def _filter_selected(state: _ChainState, output: SelectedUnits) -> _ChainState:
+    valid_ids = {unit.id for unit in state.request.package.units}
+    selected = [uid for uid in dedupe_ids(output.selected_unit_ids) if uid in valid_ids]
+    return replace(state, selected_unit_ids=selected)
+
+
+def _validate_evidence(state: _ChainState, output: EvidenceUnits, *, rater_id: str) -> _ChainState:
+    evidence = dedupe_ids(output.evidence_unit_ids)
+    reject_out_of_bounds(evidence, set(state.selected_unit_ids), rater_id=rater_id, stage="extract")
+    return replace(state, evidence_unit_ids=evidence)
+
+
+def _build_chain_result(
+    state: _ChainState, output: RaterScore, *, rater_id: str
+) -> RaterChainResult:
+    rubric = state.request.rubric
+    score_val = max(rubric.scale_min, min(rubric.scale_max, output.proposed_score))
+    supporting = dedupe_ids(output.supporting_unit_ids)
+    reject_out_of_bounds(supporting, set(state.evidence_unit_ids), rater_id=rater_id, stage="score")
     return RaterChainResult(
         rater_id=rater_id,
-        code=code,
-        selected_unit_ids=selected_unit_ids,
-        evidence_unit_ids=evidence_unit_ids,
-        score=dimension_score,
+        code=state.request.code,
+        selected_unit_ids=state.selected_unit_ids,
+        evidence_unit_ids=state.evidence_unit_ids,
+        score=DimensionScore(
+            score=score_val,
+            supporting_unit_ids=supporting,
+            rationale=output.rationale,
+            confidence=output.confidence,
+        ),
     )
+
+
+def build_rater_chain(
+    model: BaseChatModel,
+    templates: RaterTemplates,
+    *,
+    rater_id: str,
+) -> Runnable[RaterInput, RaterChainResult]:
+    """把 select → extract → score 组装成一条 LCEL Runnable，同时支持同步和异步调用。"""
+
+    def select_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
+        output = call_structured(
+            model,
+            _select_prompt(state, templates),
+            SelectedUnits,
+            meta=CallMeta(stage="select", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _filter_selected(state, output)
+
+    async def aselect_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
+        output = await acall_structured(
+            model,
+            _select_prompt(state, templates),
+            SelectedUnits,
+            meta=CallMeta(stage="select", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _filter_selected(state, output)
+
+    def extract_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
+        output = call_structured(
+            model,
+            _extract_prompt(state, templates),
+            EvidenceUnits,
+            meta=CallMeta(stage="extract", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _validate_evidence(state, output, rater_id=rater_id)
+
+    async def aextract_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
+        output = await acall_structured(
+            model,
+            _extract_prompt(state, templates),
+            EvidenceUnits,
+            meta=CallMeta(stage="extract", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _validate_evidence(state, output, rater_id=rater_id)
+
+    def score_step(state: _ChainState, config: RunnableConfig) -> RaterChainResult:
+        output = call_structured(
+            model,
+            _score_prompt(state, templates),
+            RaterScore,
+            meta=CallMeta(stage="score", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _build_chain_result(state, output, rater_id=rater_id)
+
+    async def ascore_step(state: _ChainState, config: RunnableConfig) -> RaterChainResult:
+        output = await acall_structured(
+            model,
+            _score_prompt(state, templates),
+            RaterScore,
+            meta=CallMeta(stage="score", code=state.request.code, rater_id=rater_id),
+            config=config,
+        )
+        return _build_chain_result(state, output, rater_id=rater_id)
+
+    return (
+        RunnableLambda(_resolve_state)
+        | RunnableLambda(select_step, afunc=aselect_step)
+        | RunnableLambda(extract_step, afunc=aextract_step)
+        | RunnableLambda(score_step, afunc=ascore_step)
+    )
+
+
+def render_rater_prompts(
+    request: RaterInput,
+    templates: RaterTemplates,
+    chain: RaterChainResult,
+) -> dict[str, str]:
+    """用已产出的 `RaterChainResult` 回放该评委链 select / extract / score 三个阶段的 prompt。"""
+    state = replace(
+        _resolve_state(request),
+        selected_unit_ids=list(chain.selected_unit_ids),
+        evidence_unit_ids=list(chain.evidence_unit_ids),
+    )
+    return {
+        "select": _select_prompt(state, templates),
+        "extract": _extract_prompt(state, templates),
+        "score": _score_prompt(state, templates),
+    }

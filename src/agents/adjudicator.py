@@ -10,15 +10,16 @@ Rater3 复议：双链分歧时触发。
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
-from langchain_core.callbacks import Callbacks
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableConfig
 
-from src.agents.llm_call import call_structured, dedupe_ids, reject_out_of_bounds
+from src.agents.llm_call import CallMeta, call_structured, dedupe_ids, reject_out_of_bounds
 from src.agents.outputs import AdjudicatedScore
-from src.agents.prompt_builders import build_adjudication_prompt
+from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
@@ -26,40 +27,50 @@ from src.contracts.scoring import DimensionScore, RaterChainResult
 DEFAULT_ADJUDICATOR_RATER_ID = "rater_3"
 
 
+@dataclass(frozen=True)
+class AdjudicationInput:
+    """Rater3 复议一个观测点所需的上下文。"""
+
+    package: DataPackage
+    dimension: dict[str, Any]
+    rubric: RubricSnapshot
+    chain_a: RaterChainResult
+    chain_b: RaterChainResult
+
+
 def adjudicate(
-    package: DataPackage,
-    dimension: dict[str, Any],
-    rubric: RubricSnapshot,
-    chain_a: RaterChainResult,
-    chain_b: RaterChainResult,
+    request: AdjudicationInput,
     model: BaseChatModel,
     template: ChatPromptTemplate,
-    rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
     *,
-    callbacks: Callbacks = None,
+    rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
+    config: RunnableConfig | None = None,
 ) -> DimensionScore:
     """Rater3 复议一个观测点：看双链各自的证据 unit_ids 与判档理由 + 完整原文 +
     量规锚点（不看双方分数/confidence），产出自己的 DimensionScore。
 
     引用范围是整个 package（不是 chain_a/chain_b 各自的证据子集）；越界拒绝。"""
-    code = str(dimension["code"])
+    code = str(request.dimension["code"])
+    target = PromptTarget(
+        package=request.package,
+        dimension=request.dimension,
+        scale_levels=request.rubric.scale_levels,
+    )
     prompt_text = build_adjudication_prompt(
-        package, dimension, rubric.scale_levels, chain_a, chain_b, template
+        target, request.chain_a, request.chain_b, template=template
     )
     output = call_structured(
         model,
         prompt_text,
         AdjudicatedScore,
-        stage="adjudicate",
-        code=code,
-        rater_id=rater_id,
-        callbacks=callbacks,
+        meta=CallMeta(stage="adjudicate", code=code, rater_id=rater_id),
+        config=config,
     )
 
-    scale_min, scale_max = rubric.scale_min, rubric.scale_max
+    scale_min, scale_max = request.rubric.scale_min, request.rubric.scale_max
     score_val = max(scale_min, min(scale_max, output.proposed_score))
 
-    valid_ids = {unit.id for unit in package.units}
+    valid_ids = {unit.id for unit in request.package.units}
     supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
     if not supporting_unit_ids:

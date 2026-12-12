@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 
 from src.agents import feedback
+from src.agents.feedback import FeedbackInput
 from src.artifacts import (
     dim_dir,
     write_feedback_artifact,
@@ -142,7 +143,9 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     )
     template = load_prompt("configs/prompts/feedback.yaml")
 
-    feedback_report = feedback.build_feedback_report(package, decisions, rubric, provider, template)
+    feedback_report = feedback.build_feedback_report(
+        FeedbackInput(package=package, decisions=decisions, rubric=rubric), provider, template
+    )
     write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", feedback_report)
     # package.json 由 parse 落在 packages/ 下，这里模拟它已经在盘上。
     package_json_path = tmp_path / "packages" / "maker_hackathon" / "s1" / "package.json"

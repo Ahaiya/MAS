@@ -1,7 +1,9 @@
 import pytest
 
 from src.agents import adjudicator
+from src.agents.adjudicator import AdjudicationInput
 from src.agents.llm_call import StructuredOutputError
+from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult
@@ -57,6 +59,16 @@ def _chain(
     )
 
 
+def _request(chain_a: RaterChainResult, chain_b: RaterChainResult) -> AdjudicationInput:
+    return AdjudicationInput(
+        package=_package(),
+        dimension=_DIMENSION,
+        rubric=_rubric(),
+        chain_a=chain_a,
+        chain_b=chain_b,
+    )
+
+
 def _template():
     return load_prompt("configs/prompts/adjudication.yaml")
 
@@ -75,9 +87,7 @@ def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    result = adjudicator.adjudicate(
-        _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-    )
+    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
     assert result.score == 4
     assert result.supporting_unit_ids == [2]
@@ -90,9 +100,7 @@ def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    result = adjudicator.adjudicate(
-        _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-    )
+    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
     assert result.supporting_unit_ids == [2]
 
@@ -103,9 +111,7 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="越界"):
-        adjudicator.adjudicate(
-            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-        )
+        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
 def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
@@ -115,9 +121,7 @@ def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="未引用任何证据"):
-        adjudicator.adjudicate(
-            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-        )
+        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
 def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
@@ -126,9 +130,7 @@ def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="未引用任何证据"):
-        adjudicator.adjudicate(
-            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-        )
+        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
 def test_adjudicate_rejects_a_response_without_a_score() -> None:
@@ -137,20 +139,17 @@ def test_adjudicate_rejects_a_response_without_a_score() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(StructuredOutputError, match="proposed_score: Field required"):
-        adjudicator.adjudicate(
-            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
-        )
+        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
 def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:
     """Rater3 要看到双方的判档理由（分歧的实质在理由里），但仍不给分数与
     confidence——自报的置信度是没有论证的权威感，不该成为它的偏向依据。"""
-    from src.agents.prompt_builders import build_adjudication_prompt
-
     chain_a = _chain("rater_1", 2, [0], rationale="只覆盖了一类用户")
     chain_b = _chain("rater_2", 4, [1], rationale="识别了多类用户及其差异")
+    target = PromptTarget(package=_package(), dimension=_DIMENSION, scale_levels={})
 
-    prompt = build_adjudication_prompt(_package(), _DIMENSION, {}, chain_a, chain_b, _template())
+    prompt = build_adjudication_prompt(target, chain_a, chain_b, template=_template())
 
     assert "只覆盖了一类用户" in prompt
     assert "识别了多类用户及其差异" in prompt

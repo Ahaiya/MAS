@@ -1,6 +1,7 @@
 import pytest
 
 from src.agents import reconcile
+from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.contracts.configuration import PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult, ScoreSource
@@ -51,6 +52,21 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
     )
 
 
+def _request(
+    chains_a: list[RaterChainResult],
+    chains_b: list[RaterChainResult],
+    *,
+    package: DataPackage | None = None,
+) -> ReconcileInput:
+    return ReconcileInput(
+        package=package or _package(),
+        chains_a=chains_a,
+        chains_b=chains_b,
+        rubric=_rubric(),
+        policy=_policy(),
+    )
+
+
 def _adjudication_template():
     return load_prompt("configs/prompts/adjudication.yaml")
 
@@ -72,13 +88,10 @@ def test_all_consensus_does_not_call_rater_3() -> None:
     rater_3_provider = fake_model([])  # 一次调用都不该发生，脚本为空
 
     decisions = reconcile.reconcile(
-        _package(),
-        chains_a,
-        chains_b,
-        _rubric(),
-        _policy(),
-        rater_3_provider,
-        _adjudication_template(),
+        _request(chains_a, chains_b),
+        adjudicator_runtime=AdjudicatorRuntime(
+            model=rater_3_provider, template=_adjudication_template()
+        ),
     )
 
     assert {d.source for d in decisions} == {ScoreSource.CONSENSUS}
@@ -100,7 +113,7 @@ def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministical
         _chain("rater_2", "A4-3", 5),
     ]
 
-    decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())
+    decisions = reconcile.reconcile(_request(chains_a, chains_b))
     by_dim = {d.code: d for d in decisions}
 
     assert by_dim["A4-1"].source == ScoreSource.CONSENSUS
@@ -133,13 +146,10 @@ def test_score_distance_over_one_triggers_adjudication() -> None:
     )
 
     decisions = reconcile.reconcile(
-        _package(),
-        chains_a,
-        chains_b,
-        _rubric(),
-        _policy(),
-        rater_3_provider,
-        _adjudication_template(),
+        _request(chains_a, chains_b),
+        adjudicator_runtime=AdjudicatorRuntime(
+            model=rater_3_provider, template=_adjudication_template()
+        ),
     )
     by_dim = {d.code: d for d in decisions}
 
@@ -172,13 +182,10 @@ def test_adjacent_drift_across_two_dims_triggers_adjudication() -> None:
     )
 
     decisions = reconcile.reconcile(
-        _package(),
-        chains_a,
-        chains_b,
-        _rubric(),
-        _policy(),
-        rater_3_provider,
-        _adjudication_template(),
+        _request(chains_a, chains_b),
+        adjudicator_runtime=AdjudicatorRuntime(
+            model=rater_3_provider, template=_adjudication_template()
+        ),
     )
     by_dim = {d.code: d for d in decisions}
 
@@ -196,7 +203,7 @@ def test_missing_rater_3_provider_raises_instead_of_silent_fallback() -> None:
     chains_b = [_chain("rater_2", "A4-1", 4)]
 
     with pytest.raises(ValueError, match="rater_3"):
-        reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())
+        reconcile.reconcile(_request(chains_a, chains_b))
 
 
 def test_missing_rater_3_provider_is_fine_when_no_conflict() -> None:
@@ -204,7 +211,7 @@ def test_missing_rater_3_provider_is_fine_when_no_conflict() -> None:
     chains_a = [_chain("rater_1", "A4-1", 3)]
     chains_b = [_chain("rater_2", "A4-1", 3)]
 
-    decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())
+    decisions = reconcile.reconcile(_request(chains_a, chains_b))
 
     assert decisions[0].source == ScoreSource.CONSENSUS
 
@@ -219,13 +226,10 @@ def test_adjudicated_decision_unit_ids_resolve_back_to_source_text() -> None:
     package = _package()
 
     decisions = reconcile.reconcile(
-        package,
-        chains_a,
-        chains_b,
-        _rubric(),
-        _policy(),
-        rater_3_provider,
-        _adjudication_template(),
+        _request(chains_a, chains_b, package=package),
+        adjudicator_runtime=AdjudicatorRuntime(
+            model=rater_3_provider, template=_adjudication_template()
+        ),
     )
 
     cited_texts = [package.get_unit(uid).markdown for uid in decisions[0].unit_ids]
@@ -240,4 +244,4 @@ def test_mismatched_dimension_sets_raise() -> None:
     chains_b = [_chain("rater_2", "A4-2", 3)]
 
     with pytest.raises(ValueError, match="覆盖的观测点不一致"):
-        reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())
+        reconcile.reconcile(_request(chains_a, chains_b))

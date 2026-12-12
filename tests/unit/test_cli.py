@@ -498,3 +498,72 @@ def test_config_validate_reports_missing_model_config(configs_root: Path) -> Non
 
     assert result.exit_code == 1
     assert "model_config" in result.output
+
+
+# ── prompt ────────────────────────────────────────────────────────────────────
+
+
+def test_prompt_command_replays_stage_prompts_from_artifacts(
+    configs_root: Path, packages_root: Path, tmp_path: Path
+) -> None:
+    """CLI `prompt` 与 Engine 共用评委链：回放出的三段 prompt 与实际发给模型的逐字一致。"""
+    from src.engine import Engine
+    from tests.support.fake_llm import CallLog, LLMCall, scripted_models
+
+    (configs_root / "tasks" / "testtask" / "guidance.yaml").write_text(
+        'overall: "重点看实验误差。"\n', encoding="utf-8"
+    )
+    output_dir = tmp_path / "artifacts"
+    package = DataPackage.model_validate_json(
+        (packages_root / "testtask" / "student1" / "package.json").read_text(encoding="utf-8")
+    )
+
+    def _respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "select":
+            return {"selected_unit_ids": [0]}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "confidence": 0.8,
+                "rationale": "证据充分",
+            }
+        if call.stage == "feedback":
+            return "反馈正文"
+        raise AssertionError(call.stage)
+
+    log = CallLog()
+    engine = Engine.from_configs(
+        configs_root,
+        "testtask",
+        models=scripted_models(_respond, log),
+        output_dir=output_dir,
+    )
+    engine.evaluate(package, dim="d1")
+
+    for stage in ("select", "extract", "score"):
+        result = runner.invoke(
+            cli.app,
+            [
+                "prompt",
+                "--task",
+                "testtask",
+                "--submission",
+                "student1",
+                "--dim",
+                "d1",
+                "--stage",
+                stage,
+                "--configs",
+                str(configs_root),
+                "--packages",
+                str(packages_root),
+                "--output-dir",
+                str(output_dir),
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        sent = log.prompts(stage=stage, code="D1-1", rater="rater_1")[0]
+        assert sent in result.output
