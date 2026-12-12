@@ -825,3 +825,34 @@ def test_no_guidance_file_leaves_prompts_and_trace_clean(configs_root: Path) -> 
     assert trace.guidance == ""
     assert trace.guidance_fingerprint == ""
     assert all("Teacher Guidance" not in r.prompt for r in rater_1.calls)
+
+
+# ── 线程安全 ────────────────────────────────────────────────────────────────
+
+
+def test_one_engine_can_serve_concurrent_evaluations(configs_root_multi: Path) -> None:
+    """调用追踪属于每次评价，而不是 Engine：并发的两次评价各自只记自己的调用。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    models: dict[str, BaseChatModel] = {
+        "rater_1": _stage_aware_model(name="r1"),
+        "rater_2": _stage_aware_model(name="r2"),
+        "feedback": ScriptedChatModel(responder=lambda call: "反馈"),
+    }
+    engine = Engine.from_configs(
+        configs_root_multi,
+        "testtask",
+        models=models,
+        output_dir=configs_root_multi.parent / "artifacts",
+    )
+
+    def run(submission: str) -> int:
+        units = _package().units
+        package = DataPackage(package_id=f"testtask/{submission}", units=units, provenance={})
+        return len(engine.evaluate(package, dim="d1")["d1"].run_trace.stage_traces)
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        counts = list(pool.map(run, [f"s{i}" for i in range(4)]))
+
+    # 3 个观测点 × (2 位评委 × 3 个阶段 + 1 次反馈)
+    assert counts == [21, 21, 21, 21]
