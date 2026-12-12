@@ -66,7 +66,10 @@ def select(
     都是「判相关性」的背景，都不进判档阶段。"""
     code = str(dimension["code"])
     prompt_text = build_rater_select_prompt(
-        package, dimension, rubric.scale_levels, template,
+        package,
+        dimension,
+        rubric.scale_levels,
+        template,
         preview_bytes=preview_bytes,
         indicator_description=indicator_description,
         guidance=guidance,
@@ -103,7 +106,11 @@ def extract(
     `guidance` 同 select：教师的评阅指引，无则空串。"""
     code = str(dimension["code"])
     prompt_text = build_rater_extraction_prompt(
-        package, selected_unit_ids, dimension, rubric.scale_levels, template,
+        package,
+        selected_unit_ids,
+        dimension,
+        rubric.scale_levels,
+        template,
         indicator_description=indicator_description,
         guidance=guidance,
     )
@@ -154,7 +161,9 @@ def score(
     score_val = max(scale_min, min(scale_max, raw_score))
 
     supporting_unit_ids = coerce_int_ids(data.get("supporting_unit_ids"))
-    reject_out_of_bounds(supporting_unit_ids, set(evidence_unit_ids), rater_id=rater_id, stage="score")
+    reject_out_of_bounds(
+        supporting_unit_ids, set(evidence_unit_ids), rater_id=rater_id, stage="score"
+    )
 
     return DimensionScore(
         score=score_val,
@@ -187,17 +196,30 @@ def run_chain(
     # 指标解释只进选段与取证：这两步判的是「相关不相关」，多给背景是净收益；
     # 判档阶段它会和锚点抢判档依据，放大两位评委的分歧，故不注入。
     selected_unit_ids = select(
-        package, dimension, rubric, provider, select_template, rater_id,
+        package,
+        dimension,
+        rubric,
+        provider,
+        select_template,
+        rater_id,
         preview_bytes=preview_bytes,
         indicator_description=rubric.indicator_description,
         guidance=guidance,
     )
     evidence_unit_ids = extract(
-        package, selected_unit_ids, dimension, rubric, provider, extraction_template, rater_id,
+        package,
+        selected_unit_ids,
+        dimension,
+        rubric,
+        provider,
+        extraction_template,
+        rater_id,
         indicator_description=rubric.indicator_description,
         guidance=guidance,
     )
-    dimension_score = score(package, evidence_unit_ids, dimension, rubric, provider, scoring_template, rater_id)
+    dimension_score = score(
+        package, evidence_unit_ids, dimension, rubric, provider, scoring_template, rater_id
+    )
 
     return RaterChainResult(
         rater_id=rater_id,

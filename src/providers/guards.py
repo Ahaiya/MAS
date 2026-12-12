@@ -32,11 +32,12 @@ from src.providers.base import (
 
 # ── RetryConfig ───────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class RetryConfig:
     """
     GuardedProvider 重试和超时行为的配置。
-    
+
     属性：
         max_retries          : 首次调用失败后的*额外*尝试次数。
                                0 表示不重试（快速失败）。
@@ -52,24 +53,22 @@ class RetryConfig:
 
     def __post_init__(self) -> None:
         if self.max_retries < 0:
-            raise ValueError(
-                f"RetryConfig.max_retries must be >= 0, got {self.max_retries}"
-            )
+            raise ValueError(f"RetryConfig.max_retries must be >= 0, got {self.max_retries}")
         if self.retry_delay_seconds < 0.0:
             raise ValueError(
-                f"RetryConfig.retry_delay_seconds must be >= 0.0, "
-                f"got {self.retry_delay_seconds}"
+                f"RetryConfig.retry_delay_seconds must be >= 0.0, got {self.retry_delay_seconds}"
             )
 
 
 # ── GuardedProvider ───────────────────────────────────────────────────────────
 
+
 class GuardedProvider(BaseProvider):
     """
     用重试和超时守护层包装 BaseProvider 的装饰器。
-    
+
     用法::
-    
+
         inner = OpenAICompatibleProvider(api_key=..., model_id=...)
         guarded = GuardedProvider(inner, RetryConfig(max_retries=3, timeout_seconds=30))
         response = guarded.complete(request)"""
@@ -91,13 +90,13 @@ class GuardedProvider(BaseProvider):
     def complete(self, request: LLMRequest) -> LLMResponse:
         """
         带重试和超时执行内部 provider 的 complete()。
-        
+
         重试策略：
         - 只有 ProviderCallError 触发重试。
         - ProviderParseError 立即重新抛出（不重试）。
         - 在总共 max_retries+1 次尝试后，最后一个 ProviderCallError
           被重新抛出。
-        
+
         超时策略：
         - 当设置了 timeout_seconds 时，调用在后台线程中运行。
         - 如果未在 timeout_seconds 内完成，将抛出 ProviderCallError
@@ -130,7 +129,6 @@ class GuardedProvider(BaseProvider):
                 return future.result(timeout=self._config.timeout_seconds)
             except FuturesTimeoutError as exc:
                 raise ProviderCallError(
-                    f"Provider call exceeded timeout of "
-                    f"{self._config.timeout_seconds}s",
+                    f"Provider call exceeded timeout of {self._config.timeout_seconds}s",
                     status_code=None,
                 ) from exc

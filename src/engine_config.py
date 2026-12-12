@@ -88,11 +88,11 @@ def _entry_from_dict(raw: dict[str, Any], *, label: str) -> ProviderEntryConfig:
 def validate_model_config(model_config_path: Path) -> dict[str, ProviderEntryConfig]:
     """只校验结构、不建 provider、不读密钥，因此没有 .env 也能在 CI 里跑。
 
-        Returns:
-            {角色名: ProviderEntryConfig}，供调用方进一步建 provider 或打印摘要。
+    Returns:
+        {角色名: ProviderEntryConfig}，供调用方进一步建 provider 或打印摘要。
 
-        Raises:
-            EngineConfigError: 文件缺失、providers 段缺失、必需角色缺失，或条目字段不全。"""
+    Raises:
+        EngineConfigError: 文件缺失、providers 段缺失、必需角色缺失，或条目字段不全。"""
     data = _load(model_config_path)
 
     providers_raw = data.get("providers")
@@ -117,11 +117,11 @@ def load_providers_from_model_config(
 ) -> dict[str, BaseProvider]:
     """校验结构后逐个建 provider。
 
-        rater_3 允许缺失——它只在真正触发仲裁时才需要，报错时机在 reconcile.py。
+    rater_3 允许缺失——它只在真正触发仲裁时才需要，报错时机在 reconcile.py。
 
-        Raises:
-            EngineConfigError: 结构不合法，或某个 api_key_env 在环境里没有值。
-                密钥没配是最常见的首次运行错误，归到这里 CLI 才能印一行人话。"""
+    Raises:
+        EngineConfigError: 结构不合法，或某个 api_key_env 在环境里没有值。
+            密钥没配是最常见的首次运行错误，归到这里 CLI 才能印一行人话。"""
     entries = validate_model_config(model_config_path)
     try:
         return {name: build_provider(entry, retry_config) for name, entry in entries.items()}
@@ -148,8 +148,8 @@ def _runtime_section(model_config_path: Path) -> dict[str, Any]:
 def load_context_budget_tokens(model_config_path: Path) -> int:
     """读 runtime.context_budget_tokens，缺省回落 DEFAULT_CONTEXT_BUDGET_TOKENS。
 
-        它决定超预算时从尾部丢弃哪些单元，与模型上下文窗口硬耦合——所以住在
-        providers 旁边：换一个窗口更小的模型时，改模型的人一眼能看到它。"""
+    它决定超预算时从尾部丢弃哪些单元，与模型上下文窗口硬耦合——所以住在
+    providers 旁边：换一个窗口更小的模型时，改模型的人一眼能看到它。"""
     if not model_config_path.exists():
         return DEFAULT_CONTEXT_BUDGET_TOKENS
 
@@ -163,13 +163,13 @@ def load_context_budget_tokens(model_config_path: Path) -> int:
 def load_runtime_config(model_config_path: Path) -> tuple[int, RetryConfig]:
     """读 runtime 段，返回 (max_workers, RetryConfig)。
 
-        「整段缺失 → 用默认值」是有意为之：runtime 是性能与健壮性旋钮而非必需配置，
-        且注入 providers 的测试路径根本没有 model_config 文件，仍要能拿到一套默认值。
+    「整段缺失 → 用默认值」是有意为之：runtime 是性能与健壮性旋钮而非必需配置，
+    且注入 providers 的测试路径根本没有 model_config 文件，仍要能拿到一套默认值。
 
-        但「写了却写错」是另一回事——拼错的键、0 或负数、非数字，全都当场报错。
-        静默顺着默认值滑过去，会让人以为自己调了参数而实际没有（`max_worker: 3`
-        拼错一个字母就白调），或者把一句与配置无关的报错推迟到 ThreadPoolExecutor
-        里才炸（`max_workers: 0`）。"""
+    但「写了却写错」是另一回事——拼错的键、0 或负数、非数字，全都当场报错。
+    静默顺着默认值滑过去，会让人以为自己调了参数而实际没有（`max_worker: 3`
+    拼错一个字母就白调），或者把一句与配置无关的报错推迟到 ThreadPoolExecutor
+    里才炸（`max_workers: 0`）。"""
     if not model_config_path.exists():
         return DEFAULT_MAX_WORKERS, _default_retry_config()
 

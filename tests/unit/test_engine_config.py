@@ -305,7 +305,10 @@ def test_context_budget_is_read_from_runtime(tmp_path: Path) -> None:
 
 
 def test_context_budget_falls_back_to_default(tmp_path: Path) -> None:
-    assert load_context_budget_tokens(_write(tmp_path, _minimal_config())) == DEFAULT_CONTEXT_BUDGET_TOKENS
+    assert (
+        load_context_budget_tokens(_write(tmp_path, _minimal_config()))
+        == DEFAULT_CONTEXT_BUDGET_TOKENS
+    )
     assert DEFAULT_CONTEXT_BUDGET_TOKENS == 48000
 
 

@@ -80,9 +80,7 @@ class DataPackage:
         seen_ids = set()
         for unit in self.units:
             if unit.id in seen_ids:
-                raise ValueError(
-                    f"DataPackage '{self.package_id}': duplicate unit id {unit.id}."
-                )
+                raise ValueError(f"DataPackage '{self.package_id}': duplicate unit id {unit.id}.")
             seen_ids.add(unit.id)
 
     def get_unit(self, unit_id: int) -> Unit | None:

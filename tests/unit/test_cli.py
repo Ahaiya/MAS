@@ -101,8 +101,18 @@ def _run_eval(
 ) -> Any:
     return runner.invoke(
         cli.app,
-        ["eval", "--packages", str(packages), "--configs", str(configs), "--task", task,
-         "--submission", submission, *extra],
+        [
+            "eval",
+            "--packages",
+            str(packages),
+            "--configs",
+            str(configs),
+            "--task",
+            task,
+            "--submission",
+            submission,
+            *extra,
+        ],
     )
 
 
@@ -138,10 +148,16 @@ def _evaluation(
             "radar": [],
             "dimensions": {
                 f"{dim_id}_1": {
-                    "final_score": 3, "source": "consensus", "unit_ids": [0], "feedback": "还行",
+                    "final_score": 3,
+                    "source": "consensus",
+                    "unit_ids": [0],
+                    "feedback": "还行",
                 },
                 f"{dim_id}_2": {
-                    "final_score": 4, "source": "adjudicated", "unit_ids": [1], "feedback": "不错",
+                    "final_score": 4,
+                    "source": "adjudicated",
+                    "unit_ids": [1],
+                    "feedback": "不错",
                 },
             },
         },
@@ -249,9 +265,7 @@ def test_eval_必须给_task_并列出可选任务(
 def test_eval_必须给_submission(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
-    result = runner.invoke(
-        cli.app, ["eval", "--configs", str(configs_root), "--task", "testtask"]
-    )
+    result = runner.invoke(cli.app, ["eval", "--configs", str(configs_root), "--task", "testtask"])
 
     assert result.exit_code == 1
     assert "--submission" in result.output
@@ -414,7 +428,6 @@ def test_config_validate_fails_when_task_has_no_rubrics(configs_root: Path) -> N
 # ── config validate 覆盖 model_config ─────────────────────────────────────────
 
 
-
 def test_config_validate_also_checks_model_config(configs_root: Path) -> None:
     """model_config 现在是模型/参数的唯一来源且必填项变多，config validate 必须
     一并校验它——否则漏填 model 要等到真跑评价才炸。"""
@@ -437,7 +450,9 @@ def test_config_validate_fails_when_model_config_missing_required_field(configs_
     assert "model" in result.output and "rater_2" in result.output
 
 
-def test_config_validate_fails_when_model_config_missing_required_provider(configs_root: Path) -> None:
+def test_config_validate_fails_when_model_config_missing_required_provider(
+    configs_root: Path,
+) -> None:
     lines = [ln for ln in _MODEL_CONFIG_OK.splitlines() if "rater_2:" not in ln]
     (configs_root / "model_config.yaml").write_text("\n".join(lines), encoding="utf-8")
 

@@ -125,7 +125,7 @@ def test_changing_the_number_of_levels_changes_the_fingerprint(tmp_path: Path) -
     five_levels = (
         _RUBRIC_YAML.replace("max: 4", "max: 5")
         .replace('    4: "优秀"', '    5: "卓越"\n    4: "优秀"')
-        .replace('anchors: {4:', "anchors: {5: \"五档\", 4:")
+        .replace("anchors: {4:", 'anchors: {5: "五档", 4:')
     )
 
     assert _fingerprint_of(tmp_path, five_levels) != baseline
@@ -155,7 +155,9 @@ def test_changed_source_changes_the_fingerprint() -> None:
     """分没变但这次是仲裁出来的——教师要知道，这条分的可信度不是一回事。"""
     base = {"A1-1": (4, ScoreSource.CONSENSUS.value)}
 
-    assert score_fingerprint({"A1-1": (4, ScoreSource.ADJUDICATED.value)}) != score_fingerprint(base)
+    assert score_fingerprint({"A1-1": (4, ScoreSource.ADJUDICATED.value)}) != score_fingerprint(
+        base
+    )
 
 
 def test_missing_code_changes_the_fingerprint() -> None:

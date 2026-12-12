@@ -150,12 +150,12 @@ class Engine:
         guidance = load_task_guidance(configs_root, task_id)
 
         loader = PromptLoader()
-        templates = {
-            name: loader.load(prompt_path(configs_root, name)) for name in PROMPT_STAGES
-        }
+        templates = {name: loader.load(prompt_path(configs_root, name)) for name in PROMPT_STAGES}
 
         resolved_model_config_path = (
-            Path(model_config_path) if model_config_path is not None else configs_root / "model_config.yaml"
+            Path(model_config_path)
+            if model_config_path is not None
+            else configs_root / "model_config.yaml"
         )
         # runtime 段先读：超时/重试要传给 build_provider，并发上限归 Engine 自己用。
         # 注入 providers（测试用）时也照读，好让并发上限在两条路径上保持一致。
@@ -183,7 +183,9 @@ class Engine:
 
     def _rubric_for(self, dim_id: str) -> RubricSnapshot:
         if dim_id not in self._rubric_cache:
-            self._rubric_cache[dim_id] = load_dimension_rubric(self._configs_root, self._active_task_id, dim_id)
+            self._rubric_cache[dim_id] = load_dimension_rubric(
+                self._configs_root, self._active_task_id, dim_id
+            )
         return self._rubric_cache[dim_id]
 
     def _discover_dim_ids(self) -> list[str]:
@@ -202,15 +204,34 @@ class Engine:
         guidance: str,
     ) -> RaterChainResult:
         selected = rater.select(
-            package, dimension, rubric, provider, self._templates["select"], rater_id,
-            rubric.indicator_description, guidance,
+            package,
+            dimension,
+            rubric,
+            provider,
+            self._templates["select"],
+            rater_id,
+            rubric.indicator_description,
+            guidance,
         )
         evidence = rater.extract(
-            package, selected, dimension, rubric, provider, self._templates["extraction"], rater_id,
-            rubric.indicator_description, guidance,
+            package,
+            selected,
+            dimension,
+            rubric,
+            provider,
+            self._templates["extraction"],
+            rater_id,
+            rubric.indicator_description,
+            guidance,
         )
         dimension_score = rater.score(
-            package, evidence, dimension, rubric, provider, self._templates["scoring"], rater_id,
+            package,
+            evidence,
+            dimension,
+            rubric,
+            provider,
+            self._templates["scoring"],
+            rater_id,
         )
         return RaterChainResult(
             rater_id=rater_id,
@@ -233,8 +254,12 @@ class Engine:
         异常原样向上抛出，由`_evaluate_one` 捕获并把这一个观测点标记失败。"""
 
         code = str(dimension["code"])
-        chain_a = self._run_rater_chain(package, code, dimension, rubric, rater_1, "rater_1", guidance)
-        chain_b = self._run_rater_chain(package, code, dimension, rubric, rater_2, "rater_2", guidance)
+        chain_a = self._run_rater_chain(
+            package, code, dimension, rubric, rater_1, "rater_1", guidance
+        )
+        chain_b = self._run_rater_chain(
+            package, code, dimension, rubric, rater_2, "rater_2", guidance
+        )
         return chain_a, chain_b
 
     def _drain_stage_traces(self) -> list[StageTrace]:
@@ -242,7 +267,9 @@ class Engine:
         并发下各条记录的产生顺序不确定，按 观测点 → 阶段 → rater 排序，让 run_trace.json 在同样地输入下逐行可比。"""
 
         traces = [t for provider in self._providers.values() for t in provider.drain_traces()]
-        return sorted(traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or ""))
+        return sorted(
+            traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or "")
+        )
 
     def _empty_evaluation(
         self,
@@ -312,10 +339,14 @@ class Engine:
         with ThreadPoolExecutor(max_workers=self._max_workers) as executor:
             future_to_code = {
                 executor.submit(
-                    self._run_dimension_chains, package, dimension, rubric, rater_1, rater_2, guidance_text
-                ): str(
-                    dimension["code"]
-                )
+                    self._run_dimension_chains,
+                    package,
+                    dimension,
+                    rubric,
+                    rater_1,
+                    rater_2,
+                    guidance_text,
+                ): str(dimension["code"])
                 for dimension in dimensions
             }
             for future in as_completed(future_to_code):
@@ -328,7 +359,6 @@ class Engine:
                 chains_a.append(chain_a)
                 chains_b.append(chain_b)
 
-
         if not chains_a:
             return self._empty_evaluation(
                 dim_id, self._drain_stage_traces(), failed_codes, guidance_text, rubric
@@ -337,11 +367,21 @@ class Engine:
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
         # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目（带观测点 code），不需要在这里手工插桩。
         decisions = reconcile.reconcile(
-            package, chains_a, chains_b, rubric, self._policy, rater_3, self._templates.get("adjudication")
+            package,
+            chains_a,
+            chains_b,
+            rubric,
+            self._policy,
+            rater_3,
+            self._templates.get("adjudication"),
         )
 
         feedback_report_dict = feedback.build_feedback_report(
-            package, decisions, rubric, feedback_provider, self._templates["feedback"],
+            package,
+            decisions,
+            rubric,
+            feedback_provider,
+            self._templates["feedback"],
         )
         stage_traces = self._drain_stage_traces()
 
@@ -374,7 +414,9 @@ class Engine:
 
     # ── Facade ─────────────────────────────────────────────────────────────────
 
-    def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimensionEvaluation]:
+    def evaluate(
+        self, package: DataPackage, dim: str | None = None
+    ) -> dict[str, DimensionEvaluation]:
         """执行 rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback；
         同一二级指标下各观测点的 rate 阶段并发执行，其余阶段串行。
 
@@ -397,8 +439,14 @@ class Engine:
         results: dict[str, DimensionEvaluation] = {}
         for dim_id in dim_ids:
             evaluation = self._evaluate_one(package, dim_id)
-            write_feedback_artifact(self._output_dir, task, submission, dim_id, evaluation.feedback_report)
-            write_rater_chains_artifact(self._output_dir, task, submission, dim_id, evaluation.rater_chains_report)
-            write_run_trace_artifact(self._output_dir, task, submission, dim_id, evaluation.run_trace.to_dict())
+            write_feedback_artifact(
+                self._output_dir, task, submission, dim_id, evaluation.feedback_report
+            )
+            write_rater_chains_artifact(
+                self._output_dir, task, submission, dim_id, evaluation.rater_chains_report
+            )
+            write_run_trace_artifact(
+                self._output_dir, task, submission, dim_id, evaluation.run_trace.to_dict()
+            )
             results[dim_id] = evaluation
         return results

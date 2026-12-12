@@ -21,11 +21,12 @@ from jinja2 import Environment, StrictUndefined
 
 # ── 值对象 ──────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class PromptTemplate:
     """
     已解析并验证的 prompt 模板。
-    
+
     Attributes:
         template_text : 原始 Jinja2 模板字符串（尚未渲染）。
         source_path   : 加载此模板的文件路径或标识符。"""
@@ -36,25 +37,26 @@ class PromptTemplate:
 
 # ── 加载器 ────────────────────────────────────────────────────────────────────
 
+
 class PromptLoader:
     """
     从 YAML 文件加载并渲染 Jinja2 prompt 模板。
-    
+
     模板 YAML 格式::
-    
+
         prompt_template: |
           Hello {{ name }}!"""
 
     def load(self, path: str | Path) -> PromptTemplate:
         """
         将 YAML prompt 模板文件加载到 PromptTemplate 中。
-        
+
         Args:
             path: YAML 模板文件的绝对或相对路径。
-        
+
         Returns:
             填充了 template_text 的 PromptTemplate。
-        
+
         Raises:
             FileNotFoundError: 如果文件不存在。
             yaml.YAMLError   : 如果文件包含无效的 YAML。
@@ -70,9 +72,7 @@ class PromptLoader:
             raise yaml.YAMLError(f"Invalid YAML in '{file_path}': {exc}") from exc
 
         if not isinstance(data, dict) or not isinstance(data.get("prompt_template"), str):
-            raise ValueError(
-                f"'{file_path}' is missing required string key 'prompt_template'."
-            )
+            raise ValueError(f"'{file_path}' is missing required string key 'prompt_template'.")
 
         return PromptTemplate(
             template_text=data["prompt_template"],
@@ -86,10 +86,10 @@ class PromptLoader:
         prompts_root: str | Path = "configs/prompts",
     ) -> PromptTemplate:
         """如果存在 override 模板则加载；否则加载 global 模板。
-        
-                查找顺序:
-                1) {prompts_root}/{template_name}_overrides/{dimension_id}.yaml
-                2) {prompts_root}/{template_name}.yaml"""
+
+        查找顺序:
+        1) {prompts_root}/{template_name}_overrides/{dimension_id}.yaml
+        2) {prompts_root}/{template_name}.yaml"""
         name = Path(template_name).stem
         root = Path(prompts_root)
         override_path = root / f"{name}_overrides" / f"{dimension_id}.yaml"
@@ -100,16 +100,16 @@ class PromptLoader:
     def render(self, template: PromptTemplate, context: dict[str, Any]) -> str:
         """
         使用提供的 context dict 渲染 PromptTemplate。
-        
+
         使用 Jinja2 StrictUndefined，以便模板中引用但 context 中缺失的任何变量会立即抛出 UndefinedError。
-        
+
         Args:
             template: 之前由 load() 返回的 PromptTemplate。
             context : 模板的变量绑定 dict。
-        
+
         Returns:
             渲染后的字符串。
-        
+
         Raises:
             jinja2.UndefinedError: 如果模板变量不在 context 中。
             jinja2.TemplateError : 出现其他 Jinja2 渲染错误时。"""

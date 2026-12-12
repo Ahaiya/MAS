@@ -29,7 +29,9 @@ def _rubric() -> RubricSnapshot:
 
 def _package() -> DataPackage:
     units = [
-        Unit(id=0, markdown="老年用户经常无法看懂界面文字。", type="text", source_file="a.md", page=0),
+        Unit(
+            id=0, markdown="老年用户经常无法看懂界面文字。", type="text", source_file="a.md", page=0
+        ),
         Unit(id=1, markdown="年轻用户反馈良好。", type="text", source_file="a.md", page=0),
         Unit(id=2, markdown="与本维度无关的一句话。", type="text", source_file="a.md", page=0),
     ]
@@ -52,7 +54,9 @@ def test_select_returns_ids_from_scripted_response() -> None:
     select_t, _, _ = _templates()
     provider = FakeProvider([fake_response({"selected_unit_ids": [0, 1]})])
 
-    selected = rater.select(_package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, "")
+    selected = rater.select(
+        _package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, ""
+    )
 
     assert selected == [0, 1]
 
@@ -61,7 +65,9 @@ def test_select_silently_filters_hallucinated_ids() -> None:
     select_t, _, _ = _templates()
     provider = FakeProvider([fake_response({"selected_unit_ids": [0, 999]})])
 
-    selected = rater.select(_package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, "")
+    selected = rater.select(
+        _package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, ""
+    )
 
     assert selected == [0]
 
@@ -73,7 +79,9 @@ def test_extract_returns_evidence_ids_from_scripted_response() -> None:
     _, extract_t, _ = _templates()
     provider = FakeProvider([fake_response({"evidence_unit_ids": [0]})])
 
-    evidence = rater.extract(_package(), [0, 1], _DIMENSION, _rubric(), provider, extract_t, "rater_1", _INDICATOR, "")
+    evidence = rater.extract(
+        _package(), [0, 1], _DIMENSION, _rubric(), provider, extract_t, "rater_1", _INDICATOR, ""
+    )
 
     assert evidence == [0]
 
@@ -83,7 +91,17 @@ def test_extract_rejects_out_of_bounds_unit_id() -> None:
     provider = FakeProvider([fake_response({"evidence_unit_ids": [2]})])
 
     with pytest.raises(ValueError, match="越界"):
-        rater.extract(_package(), [0, 1], _DIMENSION, _rubric(), provider, extract_t, "rater_1", _INDICATOR, "")
+        rater.extract(
+            _package(),
+            [0, 1],
+            _DIMENSION,
+            _rubric(),
+            provider,
+            extract_t,
+            "rater_1",
+            _INDICATOR,
+            "",
+        )
 
 
 # ── score ────────────────────────────────────────────────────────────────────
@@ -92,7 +110,16 @@ def test_extract_rejects_out_of_bounds_unit_id() -> None:
 def test_score_produces_dimension_score_from_scripted_response() -> None:
     _, _, score_t = _templates()
     provider = FakeProvider(
-        [fake_response({"proposed_score": 4, "supporting_unit_ids": [0], "confidence": 0.9, "rationale": "理由"})]
+        [
+            fake_response(
+                {
+                    "proposed_score": 4,
+                    "supporting_unit_ids": [0],
+                    "confidence": 0.9,
+                    "rationale": "理由",
+                }
+            )
+        ]
     )
 
     dim_score = rater.score(_package(), [0], _DIMENSION, _rubric(), provider, score_t, "rater_1")
@@ -140,14 +167,26 @@ def test_run_chain_produces_rater_chain_result_end_to_end() -> None:
             fake_response({"selected_unit_ids": [0, 1]}),
             fake_response({"evidence_unit_ids": [0]}),
             fake_response(
-                {"proposed_score": 4, "supporting_unit_ids": [0], "confidence": 0.85, "rationale": "有清晰证据"}
+                {
+                    "proposed_score": 4,
+                    "supporting_unit_ids": [0],
+                    "confidence": 0.85,
+                    "rationale": "有清晰证据",
+                }
             ),
         ]
     )
 
     result = rater.run_chain(
-        _package(), "A4-1", _rubric(), provider, select_t, extract_t, score_t,
-        rater_id="rater_1", guidance="",
+        _package(),
+        "A4-1",
+        _rubric(),
+        provider,
+        select_t,
+        extract_t,
+        score_t,
+        rater_id="rater_1",
+        guidance="",
     )
 
     assert result.rater_id == "rater_1"
@@ -171,7 +210,17 @@ def test_run_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
     )
     package = _package()
 
-    result = rater.run_chain(package, "A4-1", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_2", guidance="")
+    result = rater.run_chain(
+        package,
+        "A4-1",
+        _rubric(),
+        provider,
+        select_t,
+        extract_t,
+        score_t,
+        rater_id="rater_2",
+        guidance="",
+    )
 
     cited_texts = [package.get_unit(uid).markdown for uid in result.evidence_unit_ids]
     assert cited_texts == ["老年用户经常无法看懂界面文字。", "与本维度无关的一句话。"]
@@ -182,4 +231,14 @@ def test_run_chain_raises_on_unknown_dimension() -> None:
     provider = FakeProvider([])
 
     with pytest.raises(ValueError):
-        rater.run_chain(_package(), "does_not_exist", _rubric(), provider, select_t, extract_t, score_t, rater_id="rater_1", guidance="")
+        rater.run_chain(
+            _package(),
+            "does_not_exist",
+            _rubric(),
+            provider,
+            select_t,
+            extract_t,
+            score_t,
+            rater_id="rater_1",
+            guidance="",
+        )

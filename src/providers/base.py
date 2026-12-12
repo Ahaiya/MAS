@@ -24,6 +24,7 @@ from typing import Any
 
 # ── 值对象 ──────────────────────────────────────────────────────────────────
 
+
 @dataclass(frozen=True)
 class TokenUsage:
     """Provider 调用返回的 token 统计。"""
@@ -37,7 +38,7 @@ class TokenUsage:
 class LLMRequest:
     """
     与 Provider 无关的请求封装。
-    
+
     Fields:
         prompt        : 主要用户/任务 prompt 文本（必填，非空）。
         system        : 单独传递的可选 system 指令。
@@ -62,7 +63,7 @@ class LLMRequest:
 class LLMResponse:
     """
     与 Provider 无关的响应封装。
-    
+
     Fields:
         content         : 来自模型的原始文本内容。
         structured_data : 解析后的结构化输出（当提供了 output_schema 且解析成功时设置；否则为 None）。
@@ -79,6 +80,7 @@ class LLMResponse:
 
 # ── 能力枚举 ────────────────────────────────────────────────────────────────
 
+
 class ProviderCapability(Enum):
     """Provider 可能声明的能力。"""
 
@@ -88,12 +90,14 @@ class ProviderCapability(Enum):
 
 # ── 错误层级 ────────────────────────────────────────────────────────────────
 
+
 class ProviderError(Exception):
     """所有 provider 级别错误的基类。"""
 
 
 class ProviderCallError(ProviderError):
     """当底层 API 调用失败时引发（network, auth, rate-limit, …）。"""
+
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
@@ -109,16 +113,17 @@ class ProviderParseError(ProviderError):
 
 # ── 抽象基类 Provider ───────────────────────────────────────────────────────
 
+
 class BaseProvider(abc.ABC):
     """
     所有 LLM provider 适配器的抽象基类。
-    
+
     具体 provider 负责：
     - 将 LLMRequest 格式化为特定于 API 的 payload。
     - 执行 API 调用（内部管理重试/超时）。
     - 将 API 响应解析为 LLMResponse。
     - 失败时引发 ProviderCallError 或 ProviderParseError。
-    
+
     具体 provider 绝不能：
     - 包含 rubric 语义（维度名称、分数范围、描述符逻辑）。
     - 包含 policy 逻辑（冲突解决、分数组合、引用规则）。
@@ -138,13 +143,13 @@ class BaseProvider(abc.ABC):
     def complete(self, request: LLMRequest) -> LLMResponse:
         """
         执行单次补全调用。
-        
+
         Args:
             request: 包含 prompt、可选 system 消息、可选 model 覆盖、可选输出 schema 和 params 的 LLMRequest。
-        
+
         Returns:
             包含 content、可选 structured_data 和 usage 信息的 LLMResponse。
-        
+
         Raises:
             ProviderCallError: 如果 API 调用本身失败。
             ProviderParseError: 如果响应无法解析。"""

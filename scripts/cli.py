@@ -228,10 +228,7 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     for dim_id in dim_ids:
         rubric = load_dimension_rubric(configs_root, task_id, dim_id)
         codes = [str(d["code"]) for d in rubric.dimensions]
-        lines.append(
-            f"OK  二级指标       : {dim_id}"
-            f"（{len(codes)} 个观测点：{', '.join(codes)}）"
-        )
+        lines.append(f"OK  二级指标       : {dim_id}（{len(codes)} 个观测点：{', '.join(codes)}）")
 
     # model_config 是模型/参数的唯一来源且必填项不少，一并校验结构——否则漏填
     # model 要等到真跑评价、建 provider 时才炸。只看字段在不在，不读密钥、不建
@@ -265,7 +262,13 @@ def config_validate(
 
     try:
         lines = _validate_configs(configs, task_id)
-    except (ConfigCompileError, EngineConfigError, ValueError, FileNotFoundError, yaml.YAMLError) as exc:
+    except (
+        ConfigCompileError,
+        EngineConfigError,
+        ValueError,
+        FileNotFoundError,
+        yaml.YAMLError,
+    ) as exc:
         raise _exit_with_error(str(exc)) from exc
 
     for line in lines:
@@ -330,8 +333,13 @@ def _render_stage_prompts(
             package, dimension, levels, templates["select"], rubric.indicator_description, guidance
         ),
         "extract": build_rater_extraction_prompt(
-            package, chain.selected_unit_ids, dimension, levels, templates["extraction"],
-            rubric.indicator_description, guidance,
+            package,
+            chain.selected_unit_ids,
+            dimension,
+            levels,
+            templates["extraction"],
+            rubric.indicator_description,
+            guidance,
         ),
         "score": build_rater_scoring_prompt(
             package, chain.evidence_unit_ids, dimension, levels, templates["scoring"]
@@ -407,7 +415,9 @@ def prompt_command(
 
     chains = [_chain_from_dict(c) for c in rater_chains["chains"] if c["code"] == target_code]
     if not chains:
-        raise _exit_with_error(f"rater_chains.json 里没有观测点 '{target_code}' 的链——它这次评价失败了？")
+        raise _exit_with_error(
+            f"rater_chains.json 里没有观测点 '{target_code}' 的链——它这次评价失败了？"
+        )
     # 指定的 rater 排到首位：extract/score 看的是这条链上一步的真实输出。
     chains.sort(key=lambda c: c.rater_id != rater)
     decisions = [
@@ -419,7 +429,13 @@ def prompt_command(
     # 老产物没有这个字段——那时还没有指引这回事，空串就是当时的实情。
     run_trace = _read_json(dim_dir(output_dir, task_id, submission, dim) / "run_trace.json")
     prompts = _render_stage_prompts(
-        package, rubric, dimension, templates, chains, decisions[0], str(run_trace.get("guidance", ""))
+        package,
+        rubric,
+        dimension,
+        templates,
+        chains,
+        decisions[0],
+        str(run_trace.get("guidance", "")),
     )
     if stage is not None:
         if stage not in prompts:

@@ -72,7 +72,9 @@ def adjudicate(
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
     if not supporting_unit_ids:
         # 强制引用证据 unit_ids：仲裁分必须可核验，不允许零引用的"裸分数"。
-        raise ValueError(f"rater '{rater_id}' adjudicate: 未引用任何证据 unit_ids，仲裁输出被拒绝。")
+        raise ValueError(
+            f"rater '{rater_id}' adjudicate: 未引用任何证据 unit_ids，仲裁输出被拒绝。"
+        )
 
     return DimensionScore(
         score=score_val,

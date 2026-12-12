@@ -17,7 +17,13 @@ from src.providers.base import (
 )
 from src.providers.fake import FakeProvider, fake_response
 
-_PROMPT_NAMES = ["select.yaml", "extraction.yaml", "scoring.yaml", "adjudication.yaml", "feedback.yaml"]
+_PROMPT_NAMES = [
+    "select.yaml",
+    "extraction.yaml",
+    "scoring.yaml",
+    "adjudication.yaml",
+    "feedback.yaml",
+]
 
 _DIM_YAML_TEMPLATE = """
 dim_id: "{dim_id}"
@@ -34,7 +40,9 @@ dimensions:
 _SUB_DIM_TEMPLATE = '  - {{code: "{code}", name: "sub {code}", weight: {weight}, anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}'
 
 
-def _write_dim_yaml(dim_dir: Path, dim_id: str, sub_dim_codes: list, weights: list | None = None) -> None:
+def _write_dim_yaml(
+    dim_dir: Path, dim_id: str, sub_dim_codes: list, weights: list | None = None
+) -> None:
     # 权重必须和为 1.0（量规校验要求）；缺省按观测点数均分
     weights = weights or [1 / len(sub_dim_codes)] * len(sub_dim_codes)
     sub_dims = "\n".join(
@@ -162,16 +170,18 @@ class _StageAwareProvider(BaseProvider):
 
 def _package() -> DataPackage:
     units = [
-        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0)
-        for i in range(5)
+        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)
     ]
     return DataPackage(package_id="student1", units=units, provenance={})
 
 
 def _text_response(text: str, tokens: int = 10) -> LLMResponse:
     return LLMResponse(
-        content=text, structured_data=None, usage=TokenUsage(tokens, tokens, tokens * 2),
-        provider_name="fake", model_id="m",
+        content=text,
+        structured_data=None,
+        usage=TokenUsage(tokens, tokens, tokens * 2),
+        provider_name="fake",
+        model_id="m",
     )
 
 
@@ -180,7 +190,14 @@ def _consensus_rater_providers(score: int = 3) -> dict[str, BaseProvider]:
     script = [
         fake_response({"selected_unit_ids": [0, 1]}),
         fake_response({"evidence_unit_ids": [0]}),
-        fake_response({"proposed_score": score, "supporting_unit_ids": [0], "confidence": 0.8, "rationale": "ok"}),
+        fake_response(
+            {
+                "proposed_score": score,
+                "supporting_unit_ids": [0],
+                "confidence": 0.8,
+                "rationale": "ok",
+            }
+        ),
     ]
     return {"rater_1": FakeProvider(list(script)), "rater_2": FakeProvider(list(script))}
 
@@ -196,7 +213,8 @@ def _engine(
     providers["feedback"] = FakeProvider([_text_response("反馈")] * 4)
     providers.update(extra_providers or {})
     return Engine.from_configs(
-        configs_root, "testtask",
+        configs_root,
+        "testtask",
         providers=providers,
         output_dir=output_dir or (configs_root.parent / "artifacts"),
     )
@@ -283,9 +301,20 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
         ),
     }
     rater_3 = FakeProvider(
-        [fake_response({"proposed_score": 3, "supporting_unit_ids": [2], "confidence": 0.9, "rationale": "仲裁理由"})]
+        [
+            fake_response(
+                {
+                    "proposed_score": 3,
+                    "supporting_unit_ids": [2],
+                    "confidence": 0.9,
+                    "rationale": "仲裁理由",
+                }
+            )
+        ]
     )
-    engine = _engine(configs_root, rater_providers=rater_providers, extra_providers={"rater_3": rater_3})
+    engine = _engine(
+        configs_root, rater_providers=rater_providers, extra_providers={"rater_3": rater_3}
+    )
 
     results = engine.evaluate(_package(), dim="d1")
 
@@ -303,7 +332,8 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
 def test_missing_required_provider_raises_at_construction(configs_root: Path) -> None:
     with pytest.raises(EngineConfigError, match="rater_2"):
         Engine.from_configs(
-            configs_root, "testtask",
+            configs_root,
+            "testtask",
             providers={"rater_1": FakeProvider([]), "feedback": FakeProvider([])},
         )
 
@@ -320,10 +350,18 @@ def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path)
 def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> None:
     rater_providers = {
         "rater_1": FakeProvider(
-            [fake_response({"selected_unit_ids": [0]}), fake_response({"evidence_unit_ids": [0]}), fake_response({"proposed_score": 2, "supporting_unit_ids": [0]})]
+            [
+                fake_response({"selected_unit_ids": [0]}),
+                fake_response({"evidence_unit_ids": [0]}),
+                fake_response({"proposed_score": 2, "supporting_unit_ids": [0]}),
+            ]
         ),
         "rater_2": FakeProvider(
-            [fake_response({"selected_unit_ids": [0]}), fake_response({"evidence_unit_ids": [0]}), fake_response({"proposed_score": 5, "supporting_unit_ids": [0]})]
+            [
+                fake_response({"selected_unit_ids": [0]}),
+                fake_response({"evidence_unit_ids": [0]}),
+                fake_response({"proposed_score": 5, "supporting_unit_ids": [0]}),
+            ]
         ),
     }
     engine = _engine(configs_root, rater_providers=rater_providers)  # 没有 rater_3
@@ -351,7 +389,9 @@ def test_full_chain_writes_all_artifacts_with_resolvable_unit_ids(configs_root: 
         "testtask/student1/d1/run_trace.json",
     ]
 
-    feedback_data = json.loads((output_dir / "testtask" / "student1" / "d1" / "feedback.json").read_text(encoding="utf-8"))
+    feedback_data = json.loads(
+        (output_dir / "testtask" / "student1" / "d1" / "feedback.json").read_text(encoding="utf-8")
+    )
     unit_markdown_by_id = {u.id: u.markdown for u in _package().units}
     cited = feedback_data["dimensions"]["D1-1"]["unit_ids"]
     assert [unit_markdown_by_id[uid] for uid in cited] == ["text 0"]
@@ -365,7 +405,9 @@ def test_run_trace_json_includes_stage_level_detail(configs_root: Path) -> None:
     tokens/ms）明细也必须落盘，否则 total_tokens/total_ms 就成了无法核对来源的
     黑箱数字；每条还要带上观测点 code，否则多观测点下分不清成本花在哪。"""
     output_dir = configs_root.parent / "artifacts"
-    engine = _engine(configs_root, extra_providers={"rater_3": FakeProvider([])}, output_dir=output_dir)
+    engine = _engine(
+        configs_root, extra_providers={"rater_3": FakeProvider([])}, output_dir=output_dir
+    )
 
     engine.evaluate(_package(), dim="d1")
 
@@ -432,7 +474,8 @@ providers:
 
     with pytest.raises(EngineConfigError, match="api_key_env"):
         Engine.from_configs(
-            configs_root, "testtask",
+            configs_root,
+            "testtask",
             model_config_path=model_config_path,
         )
 
@@ -458,7 +501,8 @@ providers:
 
     with pytest.raises(EngineConfigError, match="K1"):
         Engine.from_configs(
-            configs_root, "testtask",
+            configs_root,
+            "testtask",
             model_config_path=model_config_path,
         )
 
@@ -476,7 +520,8 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
             "feedback": FakeProvider([_text_response("反馈")] * 3),
         }
         engine = Engine.from_configs(
-            configs_root_multi, "testtask",
+            configs_root_multi,
+            "testtask",
             providers=providers,
             model_config_path=_model_config_with_max_workers(tmp_path, max_workers),
             output_dir=tmp_path / f"artifacts_{max_workers}",
@@ -492,7 +537,9 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
     assert sequential["primary_score"] == concurrent["primary_score"]
 
 
-def test_concurrency_runs_secondary_dims_in_parallel_not_serially(configs_root_multi: Path, tmp_path: Path) -> None:
+def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
+    configs_root_multi: Path, tmp_path: Path
+) -> None:
     """3 个观测点、单个 rater 调用耗时 ~50ms：串行至少 300ms（3 dim × 2 rater ×
     50ms），并发（max_workers=3）应明显快于串行耗时之和——证明确实并发而非只是
     接口上加了参数。"""
@@ -507,7 +554,9 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(configs_root_m
 
         @property
         def capabilities(self) -> "frozenset[ProviderCapability]":
-            return frozenset({ProviderCapability.TEXT_COMPLETION, ProviderCapability.STRUCTURED_OUTPUT})
+            return frozenset(
+                {ProviderCapability.TEXT_COMPLETION, ProviderCapability.STRUCTURED_OUTPUT}
+            )
 
         def complete(self, request: LLMRequest) -> LLMResponse:
             time.sleep(self._delay)
@@ -525,7 +574,8 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(configs_root_m
         "feedback": FakeProvider([_text_response("反馈")] * 3),
     }
     engine = Engine.from_configs(
-        configs_root_multi, "testtask",
+        configs_root_multi,
+        "testtask",
         providers=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
@@ -549,10 +599,13 @@ def _weighted_providers(scores: dict[str, int], **kwargs: Any) -> dict[str, Base
     }
 
 
-def test_primary_score_uses_observation_point_weights(configs_root_weighted: Path, tmp_path: Path) -> None:
+def test_primary_score_uses_observation_point_weights(
+    configs_root_weighted: Path, tmp_path: Path
+) -> None:
     """权重 0.2/0.3/0.5、得分 1/3/5：加权 3.6，等权会算成 3.0。"""
     engine = Engine.from_configs(
-        configs_root_weighted, "testtask",
+        configs_root_weighted,
+        "testtask",
         providers=_weighted_providers({"D1-1": 1, "D1-2": 3, "D1-3": 5}),
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
@@ -569,7 +622,8 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
     """D1-3（权重 0.5）评价失败：剩下 0.2/0.3 要重新归一化成 0.4/0.6，
     得分 1/3 → 2.2；不归一化会算成 1.1，一个观测点失败就让 dim 分凭空腰斩。"""
     engine = Engine.from_configs(
-        configs_root_weighted, "testtask",
+        configs_root_weighted,
+        "testtask",
         providers=_weighted_providers({"D1-1": 1, "D1-2": 3}, fail_on_code="D1-3"),
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
@@ -593,7 +647,8 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
     }
     output_dir = tmp_path / "artifacts"
     engine = Engine.from_configs(
-        configs_root_multi, "testtask",
+        configs_root_multi,
+        "testtask",
         providers=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=output_dir,
@@ -633,7 +688,8 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
     }
     output_dir = tmp_path / "artifacts"
     engine = Engine.from_configs(
-        configs_root_multi, "testtask",
+        configs_root_multi,
+        "testtask",
         providers=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=output_dir,
@@ -667,7 +723,8 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
         "feedback": FakeProvider([_text_response("反馈")] * 4),
     }
     engine = Engine.from_configs(
-        configs_root, "testtask",
+        configs_root,
+        "testtask",
         providers=providers,
         output_dir=tmp_path / "artifacts",
     )
@@ -686,7 +743,9 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
 
     同时守住隔离方向：判档阶段绝不能拿到这段泛论，否则两位评委各自发挥它会放大分歧。"""
     rater_1 = _StageAwareProvider(score=3)
-    engine = _engine(configs_root, rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3)})
+    engine = _engine(
+        configs_root, rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3)}
+    )
     engine.evaluate(_package(), dim="d1")
 
     by_stage = {r.metadata.get("stage_name"): r.prompt for r in rater_1.requests}
@@ -732,7 +791,9 @@ def test_all_codes_failed_still_records_the_rubric_fingerprint(configs_root: Pat
         "rater_2": _StageAwareProvider(score=3, name="r2"),
     }
 
-    trace = _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"].run_trace
+    trace = (
+        _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="d1")["d1"].run_trace
+    )
 
     assert trace.score_fingerprint == ""
     assert trace.rubric_fingerprint

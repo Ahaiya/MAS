@@ -6,7 +6,9 @@ from src.policies.aggregation import aggregate_final_decisions
 _SCALE_REF = "ordinal_1_5"
 
 
-def _decision(code: str, score_val: int, source: ScoreSource = ScoreSource.CONSENSUS) -> FinalDecision:
+def _decision(
+    code: str, score_val: int, source: ScoreSource = ScoreSource.CONSENSUS
+) -> FinalDecision:
     return FinalDecision(
         code=code,
         final_score=score_val,

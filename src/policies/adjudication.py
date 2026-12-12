@@ -33,10 +33,7 @@ def _drift_triggered_dims(
             by_direction[1 if signed_diff > 0 else -1].add(code)
 
     return {
-        code
-        for codes in by_direction.values()
-        if len(codes) >= min_dimensions
-        for code in codes
+        code for codes in by_direction.values() if len(codes) >= min_dimensions for code in codes
     }
 
 
@@ -47,13 +44,13 @@ def needs_adjudication(
 ) -> set[str]:
     """比较两条 Rater 链的分数，返回需要 Rater3 仲裁的观测点集合。
 
-        Args:
-            chains_a: rater_1（或任一方）在各观测点上的 RaterChainResult。
-            chains_b: rater_2（另一方）在各观测点上的 RaterChainResult。
-            policy  : 带两个触发阈值的 PolicySnapshot。
+    Args:
+        chains_a: rater_1（或任一方）在各观测点上的 RaterChainResult。
+        chains_b: rater_2（另一方）在各观测点上的 RaterChainResult。
+        policy  : 带两个触发阈值的 PolicySnapshot。
 
-        Returns:
-            触发仲裁的观测点标识符集合；未触发的视为一致（consensus）。"""
+    Returns:
+        触发仲裁的观测点标识符集合；未触发的视为一致（consensus）。"""
     scores_a = {c.code: c.score.score for c in chains_a}
     scores_b = {c.code: c.score.score for c in chains_b}
 

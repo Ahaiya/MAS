@@ -35,7 +35,7 @@ _DEFAULT_TIMEOUT = 60
 class OpenAICompatibleProvider(BaseProvider):
     """
     适用于 OpenAI 及 OpenAI 兼容 REST APIs 的适配器。
-    
+
     封装 `openai` Python SDK。"""
 
     def __init__(
@@ -59,10 +59,12 @@ class OpenAICompatibleProvider(BaseProvider):
 
     @property
     def capabilities(self) -> frozenset[ProviderCapability]:
-        return frozenset({
-            ProviderCapability.TEXT_COMPLETION,
-            ProviderCapability.STRUCTURED_OUTPUT,
-        })
+        return frozenset(
+            {
+                ProviderCapability.TEXT_COMPLETION,
+                ProviderCapability.STRUCTURED_OUTPUT,
+            }
+        )
 
     def complete(self, request: LLMRequest) -> LLMResponse:
         client = openai.OpenAI(
@@ -132,6 +134,7 @@ class OpenAICompatibleProvider(BaseProvider):
         structured: dict[str, Any] | None = None
         if request.output_schema is not None and content:
             import json
+
             try:
                 structured = json.loads(content)
                 if not isinstance(structured, dict):
@@ -156,9 +159,9 @@ def _merge_params(
     request_params: dict[str, Any],
 ) -> dict[str, Any]:
     """将 Provider 默认值与单次请求的覆盖值合并。
-    
-        请求参数优先。当双方都提供嵌套字典时（例如
-        ``extra_body``），也会合并该层级，以便重试时仅覆盖其需要的特定嵌套键。"""
+
+    请求参数优先。当双方都提供嵌套字典时（例如
+    ``extra_body``），也会合并该层级，以便重试时仅覆盖其需要的特定嵌套键。"""
     merged: dict[str, Any] = dict(default_params or {})
     for key, value in (request_params or {}).items():
         if isinstance(merged.get(key), dict) and isinstance(value, dict):

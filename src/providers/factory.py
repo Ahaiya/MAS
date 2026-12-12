@@ -22,15 +22,15 @@ from src.providers.openai_compatible import OpenAICompatibleProvider
 def build_provider(entry: ProviderEntryConfig, retry_config: RetryConfig) -> GuardedProvider:
     """从 ProviderEntryConfig 与密钥环境变量实例化一个 GuardedProvider。
 
-        Args:
-            entry: provider 条目（model / api_base / api_key_env / params）。
-            retry_config: 重试与超时配置，来自 model_config.yaml 的 runtime 段。
+    Args:
+        entry: provider 条目（model / api_base / api_key_env / params）。
+        retry_config: 重试与超时配置，来自 model_config.yaml 的 runtime 段。
 
-        Returns:
-            包装 OpenAICompatibleProvider 的 GuardedProvider。
+    Returns:
+        包装 OpenAICompatibleProvider 的 GuardedProvider。
 
-        Raises:
-            ValueError: model / api_base 未在 yaml 中给出，或密钥环境变量没有值。"""
+    Raises:
+        ValueError: model / api_base 未在 yaml 中给出，或密钥环境变量没有值。"""
     if not entry.model:
         raise ValueError(
             f"provider 缺少 model：请在 model_config.yaml 里显式写明模型名"

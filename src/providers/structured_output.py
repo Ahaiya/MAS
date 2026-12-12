@@ -26,15 +26,15 @@ def normalize_structured_output(
 ) -> dict[str, Any]:
     """
     将原始 provider 文本解析并规范化为已验证的 dict。
-    
+
     Args:
         content : 来自 provider 的原始文本（预期为 JSON）。
         schema  : 可选的 JSON Schema dict。提供时，会检查
                   ``schema["required"]`` 中列出的所有字段是否存在。
-    
+
     Returns:
         规范化的 dict。
-    
+
     Raises:
         ProviderParseError: 如果 content 为空、不是有效的 JSON，或者缺少
                             必填的 schema 字段。"""
@@ -62,6 +62,7 @@ def normalize_structured_output(
 
 
 # ── 内部辅助函数 ──────────────────────────────────────────────────────────
+
 
 def _ensure_dict(value: Any, raw: str) -> dict[str, Any]:
     """将非 dict JSON 值包装成 dict，以便调用者始终获得 dict。"""

@@ -85,7 +85,11 @@ def build_rater_select_prompt(
     Returns:
         渲染好准备发送给 provider 的 prompt 字符串。"""
     units = [
-        {"id": unit.id, "type": unit.type, "preview": _preview_by_bytes(unit.markdown, preview_bytes)}
+        {
+            "id": unit.id,
+            "type": unit.type,
+            "preview": _preview_by_bytes(unit.markdown, preview_bytes),
+        }
         for unit in package.units
     ]
     context = {

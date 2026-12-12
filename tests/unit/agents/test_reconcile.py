@@ -8,8 +8,7 @@ from src.providers.fake import FakeProvider, fake_response
 from src.providers.prompt_loader import PromptLoader
 
 _DIMENSIONS = [
-    {"code": f"A4-{i}", "name": f"dim{i}",
-     "anchors": {r: f"level {r}" for r in range(1, 6)}}
+    {"code": f"A4-{i}", "name": f"dim{i}", "anchors": {r: f"level {r}" for r in range(1, 6)}}
     for i in (1, 2, 3)
 ]
 
@@ -31,7 +30,9 @@ def _policy() -> PolicySnapshot:
 
 
 def _package() -> DataPackage:
-    units = [Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)]
+    units = [
+        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)
+    ]
     return DataPackage(package_id="pkg-1", units=units, provenance={})
 
 
@@ -58,11 +59,27 @@ def _adjudication_template():
 
 
 def test_all_consensus_does_not_call_rater_3() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 4), _chain("rater_1", "A4-3", 5)]
-    chains_b = [_chain("rater_2", "A4-1", 3), _chain("rater_2", "A4-2", 4), _chain("rater_2", "A4-3", 5)]
+    chains_a = [
+        _chain("rater_1", "A4-1", 3),
+        _chain("rater_1", "A4-2", 4),
+        _chain("rater_1", "A4-3", 5),
+    ]
+    chains_b = [
+        _chain("rater_2", "A4-1", 3),
+        _chain("rater_2", "A4-2", 4),
+        _chain("rater_2", "A4-3", 5),
+    ]
     rater_3_provider = FakeProvider([])  # 一次调用都不该发生，脚本为空
 
-    decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy(), rater_3_provider, _adjudication_template())
+    decisions = reconcile.reconcile(
+        _package(),
+        chains_a,
+        chains_b,
+        _rubric(),
+        _policy(),
+        rater_3_provider,
+        _adjudication_template(),
+    )
 
     assert {d.source for d in decisions} == {ScoreSource.CONSENSUS}
     assert len(rater_3_provider.requests) == 0
@@ -72,8 +89,16 @@ def test_all_consensus_does_not_call_rater_3() -> None:
 def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministically() -> None:
     """分差恰好为 1、且不构成同向漂移组时不触发仲裁（视为一致）；两侧不等时，
     一致值确定性地取 chains_a（而非平均/取高分——那是被删除的 v1 兜底路径）。"""
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 4), _chain("rater_1", "A4-3", 5)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4), _chain("rater_2", "A4-3", 5)]
+    chains_a = [
+        _chain("rater_1", "A4-1", 3),
+        _chain("rater_1", "A4-2", 4),
+        _chain("rater_1", "A4-3", 5),
+    ]
+    chains_b = [
+        _chain("rater_2", "A4-1", 4),
+        _chain("rater_2", "A4-2", 4),
+        _chain("rater_2", "A4-3", 5),
+    ]
 
     decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())
     by_dim = {d.code: d for d in decisions}
@@ -86,13 +111,38 @@ def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministical
 
 
 def test_score_distance_over_one_triggers_adjudication() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 2), _chain("rater_1", "A4-2", 4), _chain("rater_1", "A4-3", 5)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4), _chain("rater_2", "A4-3", 5)]
+    chains_a = [
+        _chain("rater_1", "A4-1", 2),
+        _chain("rater_1", "A4-2", 4),
+        _chain("rater_1", "A4-3", 5),
+    ]
+    chains_b = [
+        _chain("rater_2", "A4-1", 4),
+        _chain("rater_2", "A4-2", 4),
+        _chain("rater_2", "A4-3", 5),
+    ]
     rater_3_provider = FakeProvider(
-        [fake_response({"proposed_score": 3, "supporting_unit_ids": [0], "confidence": 0.9, "rationale": "仲裁"})]
+        [
+            fake_response(
+                {
+                    "proposed_score": 3,
+                    "supporting_unit_ids": [0],
+                    "confidence": 0.9,
+                    "rationale": "仲裁",
+                }
+            )
+        ]
     )
 
-    decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy(), rater_3_provider, _adjudication_template())
+    decisions = reconcile.reconcile(
+        _package(),
+        chains_a,
+        chains_b,
+        _rubric(),
+        _policy(),
+        rater_3_provider,
+        _adjudication_template(),
+    )
     by_dim = {d.code: d for d in decisions}
 
     assert by_dim["A4-1"].source == ScoreSource.ADJUDICATED
@@ -106,8 +156,16 @@ def test_score_distance_over_one_triggers_adjudication() -> None:
 
 
 def test_adjacent_drift_across_two_dims_triggers_adjudication() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 3), _chain("rater_1", "A4-3", 5)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4), _chain("rater_2", "A4-3", 5)]
+    chains_a = [
+        _chain("rater_1", "A4-1", 3),
+        _chain("rater_1", "A4-2", 3),
+        _chain("rater_1", "A4-3", 5),
+    ]
+    chains_b = [
+        _chain("rater_2", "A4-1", 4),
+        _chain("rater_2", "A4-2", 4),
+        _chain("rater_2", "A4-3", 5),
+    ]
     rater_3_provider = FakeProvider(
         [
             fake_response({"proposed_score": 3, "supporting_unit_ids": [0]}),
@@ -115,7 +173,15 @@ def test_adjacent_drift_across_two_dims_triggers_adjudication() -> None:
         ]
     )
 
-    decisions = reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy(), rater_3_provider, _adjudication_template())
+    decisions = reconcile.reconcile(
+        _package(),
+        chains_a,
+        chains_b,
+        _rubric(),
+        _policy(),
+        rater_3_provider,
+        _adjudication_template(),
+    )
     by_dim = {d.code: d for d in decisions}
 
     assert by_dim["A4-1"].source == ScoreSource.ADJUDICATED
@@ -151,10 +217,20 @@ def test_missing_rater_3_provider_is_fine_when_no_conflict() -> None:
 def test_adjudicated_decision_unit_ids_resolve_back_to_source_text() -> None:
     chains_a = [_chain("rater_1", "A4-1", 2)]
     chains_b = [_chain("rater_2", "A4-1", 4)]
-    rater_3_provider = FakeProvider([fake_response({"proposed_score": 3, "supporting_unit_ids": [2, 3]})])
+    rater_3_provider = FakeProvider(
+        [fake_response({"proposed_score": 3, "supporting_unit_ids": [2, 3]})]
+    )
     package = _package()
 
-    decisions = reconcile.reconcile(package, chains_a, chains_b, _rubric(), _policy(), rater_3_provider, _adjudication_template())
+    decisions = reconcile.reconcile(
+        package,
+        chains_a,
+        chains_b,
+        _rubric(),
+        _policy(),
+        rater_3_provider,
+        _adjudication_template(),
+    )
 
     cited_texts = [package.get_unit(uid).markdown for uid in decisions[0].unit_ids]
     assert cited_texts == ["text 2", "text 3"]

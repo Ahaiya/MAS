@@ -61,21 +61,33 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     """consensus 与 adjudicated 两种 source 都能正确落盘；feedback.json 的
     unit_ids 能经磁盘上的 package.json 回指原文（不是只在内存里验证）。"""
     units = [
-        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0)
-        for i in range(5)
+        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)
     ]
     package = DataPackage(package_id="pkg-1", units=units, provenance={})
 
     dimensions = [
-        {"code": "A4-1", "name": "dim1", "weight": 0.5,
-         "anchors": {r: f"level {r}" for r in range(1, 6)}},
-        {"code": "A4-2", "name": "dim2", "weight": 0.5,
-         "anchors": {r: f"level {r}" for r in range(1, 6)}},
+        {
+            "code": "A4-1",
+            "name": "dim1",
+            "weight": 0.5,
+            "anchors": {r: f"level {r}" for r in range(1, 6)},
+        },
+        {
+            "code": "A4-2",
+            "name": "dim2",
+            "weight": 0.5,
+            "anchors": {r: f"level {r}" for r in range(1, 6)},
+        },
     ]
     scale = {"scale_id": "ordinal_1_5", "type": "ordinal", "min": 1, "max": 5}
     rubric = RubricSnapshot(
-        dim_id="a4", dim_name="A4", indicator_description="desc", dimensions=dimensions,
-        scale_min=1, scale_max=5, scale_levels={r: str(r) for r in range(1, 6)},
+        dim_id="a4",
+        dim_name="A4",
+        indicator_description="desc",
+        dimensions=dimensions,
+        scale_min=1,
+        scale_max=5,
+        scale_levels={r: str(r) for r in range(1, 6)},
     )
     decisions = [
         FinalDecision(
@@ -95,8 +107,20 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     ]
     provider = FakeProvider(
         [
-            LLMResponse(content="反馈1", structured_data=None, usage=TokenUsage(0, 0, 0), provider_name="fake", model_id="m"),
-            LLMResponse(content="反馈2", structured_data=None, usage=TokenUsage(0, 0, 0), provider_name="fake", model_id="m"),
+            LLMResponse(
+                content="反馈1",
+                structured_data=None,
+                usage=TokenUsage(0, 0, 0),
+                provider_name="fake",
+                model_id="m",
+            ),
+            LLMResponse(
+                content="反馈2",
+                structured_data=None,
+                usage=TokenUsage(0, 0, 0),
+                provider_name="fake",
+                model_id="m",
+            ),
         ]
     )
     template = PromptLoader().load("configs/prompts/feedback.yaml")

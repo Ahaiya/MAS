@@ -28,14 +28,20 @@ def _rubric() -> RubricSnapshot:
 
 def _package() -> DataPackage:
     units = [
-        Unit(id=0, markdown="老年用户经常无法看懂界面文字。", type="text", source_file="a.md", page=0),
+        Unit(
+            id=0, markdown="老年用户经常无法看懂界面文字。", type="text", source_file="a.md", page=0
+        ),
         Unit(id=1, markdown="年轻用户反馈良好。", type="text", source_file="a.md", page=0),
-        Unit(id=2, markdown="第三方观察者未曾提及的一句话。", type="text", source_file="a.md", page=0),
+        Unit(
+            id=2, markdown="第三方观察者未曾提及的一句话。", type="text", source_file="a.md", page=0
+        ),
     ]
     return DataPackage(package_id="pkg-1", units=units, provenance={})
 
 
-def _chain(rater_id: str, score_val: int, evidence_unit_ids, rationale: str = "r") -> RaterChainResult:
+def _chain(
+    rater_id: str, score_val: int, evidence_unit_ids, rationale: str = "r"
+) -> RaterChainResult:
     return RaterChainResult(
         rater_id=rater_id,
         code="A4-1",
@@ -56,12 +62,23 @@ def _template():
 
 def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
     provider = FakeProvider(
-        [fake_response({"proposed_score": 4, "supporting_unit_ids": [2], "confidence": 0.9, "rationale": "仲裁理由"})]
+        [
+            fake_response(
+                {
+                    "proposed_score": 4,
+                    "supporting_unit_ids": [2],
+                    "confidence": 0.9,
+                    "rationale": "仲裁理由",
+                }
+            )
+        ]
     )
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    result = adjudicator.adjudicate(_package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template())
+    result = adjudicator.adjudicate(
+        _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+    )
 
     assert result.score == 4
     assert result.supporting_unit_ids == [2]
@@ -74,7 +91,9 @@ def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    result = adjudicator.adjudicate(_package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template())
+    result = adjudicator.adjudicate(
+        _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+    )
 
     assert result.supporting_unit_ids == [2]
 
@@ -85,7 +104,9 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="越界"):
-        adjudicator.adjudicate(_package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template())
+        adjudicator.adjudicate(
+            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+        )
 
 
 def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
@@ -95,7 +116,9 @@ def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="未引用任何证据"):
-        adjudicator.adjudicate(_package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template())
+        adjudicator.adjudicate(
+            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+        )
 
 
 def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
@@ -104,7 +127,9 @@ def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
     chain_b = _chain("rater_2", 4, [1])
 
     with pytest.raises(ValueError, match="未引用任何证据"):
-        adjudicator.adjudicate(_package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template())
+        adjudicator.adjudicate(
+            _package(), _DIMENSION, _rubric(), chain_a, chain_b, provider, _template()
+        )
 
 
 def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:

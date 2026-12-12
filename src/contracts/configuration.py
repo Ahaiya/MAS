@@ -23,16 +23,17 @@ from typing import Any
 class ProviderEntryConfig:
     """单个 LLM provider 端点的配置。
 
-        model / api_base 都是必填：它们只能来自 model_config.yaml，没有环境变量兜底。
-        密钥则相反，这里只存**环境变量的名字**，值只在 .env 里。
+    model / api_base 都是必填：它们只能来自 model_config.yaml，没有环境变量兜底。
+    密钥则相反，这里只存**环境变量的名字**，值只在 .env 里。
 
-        Attributes:
-            api_key_env: 存放 API key 的环境变量名称（按厂商取名，如 "DEEPSEEK_API_KEY"）。
-            model:       模型标识符（例如 "deepseek-chat"）。
-            api_base:    API BASE URL。
-            params:      可选的 provider 默认请求参数，会合并到每次调用中
-                         （例如 temperature、max_tokens，或 provider 特定的
-                         extra_body 设置，如 reasoning controls）。"""
+    Attributes:
+        api_key_env: 存放 API key 的环境变量名称（按厂商取名，如 "DEEPSEEK_API_KEY"）。
+        model:       模型标识符（例如 "deepseek-chat"）。
+        api_base:    API BASE URL。
+        params:      可选的 provider 默认请求参数，会合并到每次调用中
+                     （例如 temperature、max_tokens，或 provider 特定的
+                     extra_body 设置，如 reasoning controls）。"""
+
     api_key_env: str
     model: str = ""
     api_base: str = ""
@@ -43,17 +44,18 @@ class ProviderEntryConfig:
 class RubricSnapshot:
     """一个二级指标的量规快照，编译一次供整轮评价读取，不重复解析 YAML。
 
-        Attributes:
-            dim_id: 二级指标
-            dim_name: 二级指标名称
-            indicator_description: 二级指标的完整解释，选段/取证阶段给模型看
-            dimensions: 观测点定义列表（code / name / weight / anchors）
-            scale_min / scale_max: 量表分数范围，全部观测点共用
-            scale_levels: 量表档位标签 {档位: 名称}，如 {4: "优秀"}
+    Attributes:
+        dim_id: 二级指标
+        dim_name: 二级指标名称
+        indicator_description: 二级指标的完整解释，选段/取证阶段给模型看
+        dimensions: 观测点定义列表（code / name / weight / anchors）
+        scale_min / scale_max: 量表分数范围，全部观测点共用
+        scale_levels: 量表档位标签 {档位: 名称}，如 {4: "优秀"}
 
-        观测点由 code（"D1-1"）唯一标识，全系统（产物 JSON、trace、决策）同一个键。
-        anchors 与 scale_levels 都保持量规原样 {档位: 文本}，档位号 + 档位标签 +
-        锚点正文的拼接在 prompt 渲染时现场做，快照不预合成中间结构。"""
+    观测点由 code（"D1-1"）唯一标识，全系统（产物 JSON、trace、决策）同一个键。
+    anchors 与 scale_levels 都保持量规原样 {档位: 文本}，档位号 + 档位标签 +
+    锚点正文的拼接在 prompt 渲染时现场做，快照不预合成中间结构。"""
+
     dim_id: str
     dim_name: str
     indicator_description: str
@@ -67,16 +69,17 @@ class RubricSnapshot:
         线性扫足够，不额外维护一张查找表。"""
         return next((d for d in self.dimensions if d["code"] == code), None)
 
+
 @dataclass(frozen=True)
 class GuidanceSnapshot:
     """一个任务的评阅指引快照（`configs/tasks/<task>/guidance.yaml`）。
 
-        **不塞进 RubricSnapshot**：量规是跨轮次复用的官方标准，指引是本轮次的临时
-        定向，混在一起量规就不再可复用。整份可缺省——这是它与量规的根本区别。
+    **不塞进 RubricSnapshot**：量规是跨轮次复用的官方标准，指引是本轮次的临时
+    定向，混在一起量规就不再可复用。整份可缺省——这是它与量规的根本区别。
 
-        Attributes:
-            overall: 全局段，进该任务下每一个二级指标的 select / extract prompt。
-            by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时校验。"""
+    Attributes:
+        overall: 全局段，进该任务下每一个二级指标的 select / extract prompt。
+        by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时校验。"""
 
     overall: str = ""
     by_dim: dict[str, str] = field(default_factory=dict)
@@ -101,11 +104,12 @@ class GuidanceSnapshot:
 class PolicySnapshot:
     """从 configs/adjudication.yaml 读出的、运行期只读的仲裁策略快照。
 
-        两条触发规则各由一个数决定，没有通用规则引擎——加规则一定要改代码，
+    两条触发规则各由一个数决定，没有通用规则引擎——加规则一定要改代码，
 
-        Attributes:
-            score_gap_threshold : 任意观测点上两位评委分差 > 此值即触发仲裁。
-            drift_min_dimensions: 分差恰为 1 且同向的观测点数 ≥ 此值时，
-                                  这些观测点全部触发仲裁。"""
+    Attributes:
+        score_gap_threshold : 任意观测点上两位评委分差 > 此值即触发仲裁。
+        drift_min_dimensions: 分差恰为 1 且同向的观测点数 ≥ 此值时，
+                              这些观测点全部触发仲裁。"""
+
     score_gap_threshold: int
     drift_min_dimensions: int

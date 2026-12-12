@@ -43,7 +43,9 @@ def write_rater_chains_artifact(
     base_dir: Path, task: str, submission: str, dim: str, rater_chains_report: dict[str, Any]
 ) -> Path:
     """写 rater_chains.json 到 dim 层。"""
-    return _write_json(dim_dir(base_dir, task, submission, dim) / "rater_chains.json", rater_chains_report)
+    return _write_json(
+        dim_dir(base_dir, task, submission, dim) / "rater_chains.json", rater_chains_report
+    )
 
 
 def write_run_trace_artifact(

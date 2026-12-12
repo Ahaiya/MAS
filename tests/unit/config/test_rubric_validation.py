@@ -113,7 +113,9 @@ def test_missing_scale_field_raises(field: str) -> None:
 
 def test_scale_max_not_greater_than_min_raises() -> None:
     with pytest.raises(ConfigCompileError):
-        validate_rubric(_rubric(scale={"min": 4, "max": 4, "levels": {4: "优秀"}}), source="bad.yaml")
+        validate_rubric(
+            _rubric(scale={"min": 4, "max": 4, "levels": {4: "优秀"}}), source="bad.yaml"
+        )
 
 
 def test_levels_missing_a_rank_raises() -> None:
@@ -191,7 +193,12 @@ def test_weights_not_summing_to_one_raises() -> None:
 def test_weights_summing_to_one_with_float_noise_passes() -> None:
     """0.25+0.25+0.3+0.2 在浮点下不一定精确等于 1.0，不能用 == 判。"""
     dims = [
-        {"code": f"X-{i}", "name": f"点{i}", "weight": w, "anchors": dict(_VALID["dimensions"][0]["anchors"])}
+        {
+            "code": f"X-{i}",
+            "name": f"点{i}",
+            "weight": w,
+            "anchors": dict(_VALID["dimensions"][0]["anchors"]),
+        }
         for i, w in enumerate([0.25, 0.25, 0.3, 0.2], start=1)
     ]
     validate_rubric(_rubric(dimensions=dims), source="ok.yaml")

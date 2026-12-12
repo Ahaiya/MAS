@@ -74,9 +74,7 @@ def _require_covers_every_rank(
         _fail(source, f"{where}的 '{field}' 缺少档位 {missing}（量表为 {scale_min}–{scale_max}）")
 
     blank = [
-        rank
-        for rank in range(scale_min, scale_max + 1)
-        if not str(normalized[rank] or "").strip()
+        rank for rank in range(scale_min, scale_max + 1) if not str(normalized[rank] or "").strip()
     ]
     if blank:
         _fail(source, f"{where}的 '{field}' 在档位 {blank} 上是空文本")
@@ -94,7 +92,9 @@ def _validate_scale(data: dict[str, Any], source: str) -> tuple[int, int]:
 
     if "levels" not in scale:
         _fail(source, "scale 缺少必填字段 'levels'")
-    _require_covers_every_rank(scale["levels"], "levels", scale_min, scale_max, source, where="scale")
+    _require_covers_every_rank(
+        scale["levels"], "levels", scale_min, scale_max, source, where="scale"
+    )
     return scale_min, scale_max
 
 
@@ -122,8 +122,11 @@ def _validate_observation_points(
         _require_non_blank_str(point, "name", source, where=where)
 
         if code in seen_codes:
-            _fail(source, f"观测点 code '{code}' 重复（dimensions[{seen_codes[code]}] 与 [{index}]）"
-                          "——同 code 会在查找表里互相覆盖，静默丢掉一个观测点")
+            _fail(
+                source,
+                f"观测点 code '{code}' 重复（dimensions[{seen_codes[code]}] 与 [{index}]）"
+                "——同 code 会在查找表里互相覆盖，静默丢掉一个观测点",
+            )
         seen_codes[code] = index
 
         weight = point["weight"]
@@ -135,7 +138,9 @@ def _validate_observation_points(
             _fail(source, f"{where}的 'weight' 必须大于 0，实际为 {weight!r}")
         weights.append(float(weight))
 
-        _require_covers_every_rank(point["anchors"], "anchors", scale_min, scale_max, source, where=where)
+        _require_covers_every_rank(
+            point["anchors"], "anchors", scale_min, scale_max, source, where=where
+        )
 
     total = math.fsum(weights)
     if not math.isclose(total, 1.0, abs_tol=_WEIGHT_SUM_TOLERANCE):

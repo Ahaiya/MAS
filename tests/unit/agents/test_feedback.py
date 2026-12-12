@@ -7,8 +7,12 @@ from src.providers.fake import FakeProvider
 from src.providers.prompt_loader import PromptLoader
 
 _DIMENSIONS = [
-    {"code": f"A4-{i}", "name": f"dim{i}", "weight": 0.5,
-     "anchors": {r: f"level {r}" for r in range(1, 6)}}
+    {
+        "code": f"A4-{i}",
+        "name": f"dim{i}",
+        "weight": 0.5,
+        "anchors": {r: f"level {r}" for r in range(1, 6)},
+    }
     for i in (1, 2)
 ]
 
@@ -26,7 +30,9 @@ def _rubric() -> RubricSnapshot:
 
 
 def _package() -> DataPackage:
-    units = [Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)]
+    units = [
+        Unit(id=i, markdown=f"text {i}", type="text", source_file="a.md", page=0) for i in range(5)
+    ]
     return DataPackage(package_id="pkg-1", units=units, provenance={})
 
 
@@ -58,7 +64,13 @@ def _chain(rater_id: str, code: str, score_val: int) -> RaterChainResult:
 
 
 def _text_response(text: str) -> LLMResponse:
-    return LLMResponse(content=text, structured_data=None, usage=TokenUsage(0, 0, 0), provider_name="fake", model_id="m")
+    return LLMResponse(
+        content=text,
+        structured_data=None,
+        usage=TokenUsage(0, 0, 0),
+        provider_name="fake",
+        model_id="m",
+    )
 
 
 def _feedback_template():
@@ -86,7 +98,9 @@ def test_generate_feedback_text_returns_llm_content() -> None:
     decision = _decision("A4-1", 3, ScoreSource.CONSENSUS, [0])
     provider = FakeProvider([_text_response("做得不错，继续加油。")])
 
-    text = feedback.generate_feedback_text(_package(), decision, _DIMENSIONS[0], {}, provider, _feedback_template())
+    text = feedback.generate_feedback_text(
+        _package(), decision, _DIMENSIONS[0], {}, provider, _feedback_template()
+    )
 
     assert text == "做得不错，继续加油。"
 
@@ -101,7 +115,9 @@ def test_build_feedback_report_has_primary_score_radar_and_per_dim_fields() -> N
     ]
     provider = FakeProvider([_text_response("反馈1"), _text_response("反馈2")])
 
-    result = feedback.build_feedback_report(_package(), decisions, _rubric(), provider, _feedback_template())
+    result = feedback.build_feedback_report(
+        _package(), decisions, _rubric(), provider, _feedback_template()
+    )
 
     assert result["primary_score"] == 4.0
     assert result["radar"] == [{"code": "A4-1", "score": 3}, {"code": "A4-2", "score": 5}]
@@ -124,9 +140,13 @@ def test_feedback_report_unit_ids_resolve_back_to_package_text() -> None:
     provider = FakeProvider([_text_response("反馈")])
     package = _package()
 
-    result = feedback.build_feedback_report(package, decisions, _rubric(), provider, _feedback_template())
+    result = feedback.build_feedback_report(
+        package, decisions, _rubric(), provider, _feedback_template()
+    )
 
-    cited_texts = [package.get_unit(uid).markdown for uid in result["dimensions"]["A4-1"]["unit_ids"]]
+    cited_texts = [
+        package.get_unit(uid).markdown for uid in result["dimensions"]["A4-1"]["unit_ids"]
+    ]
     assert cited_texts == ["text 3", "text 4"]
 
 

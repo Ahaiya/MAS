@@ -27,8 +27,8 @@ PROMPT_STAGES = ("select", "extraction", "scoring", "adjudication", "feedback")
 def _build_rubric_snapshot(rubric_file_data: dict[str, Any]) -> RubricSnapshot:
     """把一份 `{dim_id}_rubric.yaml` 读成 RubricSnapshot。
 
-        结构与 YAML 一一对应，只做类型规整（档位键 YAML 可能解析成 int 也可能是
-        str，统一成 int）。观测点以 code 为唯一标识，不再派生第二套 id。"""
+    结构与 YAML 一一对应，只做类型规整（档位键 YAML 可能解析成 int 也可能是
+    str，统一成 int）。观测点以 code 为唯一标识，不再派生第二套 id。"""
 
     scale_data: dict[str, Any] = rubric_file_data["scale"]
     scale_min: int = int(scale_data["min"])
