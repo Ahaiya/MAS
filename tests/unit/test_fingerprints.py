@@ -238,3 +238,60 @@ def test_missing_point_changes_the_fingerprint() -> None:
 
 def test_empty_scores_fingerprint_is_empty() -> None:
     assert score_fingerprint({}) == ""
+
+
+# ── 提示词与配置指纹 ──────────────────────────────────────────────────────────
+
+
+def test_prompt_and_configs_fingerprints_detect_real_changes() -> None:
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from src.contracts.configuration import AdjudicationPolicy
+    from src.fingerprints import configs_fingerprint, engine_version, prompt_fingerprint
+
+    t1 = ChatPromptTemplate.from_messages([("human", "hello {{ x }}")], template_format="jinja2")
+    t2 = ChatPromptTemplate.from_messages([("human", "hello {{ x }}")], template_format="jinja2")
+    t3 = ChatPromptTemplate.from_messages([("human", "changed {{ x }}")], template_format="jinja2")
+
+    assert prompt_fingerprint(t1) == prompt_fingerprint(t2)
+    assert prompt_fingerprint(t1) != prompt_fingerprint(t3)
+
+    policy = AdjudicationPolicy(score_gap_threshold=1, drift_min_points=2)
+    base = configs_fingerprint(
+        policy=policy,
+        prompt_fingerprints={"select": prompt_fingerprint(t1)},
+        models={"rater_1": "deepseek-chat", "rater_2": "qwen-plus"},
+    )
+    # 顺序无关
+    reordered = configs_fingerprint(
+        policy=policy,
+        prompt_fingerprints={"select": prompt_fingerprint(t2)},
+        models={"rater_2": "qwen-plus", "rater_1": "deepseek-chat"},
+    )
+    assert base == reordered
+    # 任一维度变化都会改变指纹
+    assert (
+        configs_fingerprint(
+            policy=AdjudicationPolicy(score_gap_threshold=2, drift_min_points=2),
+            prompt_fingerprints={"select": prompt_fingerprint(t1)},
+            models={"rater_1": "deepseek-chat", "rater_2": "qwen-plus"},
+        )
+        != base
+    )
+    assert (
+        configs_fingerprint(
+            policy=policy,
+            prompt_fingerprints={"select": prompt_fingerprint(t3)},
+            models={"rater_1": "deepseek-chat", "rater_2": "qwen-plus"},
+        )
+        != base
+    )
+    assert (
+        configs_fingerprint(
+            policy=policy,
+            prompt_fingerprints={"select": prompt_fingerprint(t1)},
+            models={"rater_1": "deepseek-reasoner", "rater_2": "qwen-plus"},
+        )
+        != base
+    )
+    assert engine_version() != ""

@@ -1,25 +1,39 @@
 """指纹：回答「这两次是不是同一个东西」。
 
-两种指纹，答的是两个不同的问题，界面上必须能分开说：
+四类指纹各自回答不同问题：
+  rubric_fingerprint  —— **评分标准**变没变。变了 → 需要重跑。
+  score_fingerprint   —— **结果**变没变。变了 → 教师挂在上面的改判要重新确认。
+  prompt_fingerprint  —— **单阶段提示词**变没变。
+  configs_fingerprint —— **引擎运行配置（仲裁策略 + 提示词 + 模型 id）**变没变。
 
-  rubric_fingerprint —— **评分标准**变没变。变了 → 这份结果是旧量规跑的，需要重跑。
-  score_fingerprint  —— **结果**变没变。变了 → 教师挂在上面的改判要重新确认。
-
-两者都算在**规范化后的结构**上，不算在文件字节上——改个缩进、动一行注释不该让
-全班结果标过期。见 ADR-0005 与 ADR-0008。"""
+全部算在**规范化后的结构**上，不算在文件字节或路径上——改缩进、挪配置目录不该让
+结果被判为过期。见 ADR-0005 与 ADR-0008。"""
 
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from langchain_core.prompts import ChatPromptTemplate
+
+    from src.contracts.configuration import AdjudicationPolicy
     from src.contracts.rubric import Dim, Scale
 
 _DIGEST_CHARS = 16
 RUBRIC_FINGERPRINT_VERSION = 2
+CONFIGS_FINGERPRINT_VERSION = 1
+
+
+def engine_version() -> str:
+    """返回当前 MAS 引擎包版本号（来自项目元数据）。"""
+    try:
+        return importlib.metadata.version("mas")
+    except importlib.metadata.PackageNotFoundError:
+        return "0.0.0-dev"
 
 
 def digest(payload: Any) -> str:
@@ -66,3 +80,35 @@ def score_fingerprint(scores: Mapping[str, tuple[int, str]]) -> str:
     if not scores:
         return ""
     return digest({point_id: [int(value[0]), str(value[1])] for point_id, value in scores.items()})
+
+
+def prompt_fingerprint(template: ChatPromptTemplate) -> str:
+    """单阶段提示词模板指纹：按消息角色与模板原文规范化计算。"""
+    entries: list[dict[str, str]] = []
+    for message in template.messages:
+        prompt_obj = getattr(message, "prompt", None)
+        body = getattr(prompt_obj, "template", None)
+        entries.append(
+            {
+                "kind": type(message).__name__,
+                "template": str(body) if body is not None else repr(message),
+            }
+        )
+    return digest({"messages": entries})
+
+
+def configs_fingerprint(
+    *,
+    policy: AdjudicationPolicy,
+    prompt_fingerprints: Mapping[str, str],
+    models: Mapping[str, str],
+) -> str:
+    """引擎配置综合指纹：覆盖仲裁策略、各阶段提示词指纹与各角色模型 id。"""
+    return digest(
+        {
+            "version": CONFIGS_FINGERPRINT_VERSION,
+            "policy": policy.model_dump(mode="json"),
+            "prompt_fingerprints": dict(sorted(prompt_fingerprints.items())),
+            "models": dict(sorted(models.items())),
+        }
+    )

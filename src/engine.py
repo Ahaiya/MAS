@@ -82,10 +82,25 @@ from src.engine_config import (
     load_model_config,
     load_runtime_config,
 )
-from src.fingerprints import rubric_fingerprint, score_fingerprint
+from src.fingerprints import (
+    configs_fingerprint,
+    engine_version,
+    prompt_fingerprint,
+    rubric_fingerprint,
+    score_fingerprint,
+)
 
 _REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
+
+
+def _model_identifier(model: BaseChatModel) -> str:
+    """提取模型实例对外可追溯的模型 id（ChatOpenAI/ChatDeepSeek 取 model_name）。"""
+    for attr in ("model_name", "model"):
+        value = getattr(model, attr, None)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return model._llm_type
 
 
 @dataclass(frozen=True)
@@ -117,13 +132,29 @@ class Engine:
         if missing_templates:
             raise EngineConfigError(f"Engine 缺少必需 prompt 模板：{sorted(missing_templates)}")
 
-        self._configs_ref = configs_ref
         self._policy = policy
         self._templates = dict(templates)
         self._models = dict(models)
         self._max_workers = max_workers
         self._gate = ConcurrencyGate(max_workers)
         self._default_task: _TaskBinding | None = None
+        self._engine_version = engine_version()
+        self._model_ids = {
+            role: _model_identifier(model) for role, model in sorted(self._models.items())
+        }
+        self._prompt_fingerprints = {
+            stage: prompt_fingerprint(template)
+            for stage, template in sorted(self._templates.items())
+        }
+        self._configs_ref = (
+            configs_ref
+            if configs_ref
+            else configs_fingerprint(
+                policy=self._policy,
+                prompt_fingerprints=self._prompt_fingerprints,
+                models=self._model_ids,
+            )
+        )
 
         rater_templates = RaterTemplates(
             select=self._templates["select"],
@@ -178,7 +209,6 @@ class Engine:
             policy=policy,
             templates=templates,
             models=resolved_models,
-            configs_ref=str(configs_root),
             max_workers=effective_max_workers,
         )
         if task_id is not None:
@@ -283,6 +313,9 @@ class Engine:
             run_trace=RunTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
                 configs_ref=self._configs_ref,
+                engine_version=self._engine_version,
+                models=dict(self._model_ids),
+                prompt_fingerprints=dict(self._prompt_fingerprints),
                 dim_id=dim.id,
                 total_tokens=sum(t.tokens for t in stage_traces),
                 total_ms=sum(t.ms for t in stage_traces),
@@ -315,6 +348,9 @@ class Engine:
         run_trace = RunTrace(
             run_id=f"run-{uuid.uuid4().hex[:12]}",
             configs_ref=self._configs_ref,
+            engine_version=self._engine_version,
+            models=dict(self._model_ids),
+            prompt_fingerprints=dict(self._prompt_fingerprints),
             dim_id=dim.id,
             total_tokens=sum(t.tokens for t in stage_traces),
             total_ms=sum(t.ms for t in stage_traces),

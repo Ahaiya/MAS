@@ -46,6 +46,9 @@ class RunTrace(BaseModel):
     schema_version: int = ARTIFACT_SCHEMA_VERSION
     run_id: str
     configs_ref: str
+    engine_version: str = ""
+    models: dict[str, str] = Field(default_factory=dict)
+    prompt_fingerprints: dict[str, str] = Field(default_factory=dict)
     dim_id: str
     total_tokens: int
     total_ms: float

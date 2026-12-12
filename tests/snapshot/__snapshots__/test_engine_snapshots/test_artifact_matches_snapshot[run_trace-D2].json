@@ -1,7 +1,21 @@
 {
   "schema_version": 2,
   "run_id": "<run_id>",
-  "configs_ref": "configs",
+  "configs_ref": "2526b24da7493520",
+  "engine_version": "0.0.1",
+  "models": {
+    "feedback": "scripted",
+    "rater_1": "scripted",
+    "rater_2": "scripted",
+    "rater_3": "scripted"
+  },
+  "prompt_fingerprints": {
+    "adjudication": "345ec096e84def7d",
+    "extraction": "a22c6eeb8c02cff9",
+    "feedback": "3067b4bd5f83361a",
+    "scoring": "97563c89cb1a01d7",
+    "select": "3914cce3dea5c701"
+  },
   "dim_id": "D2",
   "total_tokens": 480,
   "total_ms": "<ms>",

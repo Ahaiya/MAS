@@ -1355,3 +1355,69 @@ def test_feedback_failure_preserves_score_and_sets_feedback_error(
     assert report.points["D1-2"].feedback_error is not None
     assert "feedback rate limit" in report.points["D1-2"].feedback_error
     assert dim_eval.run_trace.failed_points == []
+
+
+# ── 可追溯元数据与配置指纹 ────────────────────────────────────────────────────
+
+
+def test_run_trace_records_models_prompt_fingerprints_version_and_path_independent_configs_ref(
+    configs_root: Path, tmp_path: Path
+) -> None:
+    """run_trace 记录模型 id、提示词指纹和引擎版本；configs_ref 是与路径无关的配置指纹。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+
+    class _NamedScriptedModel(ScriptedChatModel):
+        model_name: str = ""
+
+    def _models(r1_name: str) -> dict[str, BaseChatModel]:
+        base_r1 = _stage_aware_model(score=3, name="r1")
+        base_r2 = _stage_aware_model(score=3, name="r2")
+        return {
+            "rater_1": _NamedScriptedModel(responder=base_r1.responder, model_name=r1_name),
+            "rater_2": _NamedScriptedModel(responder=base_r2.responder, model_name="qwen-plus"),
+            "feedback": _NamedScriptedModel(
+                responder=lambda _c: "反馈", model_name="deepseek-chat"
+            ),
+        }
+
+    # 复制到另一个目录路径，configs_ref 必须完全相同
+    copied_root = tmp_path / "relocated_configs"
+    shutil.copytree(configs_root, copied_root)
+    rubric = load_rubric(configs_root, "testtask")
+
+    trace_a = (
+        Engine.from_configs(configs_root, models=_models("deepseek-chat"))
+        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
+        .dims["D1"]
+        .run_trace
+    )
+    trace_b = (
+        Engine.from_configs(copied_root, models=_models("deepseek-chat"))
+        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
+        .dims["D1"]
+        .run_trace
+    )
+    trace_c = (
+        Engine.from_configs(configs_root, models=_models("deepseek-reasoner"))
+        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
+        .dims["D1"]
+        .run_trace
+    )
+
+    assert trace_a.engine_version
+    assert trace_a.models == {
+        "feedback": "deepseek-chat",
+        "rater_1": "deepseek-chat",
+        "rater_2": "qwen-plus",
+    }
+    assert set(trace_a.prompt_fingerprints) == {
+        "select",
+        "extraction",
+        "scoring",
+        "adjudication",
+        "feedback",
+    }
+    assert len(trace_a.configs_ref) == 16
+    assert trace_a.configs_ref == trace_b.configs_ref
+    assert trace_a.configs_ref != trace_c.configs_ref
