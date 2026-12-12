@@ -44,6 +44,34 @@ def _fingerprint_of(tmp_path: Path, yaml_text: str) -> str:
     return rubric_fingerprint(load_dimension_rubric(tmp_path, "t1", "a1"))
 
 
+# ── 钉死的指纹值 ─────────────────────────────────────────────────────────────
+# 重构阶段 1、2 不得改变这些值，否则所有历史结果都会被判为过期（ADR-0005）。
+# 只有量规内容本身被有意修改，或指纹版本升级时，才允许更新这里。
+
+
+def test_fingerprint_value_is_pinned(tmp_path: Path) -> None:
+    assert _fingerprint_of(tmp_path, _RUBRIC_YAML) == "a85a07d86f135627"
+
+
+@pytest.mark.parametrize(
+    ("dim_id", "expected"),
+    [
+        ("a1", "6888c4417db52577"),
+        ("a3", "e07e70085f38666d"),
+        ("b1", "449d603753188248"),
+        ("c3", "1d873581048ddaea"),
+        ("d1", "dbeb01f23964bbe0"),
+        ("d3", "827f2e987f06d32c"),
+        ("f2", "ad1811b88b5bb5e2"),
+    ],
+)
+def test_experiment_rubric_fingerprints_are_pinned(dim_id: str, expected: str) -> None:
+    """真实量规用了折叠块标量等写法，能覆盖到小样例覆盖不到的规范化细节。"""
+    configs_root = Path(__file__).resolve().parents[2] / "configs"
+
+    assert rubric_fingerprint(load_dimension_rubric(configs_root, "experiment", dim_id)) == expected
+
+
 def test_indentation_and_comments_do_not_change_the_fingerprint(tmp_path: Path) -> None:
     """指纹算在规范化后的结构上，不算在文件字节上——改个缩进不该让全班结果标过期。"""
     baseline = _fingerprint_of(tmp_path, _RUBRIC_YAML)
