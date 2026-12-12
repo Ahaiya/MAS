@@ -1,0 +1,128 @@
+# 评价引擎重构计划（分支 `engine-refactor`）
+
+> 基线：`1316774`，共 240 个测试，全部通过。
+> 约束：[AGENTS.md](../../AGENTS.md)、[ADR-0007](../adr/0007-langchain-lightweight.md)（轻量使用 LangChain）、[ADR-0008](../adr/0008-rubric-structure.md)（量规结构）。目标模型：DeepSeek 和 Qwen。
+> 执行时：每完成一项，就在下面的「进度」表里勾掉，并写上对应的提交号；计划本身需要调整时，直接修改本文件，和代码改动一起提交。
+
+## 目标
+
+| 目标 | 完成的标准 |
+|---|---|
+| **A. 性能** | 每个二级指标的墙钟时间，从大约 `7k + a` 轮串行 LLM 调用（k 为观测点数，a 为仲裁次数）降到大约 5 轮；不再出现每次调用都新建客户端、超时不生效、无效重试这类浪费 |
+| **B. 为 API 服务做准备** | Engine 是一个可以常驻、多个请求共享、线程安全的库：输入输出都有类型化契约，并能导出 JSON Schema；评价过程不写盘；能报告进度、能取消；有全局并发上限；错误带错误码。**本分支不写 HTTP 服务** |
+
+## 阶段顺序
+
+```mermaid
+flowchart LR
+  S0["0 安全网与工具链"] --> S1["1 模型接入换成 LangChain"]
+  S1 --> S2["2 内核重整"]
+  S2 --> S3["3 量规结构迁移"]
+  S3 --> S4["4 接口重塑与并发"]
+  S4 --> S5["5 API 契约定稿"]
+```
+
+- **阶段 1、2**：只改内部实现，快照兜底，风险最低。
+- **阶段 3**：一次性改掉配置和产物的格式。放在阶段 2 之后，是因为那时契约已经换成 pydantic、评委链也合并成了一份，改名只需改一次。
+- **阶段 4**：在新结构上重塑接口、放开并发。
+- **阶段 5**：定下 API 契约。这一步之后再改，代价会很大。
+
+标记：🅰 服务性能 · 🅱 服务 API 准备 · 【内部】产物逐字节不变 · 【引擎 API】改 Python 接口 · 【配置】【产物】改外部格式
+
+---
+
+## 阶段 0：安全网与工具链
+
+| 项 | 内容 | 验收 |
+|---|---|---|
+| 0.1 | 用 syrupy 给三份产物 JSON 做快照（用 fake 模型，去掉 `run_id` 和 `ms`），同时给五个阶段渲染出的 prompt 文本做快照 | 之后所有【内部】提交，快照都逐字节不变 |
+| 0.2 | 把当前 `rubric_fingerprint` 的值钉进测试 | 阶段 1、2 不得改变它 |
+| 0.3 | 性能基准：fake 模型加可配置的延迟，记录每次调用的时间线和最大同时调用数 | 得到一张基线表，之后每个阶段都拿它对照 |
+| 0.4 | 工具链：先单独提交一次 `ruff --fix`；格式化改用 `ruff format`，去掉 black；规则加上 `SIM` `RUF` `PT` `N`；`src/` 开启 mypy strict，加 `types-PyYAML`；用 import-linter 约束分层；覆盖率门槛 85% | 做完后，删掉 AGENTS.md 里「存量问题不阻塞提交」这条例外 |
+| 0.5 | **真实接口实测**（需要联网和密钥）：DeepSeek 用 `langchain-deepseek`；Qwen 分别试 `ChatOpenAI` 走 DashScope 兼容模式和 `langchain-qwq`。逐项确认：`with_structured_output` 用哪种方式（function_calling、json_mode 还是 json_schema）、能否拿到 `usage_metadata`、能否透传 `extra_body` | 结论写回 AGENTS.md 的 Qwen 那一行和 ADR-0007 |
+
+## 阶段 1：模型接入换成 LangChain 🅰【内部】
+
+| 项 | 内容 | 替换掉的代码 |
+|---|---|---|
+| 1.1 | 依赖：加回 pydantic，新增 `langchain-core`、`langchain-deepseek`，以及 0.5 选定的 Qwen 接入包 | — |
+| 1.2 | **模型工厂**：用 pydantic 的 `ModelConfig` 读 `model_config.yaml`，密钥用 `pydantic-settings` 读；为每个角色建一个 ChatModel，重试和超时用模型自带的参数 | `providers/base.py`、`openai_compatible.py`、`factory.py`、`guards.py` |
+| 1.3 | **结构化输出**：每个阶段定义一个 pydantic 输出模型，用 `.with_structured_output` 取结果；越界编号的校验仍放在领域代码里 | `structured_output.py`、`llm_json.py`、三份手写的 JSON schema |
+| 1.4 | **提示词**：从现有的 YAML 构建 `ChatPromptTemplate`（`template_format="jinja2"`） | `prompt_loader.py` |
+| 1.5 | **调用追踪**：每次评价用一个回调收集器，通过 `config` 传进去；stage、rater、观测点从 `metadata` 取，token 从 `usage_metadata` 取；失败的调用也要记录。做完后 Engine 可以被多个线程同时使用 | `instrumented.py`，以及「开头清空所有记录」的做法 |
+| 1.6 | **测试替身**：改用 `langchain_core` 自带的 fake chat model | `providers/fake.py` |
+
+- **风险**：fake chat model 对 `with_structured_output` 的支持有限，可能需要一层很薄的适配，让它返回 tool call。1.6 开始前先验证这一点。
+- **行为变化要单独提交**：现在模型漏给分数时，代码默认按最低分算；改完后会直接报错，该观测点记为失败（符合 ADR-0001）。
+
+## 阶段 2：内核重整 🅱【内部】
+
+| 项 | 内容 |
+|---|---|
+| 2.1 | 契约换成 pydantic 冻结模型：`Unit`、`DataPackage`、`RaterChainResult`、`FinalDecision`；产物也建成模型：`FeedbackReport`、`RaterChainsReport`、`RunTrace`，输出的 JSON 不变。`RubricSnapshot` 不动，留到阶段 3 直接按新结构重写 |
+| 2.2 | 评委链只保留一份：select → extract → score 写成一个 LCEL Runnable，Engine 和 CLI 的 `prompt` 命令都用它；参数多的函数改用参数对象 |
+| 2.3 | 异常体系：建立带错误码的基类 `MasError(code)` 及其子类；CLI 只捕获这个基类 |
+| 2.4 | 其余配置也换成 pydantic 模型：`AdjudicationPolicy`、`Guidance`；报错统一包装成中文的「文件 + 字段 + 原因」 |
+
+## 阶段 3：量规结构迁移 🅱【配置】【产物】
+
+依据 ADR-0008。整个阶段作为一次协调好的改动来做，快照在这次提交里有意更新。
+
+| 项 | 内容 |
+|---|---|
+| 3.1 | 新的 `Rubric` pydantic 模型，层级是 rubric → domain → dim → point。校验规则：每个 dim 的 `points` 和 `descriptors` 二选一；观测点权重为正，且总和为 1；每一档都要有描述。dim 没写观测点时，自动生成一个隐含观测点 |
+| 3.2 | 迁移脚本：把 7 份 `*_rubric.yaml` 合并成 `configs/tasks/experiment/rubric.yaml`，id 改用原文写法（`A1`、`A1-1`）。domain 的名称从 `main` 分支上的 `docs/rubric.md` 里取 |
+| 3.3 | 代码内部改名：`dimension` → `point`，`code` → `point_id`，`anchors` → `descriptors`，`indicator_description` → `dim.description`；提示词模板里的变量名同步改（渲染出的文本不变） |
+| 3.4 | 产物：键名改为 `point_id` 和 `points`，新增 `implicit` 和 `schema_version`；产物目录改用原文 id；量规指纹改为按 dim 子树计算，指纹版本升为 2；`drift_min_dimensions` 改名为 `drift_min_points` |
+| 3.5 | CLI 的 `--dim` 改用原文 id；`config validate` 按树形输出；同步更新 README；清空 CONTEXT.md 里的差异表 |
+
+## 阶段 4：引擎接口重塑与并发 🅰🅱
+
+| 项 | 内容 | 接口 |
+|---|---|---|
+| 4.1 | **拆成两层**：进程级的 `Engine` 持有模型、提示词、仲裁策略和并发闸门；每次请求传入 `EvaluationRequest(package, rubric, guidance, dims)`，返回 `EvaluationResult`，过程中不写盘。保留 `Engine.from_configs(...).evaluate(...)` 作为兼容入口 | 【引擎 API】 |
+| 4.2 | **写盘单独拆出**：用 `ArtifactSink` 负责落盘，写入改成原子写；task 和 submission 由调用方显式传入 | 【内部】 |
+| 4.3 | **并发**：两位评委用 `RunnableParallel` 并行；各观测点、各次仲裁、各条反馈用 `.batch(max_concurrency=…)` 并行；所有请求共用一个全局并发闸门（一个很薄的信号量） | `runtime.max_workers` 的含义改为「全局同时调用数」【配置语义】 |
+| 4.4 | **进度与取消**：把回调或 `astream_events` 转成 `EvaluationHooks`；每次调用前检查 `CancelToken`；支持设置一个整体截止时间 | 【引擎 API · 新增参数】 |
+| 4.5 | **失败隔离扩展到仲裁和反馈**：仲裁失败的记进 `failed_points`；反馈失败的保留分数，并标上 `feedback_error` | 【产物 · 语义】 |
+| 4.6 | **异步路径**：验证 `ainvoke` 和 `abatch` 能跑通整条链路 | 【内部】 |
+
+验收：用 0.3 的基准测，每个二级指标大约 5 轮调用；同时调用数从不超过上限。
+
+## 阶段 5：API 契约定稿 🅱
+
+| 项 | 内容 |
+|---|---|
+| 5.1 | 导出 `EvaluationRequest` 和 `EvaluationResult` 的 JSON Schema，带上 `schema_version` |
+| 5.2 | 新增 `agreement` 字段，取值为 `identical` 或 `within_threshold`（见 ADR-0003） |
+| 5.3 | 可追溯元数据：`run_trace` 里记录各角色的模型 id、提示词指纹、引擎版本；`configs_ref` 改为记录指纹 |
+| 5.4 | 输入准入：检查单元数和估算的 token 数 |
+| 5.5 | 去掉全局副作用：`load_dotenv()` 挪进 CLI 的入口函数 |
+
+## 不在本分支范围
+
+- **压缩 token 成本**：会改变评分结果，需要先在历史数据包上做 A/B 对比。
+- **API 服务本身**：用 FastAPI 实现，见 ADR-0007。
+- **文档解析服务**。
+
+## 遇到再定
+
+| 问题 | 在哪一步遇到 | 目前的倾向 |
+|---|---|---|
+| `context_budget_tokens` 当准入检查用，还是实现成截断 | 5.4 | 当准入检查：超了就拒绝，不改变模型看到的内容 |
+| rater_2 什么时候从 GLM 换成 Qwen | 0.5 之后 | 实测通过后，单独做一次配置提交，提交说明里写明它会改变评分结果 |
+
+## 进度
+
+| 项 | 状态 | 提交 |
+|---|---|---|
+| 0.1 产物与 prompt 快照 | ☐ | |
+| 0.2 钉死指纹 | ☐ | |
+| 0.3 性能基准 | ☐ | |
+| 0.4 工具链 | ☐ | |
+| 0.5 真实接口实测 | ☐ | |
+| 1.1–1.6 模型接入换成 LangChain | ☐ | |
+| 2.1–2.4 内核重整 | ☐ | |
+| 3.1–3.5 量规结构迁移 | ☐ | |
+| 4.1–4.6 接口重塑与并发 | ☐ | |
+| 5.1–5.5 API 契约定稿 | ☐ | |

@@ -2,6 +2,8 @@
 
 领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)。
 
+**当前进行中的工作**：分支 `engine-refactor` 上的引擎重构，计划与进度见 [docs/plans/engine-refactor.md](docs/plans/engine-refactor.md)。开始任何任务前先读它。
+
 ## 项目
 
 MAS 是一个量规化的评价引擎：输入「量规 + 数据包（DataPackage）」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。数据包由外部的文档解析服务产出，不在本仓库范围内。
@@ -71,7 +73,7 @@ uv run scripts/cli.py config validate --task experiment
 
 ## 文档规范
 
-- **文件分工**：README 讲怎么装、怎么配、怎么跑；CONTEXT.md 只放术语表；设计决策写成 ADR，放在 `docs/adr/NNNN-标题.md`。同一件事只在一个地方写，其他地方用链接引用。
+- **文件分工**：README 讲怎么装、怎么配、怎么跑；CONTEXT.md 只放术语表；设计决策写成 ADR，放在 `docs/adr/NNNN-标题.md`；进行中的工作计划放在 `docs/plans/`，完成后删除。同一件事只在一个地方写，其他地方用链接引用。
 - **ADR**：固定写「背景 / 决定 / 后果」三段，每篇不超过一页。新增或推翻一个决策时，写一篇新的 ADR。
 - **注释**：默认不写；只在「为什么这样做」不显而易见时写一两行。历史和踩坑经过写进提交信息或 ADR。注释用中文。
 - **Docstring**：公共 API 写一句话说明它做什么，必要时加 Args/Returns/Raises（Google 风格）；私有函数可以不写。
