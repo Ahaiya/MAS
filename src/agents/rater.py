@@ -36,7 +36,7 @@ from src.contracts.package import DataPackage
 from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
 
-DEFAULT_SELECT_PREVIEW_BYTES = 200
+DEFAULT_SELECT_PREVIEW_BYTES = 400
 
 
 @dataclass(frozen=True)

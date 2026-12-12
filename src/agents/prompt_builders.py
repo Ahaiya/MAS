@@ -66,7 +66,7 @@ def build_rater_select_prompt(
     *,
     dim_description: str,
     guidance: str,
-    preview_bytes: int = 200,
+    preview_bytes: int = 400,
 ) -> str:
     """为 select 阶段构建 prompt：给模型「unit_id + 每段前若干字节」做首轮相关性扫描。
 
