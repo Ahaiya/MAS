@@ -3,8 +3,9 @@ Rater3 复议：双链分歧时触发。
 
 输入双链各自引用的证据 unit_ids + 各自的判档理由 + 完整原文（DataPackage 全部
 单元）+ 档位描述；**不含双方分数与 confidence**。输出格式与 Rater1/2 的 score
-阶段一致（PointScore），强制引用证据 unit_ids。Rater3 看得到完整原文，引用
-范围是整个 DataPackage，不局限于前两条链各自圈定的证据子集。
+阶段一致（PointScore）。Rater3 看得到完整原文，引用范围是整个 DataPackage，不局限
+于前两条链各自圈定的证据子集；数据包确无相关证据时允许返回空 `supporting_unit_ids`
+（见 ADR-0009），越界编号仍一律拒绝。
 """
 
 from __future__ import annotations
@@ -24,7 +25,6 @@ from src.agents.llm_call import (
 )
 from src.agents.outputs import AdjudicatedScore
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
-from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
@@ -60,11 +60,6 @@ def _validate_and_build(
     valid_ids = {unit.id for unit in request.package.units}
     supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
-    if not supporting_unit_ids:
-        # 强制引用证据 unit_ids：仲裁分必须可核验，不允许零引用的"裸分数"。
-        raise AdjudicationError(
-            f"rater '{rater_id}' adjudicate: 未引用任何证据 unit_ids，仲裁输出被拒绝。"
-        )
 
     return PointScore(
         score=score_val,

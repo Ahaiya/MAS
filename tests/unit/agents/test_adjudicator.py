@@ -4,7 +4,6 @@ from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.errors import (
-    AdjudicationError,
     EvidenceOutOfBoundsError,
     StructuredOutputError,
 )
@@ -108,22 +107,29 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
-def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
-    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": []}])
-    chain_a = _chain("rater_1", 2, [0])
-    chain_b = _chain("rater_2", 4, [1])
+def test_adjudicate_allows_empty_supporting_unit_ids_when_no_evidence() -> None:
+    """ADR-0009：数据包确无相关证据时，允许仲裁返回空 supporting_unit_ids。"""
+    provider = fake_model(
+        [{"proposed_score": 1, "supporting_unit_ids": [], "rationale": "全包缺乏相关证据"}]
+    )
+    chain_a = _chain("rater_1", 1, [])
+    chain_b = _chain("rater_2", 3, [1])
 
-    with pytest.raises(AdjudicationError, match="未引用任何证据"):
-        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
+    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
+
+    assert result.score == 1
+    assert result.supporting_unit_ids == []
 
 
-def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
-    provider = fake_model([{"proposed_score": 3}])
-    chain_a = _chain("rater_1", 2, [0])
-    chain_b = _chain("rater_2", 4, [1])
+def test_adjudicate_allows_omitted_supporting_unit_ids_as_empty() -> None:
+    provider = fake_model([{"proposed_score": 1}])
+    chain_a = _chain("rater_1", 1, [])
+    chain_b = _chain("rater_2", 3, [1])
 
-    with pytest.raises(AdjudicationError, match="未引用任何证据"):
-        adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
+    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
+
+    assert result.score == 1
+    assert result.supporting_unit_ids == []
 
 
 def test_adjudicate_rejects_a_response_without_a_score() -> None:
