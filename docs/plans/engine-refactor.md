@@ -130,11 +130,16 @@ flowchart LR
 
 | 项 | 内容 |
 |---|---|
-| 5.1 | 导出 `EvaluationRequest` 和 `EvaluationResult` 的 JSON Schema，带上 `schema_version` |
-| 5.2 | 新增 `agreement` 字段，取值为 `identical` 或 `within_threshold`（见 ADR-0003） |
-| 5.3 | 可追溯元数据：`run_trace` 里记录各角色的模型 id、提示词指纹、引擎版本；`configs_ref` 改为记录指纹 |
-| 5.4 | 输入准入：检查单元数和估算的 token 数 |
-| 5.5 | 去掉全局副作用：`load_dotenv()` 挪进 CLI 的入口函数 |
+| 5.1 | 重构 `EvaluationRequest`（`request_id` / `subject_id` / `package` / `rubric` / `guidance` / `dims`）与分层 `EvaluationResult`（`status` / `scale` / `dims` / `summary` / `meta`），导出 JSON Schema 至 `docs/schemas/`（`schema_version: 3`）；离线落盘通过 `DimResult.to_dim_evaluation()` 保持三文件投影 |
+| 5.2 | 新增 `agreement` 字段，取值为 `identical`、`within_threshold` 或 `disagreed`（见 ADR-0003） |
+| 5.3 | 可追溯元数据：`run_trace` 与 `EvaluationMeta` 记录各角色模型 id、提示词指纹、引擎版本；`configs_ref` 改为记录路径无关的配置指纹 |
+| 5.4 | 输入准入：检查空包、单元数上限（`runtime.max_units`）与估算 token 数（`runtime.context_budget_tokens`），超限直接拒绝 |
+| 5.5 | 去掉全局副作用：`load_dotenv()` 挪进 CLI 的 `main()` 入口函数 |
+
+**阶段 5 接入前置调整**（结合 PhyLab 多源过程数据讨论定稿）：
+- 允许仲裁在数据包确无相关证据时返回空 `supporting_unit_ids`（见 [ADR-0009](../adr/0009-adjudication-empty-evidence.md)）；
+- `select` 阶段默认预览字节上限从 200 调至 400；
+- `Unit` 泛化：`source_file` / `page` 改为可选，新增 `source_ref` 与透传 `metadata`。
 
 ## 不在本分支范围
 
@@ -161,4 +166,4 @@ flowchart LR
 | 2.1–2.4 内核重整 | ☑ | `a137c9c` `55488a7` `e0f625c` `df81d8c` |
 | 3.1–3.5 量规结构迁移 | ☑ | `c2dd96a` `860368b` `ee13f0e` `14e764d` `00cfbff` |
 | 4.1–4.6 接口重塑与并发 | ☑ | `9d345c5` `2c0d3d7` `8076f92` `e65500a` `3fb7afe` `f0d3df2` |
-| 5.1–5.5 API 契约定稿 | ☐ | |
+| 5.1–5.5 API 契约定稿 | ☑ | `7847a97` `d2ffe6c` `ec48a41` `15329c7` `a28ca73` `16c8198` `eaa07d9` `015632e` |

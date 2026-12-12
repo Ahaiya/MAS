@@ -2,7 +2,7 @@
 
 量规化的评价引擎：输入「量规 + 数据包」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。
 
-数据包（`DataPackage`）由外部的文档解析服务产出，默认放在 `packages/{task}/{submission}/package.json`。术语见 [CONTEXT.md](CONTEXT.md)，开发约定见 [AGENTS.md](AGENTS.md)，设计决策见 [docs/adr/](docs/adr/)。
+数据包（`DataPackage`）由外部的文档解析服务或业务平台产出，CLI 模式默认放在 `packages/{task}/{submission}/package.json`。术语见 [CONTEXT.md](CONTEXT.md)，开发约定见 [AGENTS.md](AGENTS.md)，设计决策见 [docs/adr/](docs/adr/)。
 
 ## 安装
 
@@ -43,7 +43,7 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 
 | 文件 | 内容 |
 |---|---|
 | `.env` | 只放密钥的值，变量名按厂商命名，如 `DEEPSEEK_API_KEY` |
-| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置并发、超时、重试 |
+| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置全局并发上限、超时、重试、准入预算（`context_budget_tokens`、`max_units`） |
 | `configs/adjudication.yaml` | 仲裁触发阈值（`score_gap_threshold`、`drift_min_points`） |
 | `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback 五个阶段的提示词 |
 | `configs/tasks/<task>/rubric.yaml` | 量规，一个任务一份，结构为 `rubric → domain → dim → point` |
@@ -59,3 +59,11 @@ artifacts/{task}/{submission}/{dim_id}/
 ```
 
 `packages/`、`artifacts/`、`data/` 含有学生材料，不进版本库。
+
+## API 契约
+
+作为进程级库接入服务时，使用 `Engine.from_configs("configs")` 构造常驻实例，通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
+
+出入参的正式 JSON Schema（`schema_version: 3`）位于：
+- 入参：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
+- 出参：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
