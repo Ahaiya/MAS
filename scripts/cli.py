@@ -51,8 +51,6 @@ from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.engine import DimEvaluation, Engine
 from src.engine_config import load_model_config
 
-load_dotenv()
-
 _DEFAULT_CONFIGS_ROOT = _PROJECT_ROOT / "configs"
 _DEFAULT_OUTPUT_DIR = _PROJECT_ROOT / "artifacts"
 # 数据包是评价的**输入**，与 artifacts/（觉得不对就整个删掉重跑的产出）分开放。
@@ -402,5 +400,11 @@ def prompt_command(
         typer.echo("")
 
 
-if __name__ == "__main__":
+def main() -> None:
+    """CLI 入口函数：启动时加载 `.env` 密钥并运行命令行应用。"""
+    load_dotenv()
     app()
+
+
+if __name__ == "__main__":
+    main()

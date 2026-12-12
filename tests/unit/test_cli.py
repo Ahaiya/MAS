@@ -603,3 +603,14 @@ def test_config_validate_rejects_wrong_case_dim_in_guidance(configs_root: Path) 
     assert result.exit_code == 1
     assert "CONFIG_INVALID" in result.output
     assert "d1" in result.output
+
+
+def test_main_loads_dotenv_only_at_entrypoint(monkeypatch: pytest.MonkeyPatch) -> None:
+    """导入 scripts.cli 不应产生修改环境变量的副作用，只在 main() 启动时加载 .env。"""
+    calls: list[str] = []
+    monkeypatch.setattr(cli, "load_dotenv", lambda: calls.append("dotenv"))
+    monkeypatch.setattr(cli, "app", lambda: calls.append("app"))
+
+    cli.main()
+
+    assert calls == ["dotenv", "app"]
