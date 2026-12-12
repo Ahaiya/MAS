@@ -10,9 +10,8 @@ from src.artifacts import (
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import FinalDecision, ScoreSource
-from src.providers.base import LLMResponse, TokenUsage
-from src.providers.fake import FakeProvider
 from src.providers.prompt_loader import load_prompt
+from tests.support.fake_llm import fake_model
 
 
 def _package() -> DataPackage:
@@ -104,22 +103,10 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
             rationale="定分理由",
         ),
     ]
-    provider = FakeProvider(
+    provider = fake_model(
         [
-            LLMResponse(
-                content="反馈1",
-                structured_data=None,
-                usage=TokenUsage(0, 0, 0),
-                provider_name="fake",
-                model_id="m",
-            ),
-            LLMResponse(
-                content="反馈2",
-                structured_data=None,
-                usage=TokenUsage(0, 0, 0),
-                provider_name="fake",
-                model_id="m",
-            ),
+            "反馈1",
+            "反馈2",
         ]
     )
     template = load_prompt("configs/prompts/feedback.yaml")

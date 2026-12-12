@@ -37,7 +37,7 @@
 | 最终决策 | `FinalDecision` | 一个观测点的最终分；`source` 为 `consensus`（未触发仲裁）或 `adjudicated`（经过仲裁） |
 | 评阅指引 | `guidance` | 教师写给评委的本轮提示，见 [ADR-0004](docs/adr/0004-guidance-scope.md) |
 | 角色 | `rater_1` / `rater_2` / `rater_3` / `feedback` | 引擎中需要调用模型的岗位 |
-| provider | `providers.<角色>` | 一个角色到一个模型端点的绑定（模型名、接口地址、参数） |
+| provider | `providers.<角色>`（代码里是 `ProviderEntry`） | 一个角色到一个模型端点的绑定（LangChain 集成 `client`、模型名、接口地址、参数） |
 | 凭证 | `api_key_env` | 属于厂商账号，按厂商命名，多个角色可以共用 |
 | 运行期参数 | `runtime` | 并发上限、超时、重试 |
 | 指纹 | `*_fingerprint` | 用于判断量规、分数、指引是否发生变化，见 [ADR-0005](docs/adr/0005-fingerprints.md) |

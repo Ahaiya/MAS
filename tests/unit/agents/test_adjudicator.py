@@ -4,8 +4,8 @@ from src.agents import adjudicator
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult
-from src.providers.fake import FakeProvider, fake_response
 from src.providers.prompt_loader import load_prompt
+from tests.support.fake_llm import fake_model
 
 _DIMENSION = {
     "code": "A4-1",
@@ -61,16 +61,14 @@ def _template():
 
 
 def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
-    provider = FakeProvider(
+    provider = fake_model(
         [
-            fake_response(
-                {
-                    "proposed_score": 4,
-                    "supporting_unit_ids": [2],
-                    "confidence": 0.9,
-                    "rationale": "仲裁理由",
-                }
-            )
+            {
+                "proposed_score": 4,
+                "supporting_unit_ids": [2],
+                "confidence": 0.9,
+                "rationale": "仲裁理由",
+            }
         ]
     )
     chain_a = _chain("rater_1", 2, [0])
@@ -87,7 +85,7 @@ def test_adjudicate_produces_dimension_score_from_scripted_response() -> None:
 
 def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
     """Rater3 看得到完整原文，引用范围是整个 package，不局限于双链各自的证据子集。"""
-    provider = FakeProvider([fake_response({"proposed_score": 3, "supporting_unit_ids": [2]})])
+    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [2]}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
@@ -99,7 +97,7 @@ def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
 
 
 def test_adjudicate_rejects_unit_id_outside_package() -> None:
-    provider = FakeProvider([fake_response({"proposed_score": 3, "supporting_unit_ids": [999]})])
+    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [999]}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
@@ -111,7 +109,7 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
 
 def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
     """强制引用证据 unit_ids：仲裁分不允许零引用的裸分数。"""
-    provider = FakeProvider([fake_response({"proposed_score": 3, "supporting_unit_ids": []})])
+    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": []}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
@@ -122,7 +120,7 @@ def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
 
 
 def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
-    provider = FakeProvider([fake_response({"proposed_score": 3})])
+    provider = fake_model([{"proposed_score": 3}])
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 

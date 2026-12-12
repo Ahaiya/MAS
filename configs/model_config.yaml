@@ -4,13 +4,15 @@
 # 变量名按厂商取而非按角色：凭证属于厂商账号，多个角色共用同一账号时
 # 不必在 .env 里把同一个值抄好几遍。
 #
-# 每个条目的 model / api_base / api_key_env 都是必填，缺一即报错——没有任何
+# 每个条目的 client / model / api_base / api_key_env 都是必填，缺一即报错——没有任何
 # 环境变量兜底，避免"漏填却静默跑了别的模型/别的厂商"。
+# client 选 LangChain 集成：deepseek 用 ChatDeepSeek，openai 用 ChatOpenAI（OpenAI 兼容接口）。
 
 providers:
   # 双链路评价的两个独立评委。两者刻意用不同厂商的模型，
   # 以免同源模型带来伪独立。
   rater_1:
+    client: deepseek
     model: "deepseek-chat"
     api_base: "https://api.deepseek.com/v1"
     api_key_env: "DEEPSEEK_API_KEY"
@@ -18,6 +20,7 @@ providers:
       temperature: 0.0
 
   rater_2:
+    client: openai          # 百炼走 OpenAI 兼容模式
     model: "qwen-plus"
     # 百炼「默认业务空间」的专属接入地址；密钥是该业务空间的 key（sk-ws-…）。
     api_base: "https://llm-ryjhh5iaibhbu5ad.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
@@ -30,6 +33,7 @@ providers:
   # 仲裁评委：只在双链分歧时被调用。缺省整个条目也能启动，
   # 但真触发仲裁时会报错——不静默兜底。
   rater_3:
+    client: deepseek
     model: "deepseek-chat"
     api_base: "https://api.deepseek.com/v1"
     api_key_env: "DEEPSEEK_API_KEY"
@@ -38,6 +42,7 @@ providers:
 
   # 生成给学生看的文字反馈，温度略高以免措辞呆板。
   feedback:
+    client: deepseek
     model: "deepseek-chat"
     api_base: "https://api.deepseek.com/v1"
     api_key_env: "DEEPSEEK_API_KEY"
@@ -49,8 +54,7 @@ runtime:
   # 同时进行的 LLM 调用路数上限，按服务档位调，避免 429。当前是观测点级并发上限。
   max_workers: 8
   timeout_seconds: 60       # 单次 LLM 调用的挂钟超时
-  max_retries: 3            # 首次失败后的额外重试次数
-  retry_delay_seconds: 1    # 重试间隔
+  max_retries: 3            # 首次失败后的额外重试次数；只重试连接错误、429、5xx
   context_budget_tokens: 48000  # 数据包进模型的 token 上限；与上方 providers 的模型
                                 # 上下文窗口耦合——换窗口更小的模型要一起调小。
                                 # 注意：**当前没有任何代码消费它**，引擎侧的预算策略待重新设计。

@@ -21,7 +21,7 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 
 from src.contracts.package import DataPackage
 from src.engine import Engine
-from tests.support.fake_llm import CallLog, LLMCall, scripted_providers
+from tests.support.fake_llm import CallLog, LLMCall, scripted_models
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -114,7 +114,7 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Ca
     engine = Engine.from_configs(
         "configs",
         _TASK,
-        providers=scripted_providers(_respond, log, tokens=_TOKENS),
+        models=scripted_models(_respond, log, tokens=_TOKENS),
         output_dir="artifacts",
     )
     engine.evaluate(package)

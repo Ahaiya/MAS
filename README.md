@@ -43,7 +43,7 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim d1 
 | 文件 | 内容 |
 |---|---|
 | `.env` | 只放密钥的值，变量名按厂商命名，如 `DEEPSEEK_API_KEY` |
-| `configs/model_config.yaml` | 各角色使用的模型、接口地址、密钥变量名、模型参数；`runtime` 段配置并发、超时、重试 |
+| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置并发、超时、重试 |
 | `configs/adjudication.yaml` | 仲裁触发阈值 |
 | `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback 五个阶段的提示词 |
 | `configs/tasks/<task>/dimension/<dim>_rubric.yaml` | 量规，一个二级指标一份 |

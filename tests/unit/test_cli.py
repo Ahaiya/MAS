@@ -51,9 +51,9 @@ drift_min_dimensions: 2
 
 _MODEL_CONFIG_OK = """
 providers:
-  rater_1: {model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
-  rater_2: {model: "m", api_base: "https://y/v1", api_key_env: "DASHSCOPE_API_KEY"}
-  feedback: {model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
+  rater_1: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
+  rater_2: {client: openai, model: "m", api_base: "https://y/v1", api_key_env: "DASHSCOPE_API_KEY"}
+  feedback: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
 runtime:
   max_workers: 4
 """
@@ -448,7 +448,10 @@ def test_config_validate_also_checks_model_config(configs_root: Path) -> None:
 
 def test_config_validate_fails_when_model_config_missing_required_field(configs_root: Path) -> None:
     (configs_root / "model_config.yaml").write_text(
-        _MODEL_CONFIG_OK.replace('rater_2: {model: "m", ', "rater_2: {"), encoding="utf-8"
+        _MODEL_CONFIG_OK.replace(
+            'rater_2: {client: openai, model: "m", ', "rater_2: {client: openai, "
+        ),
+        encoding="utf-8",
     )
 
     result = _run_validate(configs_root)

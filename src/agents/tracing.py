@@ -1,0 +1,94 @@
+"""调用追踪：用 LangChain 回调为每次模型调用记一条 `StageTrace`。
+
+每次评价新建一个 `CallTraceCollector`，通过调用的 `config["callbacks"]` 传进去；
+stage / rater / 观测点 code 取自调用的 `metadata`，token 取自 `usage_metadata`。
+收集器只属于一次评价，所以同一个 Engine 可以被多个线程同时使用。
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any
+from uuid import UUID
+
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.messages import BaseMessage
+from langchain_core.outputs import ChatGeneration, LLMResult
+
+from src.contracts.trace import StageTrace
+
+# run_trace.json 里 stage_traces 的排序权重，按流水线先后而非字母序。
+_STAGE_ORDER = {"select": 0, "extract": 1, "score": 2, "adjudicate": 3, "feedback": 4}
+
+
+def call_metadata(*, stage: str, code: str, rater: str | None = None) -> dict[str, str]:
+    """组装一次调用的追踪 metadata。"""
+    metadata = {"stage": stage, "code": code}
+    if rater is not None:
+        metadata["rater"] = rater
+    return metadata
+
+
+def _total_tokens(response: LLMResult) -> int:
+    total = 0
+    for generations in response.generations:
+        for generation in generations:
+            if isinstance(generation, ChatGeneration):
+                usage = getattr(generation.message, "usage_metadata", None)
+                if usage:
+                    total += int(usage.get("total_tokens", 0))
+    return total
+
+
+def _optional_str(value: object) -> str | None:
+    return str(value) if value else None
+
+
+class CallTraceCollector(BaseCallbackHandler):
+    """收集一次评价里所有模型调用的 `StageTrace`，线程安全。"""
+
+    raise_error = True
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._started: dict[UUID, tuple[dict[str, Any], float]] = {}
+        self._traces: list[StageTrace] = []
+
+    def on_chat_model_start(
+        self,
+        serialized: dict[str, Any],
+        messages: list[list[BaseMessage]],
+        *,
+        run_id: UUID,
+        metadata: dict[str, Any] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        with self._lock:
+            self._started[run_id] = (dict(metadata or {}), time.perf_counter())
+
+    def on_llm_end(self, response: LLMResult, *, run_id: UUID, **kwargs: Any) -> None:
+        with self._lock:
+            metadata, started = self._started.pop(run_id)
+        trace = StageTrace(
+            stage=str(metadata.get("stage") or "unknown"),
+            rater=_optional_str(metadata.get("rater")),
+            code=_optional_str(metadata.get("code")),
+            llm_calls=1,
+            tokens=_total_tokens(response),
+            ms=(time.perf_counter() - started) * 1000,
+        )
+        with self._lock:
+            self._traces.append(trace)
+
+    def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
+        with self._lock:
+            self._started.pop(run_id, None)
+
+    def stage_traces(self) -> list[StageTrace]:
+        """按 观测点 → 阶段 → rater 排序的记录，让 run_trace.json 在同样的输入下逐行可比。"""
+        with self._lock:
+            traces = list(self._traces)
+        return sorted(
+            traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or "")
+        )

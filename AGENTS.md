@@ -13,7 +13,7 @@ MAS 是一个量规化的评价引擎：输入「量规 + 数据包（DataPackag
 | `src/contracts/` | 跨阶段传递的数据结构 |
 | `src/policies/` | 纯领域规则：仲裁触发、加权聚合 |
 | `src/agents/` | 各阶段的 LLM 调用：select / extract / score / adjudicate / feedback |
-| `src/providers/` | 模型接入（正在迁移到 LangChain） |
+| `src/providers/` | 模型接入：按 provider 条目建 LangChain ChatModel、加载提示词；不含领域概念 |
 | `src/config/`、`src/engine_config.py` | 配置加载与校验 |
 | `src/engine.py` | 引擎门面 |
 | `scripts/cli.py` | 命令行入口 |

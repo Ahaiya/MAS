@@ -1,26 +1,33 @@
 """测试用的脚本化模型：按调用的 stage / rater / 观测点决定返回什么，并记录每次调用。
 
-快照测试和性能基准都只依赖本模块的 `LLMCall`、`Responder`、`CallLog` 和
-`scripted_providers()`。阶段 1 把模型接入换成 LangChain 时，只需要改写
-`ScriptedProvider` 这层适配，快照和基准本身不动。
+`ScriptedChatModel` 是 LangChain 的 `BaseChatModel`，可以直接交给 Engine 和各 agent。
+langchain_core 自带的 fake chat model 不支持 `bind_tools`，也拿不到调用的 metadata，
+所以这里补一层很薄的实现：
+
+- 结构化阶段（`with_structured_output(method="function_calling")`）：应答返回 dict，
+  包装成对绑定工具的一次 tool call；
+- 文本阶段（feedback）：应答返回 str；
+- 应答返回异常实例时直接抛出，用来模拟调用失败。
+
+快照测试和性能基准只依赖 `LLMCall`、`Responder`、`CallLog` 和 `scripted_models()`。
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from src.providers.base import (
-    BaseProvider,
-    LLMRequest,
-    LLMResponse,
-    ProviderCapability,
-    TokenUsage,
-)
+from langchain_core.callbacks import CallbackManagerForLLMRun
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage
+from langchain_core.messages.ai import UsageMetadata
+from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.runnables import Runnable
+from langchain_core.utils.function_calling import convert_to_openai_tool
+from pydantic import ConfigDict, Field
 
 
 @dataclass(frozen=True)
@@ -33,8 +40,8 @@ class LLMCall:
     prompt: str
 
 
-# 结构化阶段返回 dict，feedback 返回 str。
-Responder = Callable[[LLMCall], "dict[str, Any] | str"]
+# 结构化阶段返回 dict，feedback 返回 str，返回异常实例表示这次调用失败。
+Responder = Callable[[LLMCall], "dict[str, Any] | str | Exception"]
 
 
 @dataclass(frozen=True)
@@ -80,80 +87,113 @@ class CallLog:
         ]
 
 
-class ScriptedProvider(BaseProvider):
-    """把 `Responder` 适配成当前的 `BaseProvider` 接口。"""
+class ScriptedChatModel(BaseChatModel):
+    """按 `Responder` 应答的 chat model。"""
 
-    def __init__(
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+    responder: Responder
+    role: str = "fake"
+    log: CallLog = Field(default_factory=CallLog)
+    tokens: Mapping[str, int] = Field(default_factory=dict)
+    delay_seconds: float = 0.0
+
+    @property
+    def _llm_type(self) -> str:
+        return "scripted"
+
+    @property
+    def calls(self) -> list[LLMCall]:
+        """本模型收到的调用，按完成顺序。"""
+        return [r.call for r in self.log.records if r.role == self.role]
+
+    def bind_tools(
         self,
-        role: str,
-        responder: Responder,
-        log: CallLog,
+        tools: Sequence[Any],
         *,
-        tokens: Mapping[str, int],
-        delay_seconds: float = 0.0,
-    ) -> None:
-        self._role = role
-        self._responder = responder
-        self._log = log
-        self._tokens = tokens
-        self._delay = delay_seconds
+        tool_choice: Any = None,
+        **kwargs: Any,
+    ) -> Runnable[Any, AIMessage]:
+        name = convert_to_openai_tool(tools[0])["function"]["name"]
+        return self.bind(tool_name=name)
 
-    @property
-    def name(self) -> str:
-        return f"scripted-{self._role}"
-
-    @property
-    def capabilities(self) -> frozenset[ProviderCapability]:
-        return frozenset({ProviderCapability.TEXT_COMPLETION, ProviderCapability.STRUCTURED_OUTPUT})
-
-    def complete(self, request: LLMRequest) -> LLMResponse:
-        metadata = request.metadata
+    def _generate(
+        self,
+        messages: list[BaseMessage],
+        stop: list[str] | None = None,
+        run_manager: CallbackManagerForLLMRun | None = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        metadata = run_manager.metadata if run_manager else {}
+        prompt = messages[-1].content
         call = LLMCall(
-            stage=str(metadata.get("stage_name")),
-            rater=metadata.get("rater_id"),
+            stage=str(metadata.get("stage")),
+            rater=metadata.get("rater"),
             code=metadata.get("code"),
-            prompt=request.prompt,
+            prompt=prompt if isinstance(prompt, str) else str(prompt),
         )
-        start = self._log.enter()
+        start = self.log.enter()
         try:
-            if self._delay:
-                time.sleep(self._delay)
-            result = self._responder(call)
+            if self.delay_seconds:
+                time.sleep(self.delay_seconds)
+            result = self.responder(call)
         finally:
-            self._log.leave(call, self._role, start)
-        total = self._tokens.get(call.stage, 0)
-        usage = TokenUsage(prompt_tokens=total, completion_tokens=0, total_tokens=total)
-        if isinstance(result, str):
-            return LLMResponse(
-                content=result,
-                structured_data=None,
-                usage=usage,
-                provider_name=self.name,
-                model_id="scripted",
+            self.log.leave(call, self.role, start)
+        if isinstance(result, Exception):
+            raise result
+
+        total = self.tokens.get(call.stage, 0)
+        usage = UsageMetadata(input_tokens=total, output_tokens=0, total_tokens=total)
+        tool_name = kwargs.get("tool_name")
+        if tool_name is not None:
+            if not isinstance(result, dict):
+                raise TypeError(f"结构化阶段 {call.stage} 的应答应为 dict，实际是 {result!r}")
+            message = AIMessage(
+                content="",
+                tool_calls=[{"name": tool_name, "args": result, "id": "call_0"}],
+                usage_metadata=usage,
             )
-        return LLMResponse(
-            content=json.dumps(result, ensure_ascii=False),
-            structured_data=result,
-            usage=usage,
-            provider_name=self.name,
-            model_id="scripted",
-        )
+        else:
+            if not isinstance(result, str):
+                raise TypeError(f"文本阶段 {call.stage} 的应答应为 str，实际是 {result!r}")
+            message = AIMessage(content=result, usage_metadata=usage)
+        return ChatResult(generations=[ChatGeneration(message=message)])
+
+
+def fake_model(
+    responses: Sequence[dict[str, Any] | str | Exception], *, role: str = "fake"
+) -> ScriptedChatModel:
+    """按调用顺序依次返回 `responses` 的模型；脚本用完后再调用会报错。"""
+    script = list(responses)
+    lock = threading.Lock()
+
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        with lock:
+            if not script:
+                return RuntimeError(f"fake_model 的脚本已用完（stage={call.stage}）")
+            return script.pop(0)
+
+    return ScriptedChatModel(responder=respond, role=role)
 
 
 ROLES = ("rater_1", "rater_2", "rater_3", "feedback")
 
 
-def scripted_providers(
+def scripted_models(
     responder: Responder,
     log: CallLog,
     *,
     tokens: Mapping[str, int] | None = None,
     delay_seconds: float = 0.0,
-) -> dict[str, BaseProvider]:
+) -> dict[str, BaseChatModel]:
     """为四个角色各建一个共享同一 `responder` 和 `log` 的脚本化模型。"""
     return {
-        role: ScriptedProvider(
-            role, responder, log, tokens=tokens or {}, delay_seconds=delay_seconds
+        role: ScriptedChatModel(
+            responder=responder,
+            role=role,
+            log=log,
+            tokens=dict(tokens or {}),
+            delay_seconds=delay_seconds,
         )
         for role in ROLES
     }

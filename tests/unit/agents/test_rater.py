@@ -3,8 +3,8 @@ import pytest
 from src.agents import rater
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage, Unit
-from src.providers.fake import FakeProvider, fake_response
 from src.providers.prompt_loader import load_prompt
+from tests.support.fake_llm import fake_model
 
 _INDICATOR = "二级指标的完整解释（供选段/取证判断相关性）"
 
@@ -51,7 +51,7 @@ def _templates():
 
 def test_select_returns_ids_from_scripted_response() -> None:
     select_t, _, _ = _templates()
-    provider = FakeProvider([fake_response({"selected_unit_ids": [0, 1]})])
+    provider = fake_model([{"selected_unit_ids": [0, 1]}])
 
     selected = rater.select(
         _package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, ""
@@ -62,7 +62,7 @@ def test_select_returns_ids_from_scripted_response() -> None:
 
 def test_select_silently_filters_hallucinated_ids() -> None:
     select_t, _, _ = _templates()
-    provider = FakeProvider([fake_response({"selected_unit_ids": [0, 999]})])
+    provider = fake_model([{"selected_unit_ids": [0, 999]}])
 
     selected = rater.select(
         _package(), _DIMENSION, _rubric(), provider, select_t, "rater_1", _INDICATOR, ""
@@ -76,7 +76,7 @@ def test_select_silently_filters_hallucinated_ids() -> None:
 
 def test_extract_returns_evidence_ids_from_scripted_response() -> None:
     _, extract_t, _ = _templates()
-    provider = FakeProvider([fake_response({"evidence_unit_ids": [0]})])
+    provider = fake_model([{"evidence_unit_ids": [0]}])
 
     evidence = rater.extract(
         _package(), [0, 1], _DIMENSION, _rubric(), provider, extract_t, "rater_1", _INDICATOR, ""
@@ -87,7 +87,7 @@ def test_extract_returns_evidence_ids_from_scripted_response() -> None:
 
 def test_extract_rejects_out_of_bounds_unit_id() -> None:
     _, extract_t, _ = _templates()
-    provider = FakeProvider([fake_response({"evidence_unit_ids": [2]})])
+    provider = fake_model([{"evidence_unit_ids": [2]}])
 
     with pytest.raises(ValueError, match="越界"):
         rater.extract(
@@ -108,16 +108,14 @@ def test_extract_rejects_out_of_bounds_unit_id() -> None:
 
 def test_score_produces_dimension_score_from_scripted_response() -> None:
     _, _, score_t = _templates()
-    provider = FakeProvider(
+    provider = fake_model(
         [
-            fake_response(
-                {
-                    "proposed_score": 4,
-                    "supporting_unit_ids": [0],
-                    "confidence": 0.9,
-                    "rationale": "理由",
-                }
-            )
+            {
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+                "confidence": 0.9,
+                "rationale": "理由",
+            }
         ]
     )
 
@@ -131,7 +129,7 @@ def test_score_produces_dimension_score_from_scripted_response() -> None:
 
 def test_score_clamps_out_of_range_score_to_scale() -> None:
     _, _, score_t = _templates()
-    provider = FakeProvider([fake_response({"proposed_score": 99, "supporting_unit_ids": [0]})])
+    provider = fake_model([{"proposed_score": 99, "supporting_unit_ids": [0]}])
 
     dim_score = rater.score(_package(), [0], _DIMENSION, _rubric(), provider, score_t, "rater_1")
 
@@ -140,7 +138,7 @@ def test_score_clamps_out_of_range_score_to_scale() -> None:
 
 def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:
     _, _, score_t = _templates()
-    provider = FakeProvider([fake_response({"proposed_score": 3, "supporting_unit_ids": [1]})])
+    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [1]}])
 
     with pytest.raises(ValueError, match="越界"):
         rater.score(_package(), [0], _DIMENSION, _rubric(), provider, score_t, "rater_1")
@@ -149,7 +147,7 @@ def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:
 def test_score_passes_through_empty_supporting_ids_when_model_omits_them() -> None:
     """未额外合成默认值——模型没引用支持编号就原样留空，不代它决定。"""
     _, _, score_t = _templates()
-    provider = FakeProvider([fake_response({"proposed_score": 3})])
+    provider = fake_model([{"proposed_score": 3}])
 
     dim_score = rater.score(_package(), [0, 1], _DIMENSION, _rubric(), provider, score_t, "rater_1")
 
@@ -161,18 +159,16 @@ def test_score_passes_through_empty_supporting_ids_when_model_omits_them() -> No
 
 def test_run_chain_produces_rater_chain_result_end_to_end() -> None:
     select_t, extract_t, score_t = _templates()
-    provider = FakeProvider(
+    provider = fake_model(
         [
-            fake_response({"selected_unit_ids": [0, 1]}),
-            fake_response({"evidence_unit_ids": [0]}),
-            fake_response(
-                {
-                    "proposed_score": 4,
-                    "supporting_unit_ids": [0],
-                    "confidence": 0.85,
-                    "rationale": "有清晰证据",
-                }
-            ),
+            {"selected_unit_ids": [0, 1]},
+            {"evidence_unit_ids": [0]},
+            {
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+                "confidence": 0.85,
+                "rationale": "有清晰证据",
+            },
         ]
     )
 
@@ -195,16 +191,16 @@ def test_run_chain_produces_rater_chain_result_end_to_end() -> None:
     assert result.score.score == 4
     assert result.score.supporting_unit_ids == [0]
     # 三趟共用同一个 provider 实例，且按 select→extract→score 顺序各调用一次
-    assert len(provider.requests) == 3
+    assert len(provider.calls) == 3
 
 
 def test_run_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
     select_t, extract_t, score_t = _templates()
-    provider = FakeProvider(
+    provider = fake_model(
         [
-            fake_response({"selected_unit_ids": [0, 1, 2]}),
-            fake_response({"evidence_unit_ids": [0, 2]}),
-            fake_response({"proposed_score": 3, "supporting_unit_ids": [0]}),
+            {"selected_unit_ids": [0, 1, 2]},
+            {"evidence_unit_ids": [0, 2]},
+            {"proposed_score": 3, "supporting_unit_ids": [0]},
         ]
     )
     package = _package()
@@ -227,7 +223,7 @@ def test_run_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
 
 def test_run_chain_raises_on_unknown_dimension() -> None:
     select_t, extract_t, score_t = _templates()
-    provider = FakeProvider([])
+    provider = fake_model([])
 
     with pytest.raises(ValueError, match="不在量规里"):
         rater.run_chain(

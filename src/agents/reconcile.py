@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from langchain_core.callbacks import Callbacks
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 
 from src.agents import adjudicator
@@ -14,7 +16,6 @@ from src.contracts.configuration import PolicySnapshot, RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 from src.policies.adjudication import needs_adjudication
-from src.providers.base import BaseProvider
 
 
 def _by_code(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResult]:
@@ -27,8 +28,10 @@ def reconcile(
     chains_b: Sequence[RaterChainResult],
     rubric: RubricSnapshot,
     policy: PolicySnapshot,
-    rater_3_provider: BaseProvider | None = None,
+    rater_3_model: BaseChatModel | None = None,
     adjudication_template: ChatPromptTemplate | None = None,
+    *,
+    callbacks: Callbacks = None,
 ) -> list[FinalDecision]:
     """比较两条 Rater 链，逐观测点产出唯一 FinalDecision。
 
@@ -41,7 +44,7 @@ def reconcile(
         chains_b: 另一条 Rater 链在各观测点上的 RaterChainResult。
         rubric  : 用于 dimension/scale 查找的 RubricSnapshot。
         policy  : 带两个仲裁触发阈值的 PolicySnapshot。
-        rater_3_provider     : Rater3 用的 provider；有分歧时才需要。
+        rater_3_model        : Rater3 用的模型；有分歧时才需要。
         adjudication_template: 已加载的 adjudication ChatPromptTemplate；有分歧时才需要。
 
     Returns:
@@ -76,7 +79,7 @@ def reconcile(
             )
             continue
 
-        if rater_3_provider is None or adjudication_template is None:
+        if rater_3_model is None or adjudication_template is None:
             raise ValueError(
                 f"观测点 '{code}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
                 "——分歧一律走 Rater3，不静默降级。"
@@ -92,8 +95,9 @@ def reconcile(
             rubric,
             chain_a,
             chain_b,
-            rater_3_provider,
+            rater_3_model,
             adjudication_template,
+            callbacks=callbacks,
         )
         decisions.append(
             FinalDecision(

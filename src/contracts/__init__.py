@@ -4,7 +4,7 @@
 
 各模块（一律从具体模块导入，本包不做再导出）：
 - `package`: DataPackage 与带全局连续编号的 Unit（证据引用的锚点）
-- `configuration`: RubricSnapshot / PolicySnapshot / ProviderEntryConfig
+- `configuration`: RubricSnapshot / GuidanceSnapshot / PolicySnapshot
 - `scoring`: DimensionScore / RaterChainResult / FinalDecision
 - `trace`: StageTrace / RunTraceSummary（只记成本与性能）
 """

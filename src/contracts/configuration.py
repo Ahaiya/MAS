@@ -1,14 +1,12 @@
 """
-:configuration schema：量规 / 裁决策略 / provider 配置。
+configuration schema：量规 / 指引 / 裁决策略。
 
   RubricSnapshot      —— 一个二级指标的完整量规
   GuidanceSnapshot    —— 一个任务的评阅指引（教师写给评委的定向，可缺省）
   PolicySnapshot      —— 仲裁触发阈值等策略配置
-  ProviderEntryConfig —— 单个 provider 的 model / api_base / api_key_env / params
 
 设计不变式：
 - 全部为冻结（不可变）的 dataclass，编译后不再改动。
-- 只存环境变量的**名称**（api_key_env），密钥值只从 .env 读，绝不进配置对象。
 
 """
 
@@ -17,27 +15,6 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass, field
 from typing import Any
-
-
-@dataclass(frozen=True)
-class ProviderEntryConfig:
-    """单个 LLM provider 端点的配置。
-
-    model / api_base 都是必填：它们只能来自 model_config.yaml，没有环境变量兜底。
-    密钥则相反，这里只存**环境变量的名字**，值只在 .env 里。
-
-    Attributes:
-        api_key_env: 存放 API key 的环境变量名称（按厂商取名，如 "DEEPSEEK_API_KEY"）。
-        model:       模型标识符（例如 "deepseek-chat"）。
-        api_base:    API BASE URL。
-        params:      可选的 provider 默认请求参数，会合并到每次调用中
-                     （例如 temperature、max_tokens，或 provider 特定的
-                     extra_body 设置，如 reasoning controls）。"""
-
-    api_key_env: str
-    model: str = ""
-    api_base: str = ""
-    params: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

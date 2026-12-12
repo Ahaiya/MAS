@@ -1,21 +1,14 @@
 import shutil
 import time
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
+from langchain_core.language_models import BaseChatModel
 
 from src.contracts.package import DataPackage, Unit
 from src.engine import DimensionEvaluation, Engine, EngineConfigError
-from src.providers.base import (
-    BaseProvider,
-    LLMRequest,
-    LLMResponse,
-    ProviderCallError,
-    ProviderCapability,
-    TokenUsage,
-)
-from src.providers.fake import FakeProvider, fake_response
+from tests.support.fake_llm import CallLog, LLMCall, ScriptedChatModel, fake_model
 
 _PROMPT_NAMES = [
     "select.yaml",
@@ -118,58 +111,39 @@ def _model_config_with_max_workers(tmp_path: Path, max_workers: int) -> Path:
     return path
 
 
-class _StageAwareProvider(BaseProvider):
-    """按 request.metadata 里的 stage_name 返回固定响应，内容不依赖调用顺序——
-    多个观测点并发调用同一个 provider 实例时，谁先谁后都产出同样的分数，
-    用来验证"并发结果与串行一致"而不必依赖 FakeProvider 的 FIFO 顺序（并发下
-    多个线程对同一个 FakeProvider 的调用顺序本就是不确定的）。
+_STAGE_RESPONSES: dict[str, dict[str, list[int]]] = {
+    "select": {"selected_unit_ids": [0, 1]},
+    "extract": {"evidence_unit_ids": [0]},
+}
+
+
+def _stage_aware_model(
+    *,
+    score: int = 3,
+    scores: dict[str, int] | None = None,
+    fail_on_code: str | None = None,
+    name: str = "stage_aware",
+) -> ScriptedChatModel:
+    """按调用 metadata 里的 stage 返回固定响应，内容不依赖调用顺序——
+    多个观测点并发调用同一个模型时，谁先谁后都产出同样的分数，
+    用来验证"并发结果与串行一致"而不必依赖 FIFO 脚本的顺序。
 
     `fail_on_code` 指定时，命中该 code 的调用直接抛错，用来
     验证单个观测点失败被隔离、不拖垮其余观测点。"""
 
-    _RESPONSES: ClassVar[dict[str, dict[str, list[int]]]] = {
-        "select": {"selected_unit_ids": [0, 1]},
-        "extract": {"evidence_unit_ids": [0]},
-    }
-
-    def __init__(
-        self,
-        *,
-        score: int = 3,
-        scores: dict[str, int] | None = None,
-        fail_on_code: str | None = None,
-        name: str = "stage_aware",
-    ) -> None:
-        self._score = score
-        self._scores = scores or {}
-        self._fail_on_code = fail_on_code
-        self._name = name
-        self.requests: list = []
-
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @property
-    def capabilities(self) -> "frozenset[ProviderCapability]":
-        return frozenset({ProviderCapability.TEXT_COMPLETION, ProviderCapability.STRUCTURED_OUTPUT})
-
-    def complete(self, request: LLMRequest) -> LLMResponse:
-        self.requests.append(request)
-        code = request.metadata.get("code")
-        if self._fail_on_code in ("*", code):
-            raise ProviderCallError(f"boom on {code}")
-        stage = request.metadata.get("stage_name")
-        if stage == "score":
-            data = {
-                "proposed_score": self._scores.get(str(code), self._score),
+    def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if fail_on_code in ("*", call.code):
+            return RuntimeError(f"boom on {call.code}")
+        if call.stage == "score":
+            return {
+                "proposed_score": (scores or {}).get(str(call.code), score),
                 "supporting_unit_ids": [0],
                 "confidence": 0.8,
                 "rationale": "ok",
             }
-        else:
-            data = self._RESPONSES[stage]
-        return fake_response(data)
+        return _STAGE_RESPONSES[call.stage]
+
+    return ScriptedChatModel(responder=respond, role=name)
 
 
 def _package() -> DataPackage:
@@ -179,47 +153,35 @@ def _package() -> DataPackage:
     return DataPackage(package_id="student1", units=units, provenance={})
 
 
-def _text_response(text: str, tokens: int = 10) -> LLMResponse:
-    return LLMResponse(
-        content=text,
-        structured_data=None,
-        usage=TokenUsage(tokens, tokens, tokens * 2),
-        provider_name="fake",
-        model_id="m",
-    )
-
-
-def _consensus_rater_providers(score: int = 3) -> dict[str, BaseProvider]:
+def _consensus_rater_providers(score: int = 3) -> dict[str, BaseChatModel]:
     """两个 rater 对每个观测点都打相同分——一致，不触发仲裁。"""
     script = [
-        fake_response({"selected_unit_ids": [0, 1]}),
-        fake_response({"evidence_unit_ids": [0]}),
-        fake_response(
-            {
-                "proposed_score": score,
-                "supporting_unit_ids": [0],
-                "confidence": 0.8,
-                "rationale": "ok",
-            }
-        ),
+        {"selected_unit_ids": [0, 1]},
+        {"evidence_unit_ids": [0]},
+        {
+            "proposed_score": score,
+            "supporting_unit_ids": [0],
+            "confidence": 0.8,
+            "rationale": "ok",
+        },
     ]
-    return {"rater_1": FakeProvider(list(script)), "rater_2": FakeProvider(list(script))}
+    return {"rater_1": fake_model(list(script)), "rater_2": fake_model(list(script))}
 
 
 def _engine(
     configs_root: Path,
     *,
-    extra_providers: dict[str, BaseProvider] | None = None,
-    rater_providers: dict[str, BaseProvider] | None = None,
+    extra_providers: dict[str, BaseChatModel] | None = None,
+    rater_providers: dict[str, BaseChatModel] | None = None,
     output_dir: Path | None = None,
 ) -> Engine:
-    providers: dict[str, BaseProvider] = dict(rater_providers or _consensus_rater_providers())
-    providers["feedback"] = FakeProvider([_text_response("反馈")] * 4)
+    providers: dict[str, BaseChatModel] = dict(rater_providers or _consensus_rater_providers())
+    providers["feedback"] = fake_model(["反馈"] * 4)
     providers.update(extra_providers or {})
     return Engine.from_configs(
         configs_root,
         "testtask",
-        providers=providers,
+        models=providers,
         output_dir=output_dir or (configs_root.parent / "artifacts"),
     )
 
@@ -242,24 +204,24 @@ def test_evaluate_single_dim_returns_only_that_dim(configs_root: Path) -> None:
 
 def test_evaluate_without_dim_covers_all_primary_dimensions(configs_root: Path) -> None:
     rater_providers = {
-        "rater_1": FakeProvider(
+        "rater_1": fake_model(
             [
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 3, "supporting_unit_ids": [0]}),
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 4, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 3, "supporting_unit_ids": [0]},
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 4, "supporting_unit_ids": [0]},
             ]
         ),
-        "rater_2": FakeProvider(
+        "rater_2": fake_model(
             [
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 3, "supporting_unit_ids": [0]}),
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 4, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 3, "supporting_unit_ids": [0]},
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 4, "supporting_unit_ids": [0]},
             ]
         ),
     }
@@ -274,14 +236,14 @@ def test_evaluate_without_dim_covers_all_primary_dimensions(configs_root: Path) 
 
 
 def test_consensus_scenario_does_not_call_rater_3(configs_root: Path) -> None:
-    rater_3 = FakeProvider([])  # 一次调用都不该发生
+    rater_3 = fake_model([])  # 一次调用都不该发生
     engine = _engine(configs_root, extra_providers={"rater_3": rater_3})
 
     results = engine.evaluate(_package(), dim="d1")
 
     assert results["d1"].feedback_report["dimensions"]["D1-1"]["source"] == "consensus"
     assert results["d1"].run_trace.adjudicated_codes == []
-    assert len(rater_3.requests) == 0
+    assert len(rater_3.calls) == 0
 
 
 # ── 分歧场景 ─────────────────────────────────────────────────────────────────
@@ -289,31 +251,29 @@ def test_consensus_scenario_does_not_call_rater_3(configs_root: Path) -> None:
 
 def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Path) -> None:
     rater_providers = {
-        "rater_1": FakeProvider(
+        "rater_1": fake_model(
             [
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 2, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 2, "supporting_unit_ids": [0]},
             ]
         ),
-        "rater_2": FakeProvider(
+        "rater_2": fake_model(
             [
-                fake_response({"selected_unit_ids": [0, 1]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 5, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0, 1]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 5, "supporting_unit_ids": [0]},
             ]
         ),
     }
-    rater_3 = FakeProvider(
+    rater_3 = fake_model(
         [
-            fake_response(
-                {
-                    "proposed_score": 3,
-                    "supporting_unit_ids": [2],
-                    "confidence": 0.9,
-                    "rationale": "仲裁理由",
-                }
-            )
+            {
+                "proposed_score": 3,
+                "supporting_unit_ids": [2],
+                "confidence": 0.9,
+                "rationale": "仲裁理由",
+            }
         ]
     )
     engine = _engine(
@@ -327,7 +287,7 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
     assert dim_entry["final_score"] == 3
     assert dim_entry["unit_ids"] == [2]
     assert results["d1"].run_trace.adjudicated_codes == ["D1-1"]
-    assert len(rater_3.requests) == 1
+    assert len(rater_3.calls) == 1
 
 
 # ── 缺 provider：报错 ────────────────────────────────────────────────────────
@@ -338,7 +298,7 @@ def test_missing_required_provider_raises_at_construction(configs_root: Path) ->
         Engine.from_configs(
             configs_root,
             "testtask",
-            providers={"rater_1": FakeProvider([]), "feedback": FakeProvider([])},
+            models={"rater_1": fake_model([]), "feedback": fake_model([])},
         )
 
 
@@ -353,18 +313,18 @@ def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path)
 
 def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> None:
     rater_providers = {
-        "rater_1": FakeProvider(
+        "rater_1": fake_model(
             [
-                fake_response({"selected_unit_ids": [0]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 2, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 2, "supporting_unit_ids": [0]},
             ]
         ),
-        "rater_2": FakeProvider(
+        "rater_2": fake_model(
             [
-                fake_response({"selected_unit_ids": [0]}),
-                fake_response({"evidence_unit_ids": [0]}),
-                fake_response({"proposed_score": 5, "supporting_unit_ids": [0]}),
+                {"selected_unit_ids": [0]},
+                {"evidence_unit_ids": [0]},
+                {"proposed_score": 5, "supporting_unit_ids": [0]},
             ]
         ),
     }
@@ -410,7 +370,7 @@ def test_run_trace_json_includes_stage_level_detail(configs_root: Path) -> None:
     黑箱数字；每条还要带上观测点 code，否则多观测点下分不清成本花在哪。"""
     output_dir = configs_root.parent / "artifacts"
     engine = _engine(
-        configs_root, extra_providers={"rater_3": FakeProvider([])}, output_dir=output_dir
+        configs_root, extra_providers={"rater_3": fake_model([])}, output_dir=output_dir
     )
 
     engine.evaluate(_package(), dim="d1")
@@ -440,10 +400,10 @@ def test_run_trace_records_adjudicate_stage_per_observation_point(configs_root_m
     rater=rater_3、带 code），而不是折叠进一条汇总——否则无从核对哪个观测点
     真的走了仲裁、花了多少。这里 D1-1 分差 3 触发，D1-2/D1-3 一致不触发。"""
     rater_providers = {
-        "rater_1": _StageAwareProvider(scores={"D1-1": 2}, score=3, name="r1"),
-        "rater_2": _StageAwareProvider(scores={"D1-1": 5}, score=3, name="r2"),
+        "rater_1": _stage_aware_model(scores={"D1-1": 2}, score=3, name="r1"),
+        "rater_2": _stage_aware_model(scores={"D1-1": 5}, score=3, name="r2"),
     }
-    rater_3 = FakeProvider([fake_response({"proposed_score": 4, "supporting_unit_ids": [0]})])
+    rater_3 = fake_model([{"proposed_score": 4, "supporting_unit_ids": [0]}])
     engine = _engine(
         configs_root_multi, rater_providers=rater_providers, extra_providers={"rater_3": rater_3}
     )
@@ -469,9 +429,9 @@ def test_missing_api_key_env_raises_clear_config_error(tmp_path: Path, configs_r
     model_config_path.write_text(
         """
 providers:
-  rater_1: {model: "m", api_base: "https://x/v1"}
-  rater_2: {model: "m", api_base: "https://x/v1", api_key_env: "K2"}
-  feedback: {model: "m", api_base: "https://x/v1", api_key_env: "KF"}
+  rater_1: {client: openai, model: "m", api_base: "https://x/v1"}
+  rater_2: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "K2"}
+  feedback: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "KF"}
 """,
         encoding="utf-8",
     )
@@ -496,9 +456,9 @@ def test_missing_api_key_value_raises_engine_config_error(
     model_config_path.write_text(
         """
 providers:
-  rater_1: {model: "m", api_base: "https://x/v1", api_key_env: "K1"}
-  rater_2: {model: "m", api_base: "https://x/v1", api_key_env: "K2"}
-  feedback: {model: "m", api_base: "https://x/v1", api_key_env: "KF"}
+  rater_1: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "K1"}
+  rater_2: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "K2"}
+  feedback: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "KF"}
 """,
         encoding="utf-8",
     )
@@ -518,15 +478,15 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
     """max_workers=1（串行）与 max_workers=3（并发）跑同一份数据，产出必须一致。"""
 
     def _run(max_workers: int) -> dict:
-        providers: dict[str, BaseProvider] = {
-            "rater_1": _StageAwareProvider(score=3, name="r1"),
-            "rater_2": _StageAwareProvider(score=3, name="r2"),
-            "feedback": FakeProvider([_text_response("反馈")] * 3),
+        providers: dict[str, BaseChatModel] = {
+            "rater_1": _stage_aware_model(score=3, name="r1"),
+            "rater_2": _stage_aware_model(score=3, name="r2"),
+            "feedback": fake_model(["反馈"] * 3),
         }
         engine = Engine.from_configs(
             configs_root_multi,
             "testtask",
-            providers=providers,
+            models=providers,
             model_config_path=_model_config_with_max_workers(tmp_path, max_workers),
             output_dir=tmp_path / f"artifacts_{max_workers}",
         )
@@ -548,39 +508,21 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
     50ms），并发（max_workers=3）应明显快于串行耗时之和——证明确实并发而非只是
     接口上加了参数。"""
 
-    class _SlowProvider(BaseProvider):
-        def __init__(self, delay_seconds: float) -> None:
-            self._delay = delay_seconds
+    log = CallLog()
 
-        @property
-        def name(self) -> str:
-            return "slow"
+    def slow(role: str) -> ScriptedChatModel:
+        base = _stage_aware_model(name=role)
+        return ScriptedChatModel(responder=base.responder, role=role, log=log, delay_seconds=0.05)
 
-        @property
-        def capabilities(self) -> "frozenset[ProviderCapability]":
-            return frozenset(
-                {ProviderCapability.TEXT_COMPLETION, ProviderCapability.STRUCTURED_OUTPUT}
-            )
-
-        def complete(self, request: LLMRequest) -> LLMResponse:
-            time.sleep(self._delay)
-            stage = request.metadata.get("stage_name")
-            data = (
-                {"proposed_score": 3, "supporting_unit_ids": [0]}
-                if stage == "score"
-                else _StageAwareProvider._RESPONSES[stage]
-            )
-            return fake_response(data)
-
-    providers: dict[str, BaseProvider] = {
-        "rater_1": _SlowProvider(0.05),
-        "rater_2": _SlowProvider(0.05),
-        "feedback": FakeProvider([_text_response("反馈")] * 3),
+    providers: dict[str, BaseChatModel] = {
+        "rater_1": slow("rater_1"),
+        "rater_2": slow("rater_2"),
+        "feedback": fake_model(["反馈"] * 3),
     }
     engine = Engine.from_configs(
         configs_root_multi,
         "testtask",
-        providers=providers,
+        models=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
     )
@@ -590,16 +532,17 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
     elapsed = time.perf_counter() - started
 
     assert elapsed < 0.9 * 3  # 远低于 3 个观测点完全串行的下界
+    assert log.max_in_flight > 1
 
 
 # ── 观测点权重 ────────────────────────────────────────────────────────────────
 
 
-def _weighted_providers(scores: dict[str, int], **kwargs: Any) -> dict[str, BaseProvider]:
+def _weighted_providers(scores: dict[str, int], **kwargs: Any) -> dict[str, BaseChatModel]:
     return {
-        "rater_1": _StageAwareProvider(scores=scores, name="r1", **kwargs),
-        "rater_2": _StageAwareProvider(scores=scores, name="r2", **kwargs),
-        "feedback": FakeProvider([_text_response("反馈")] * 3),
+        "rater_1": _stage_aware_model(scores=scores, name="r1", **kwargs),
+        "rater_2": _stage_aware_model(scores=scores, name="r2", **kwargs),
+        "feedback": fake_model(["反馈"] * 3),
     }
 
 
@@ -610,7 +553,7 @@ def test_primary_score_uses_observation_point_weights(
     engine = Engine.from_configs(
         configs_root_weighted,
         "testtask",
-        providers=_weighted_providers({"D1-1": 1, "D1-2": 3, "D1-3": 5}),
+        models=_weighted_providers({"D1-1": 1, "D1-2": 3, "D1-3": 5}),
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
     )
@@ -628,7 +571,7 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
     engine = Engine.from_configs(
         configs_root_weighted,
         "testtask",
-        providers=_weighted_providers({"D1-1": 1, "D1-2": 3}, fail_on_code="D1-3"),
+        models=_weighted_providers({"D1-1": 1, "D1-2": 3}, fail_on_code="D1-3"),
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=tmp_path / "artifacts",
     )
@@ -644,16 +587,16 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
 
 def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path: Path) -> None:
     """D1-2 的 rater_1 调用抛错：只有 D1-2 被标记失败，D1-1/D1-3 照常产出并落盘。"""
-    providers: dict[str, BaseProvider] = {
-        "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-2", name="r1"),
-        "rater_2": _StageAwareProvider(score=3, name="r2"),
-        "feedback": FakeProvider([_text_response("反馈")] * 2),
+    providers: dict[str, BaseChatModel] = {
+        "rater_1": _stage_aware_model(score=3, fail_on_code="D1-2", name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
+        "feedback": fake_model(["反馈"] * 2),
     }
     output_dir = tmp_path / "artifacts"
     engine = Engine.from_configs(
         configs_root_multi,
         "testtask",
-        providers=providers,
+        models=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=output_dir,
     )
@@ -685,16 +628,16 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
     此时没有任何 FinalDecision 可聚合——硬把空 decisions 往下送会在
     aggregate_final_decisions 炸出一条与根因无关的"decisions 不能为空"，把真正
     的原因（鉴权失败/超时/限流）全埋掉。跳过 reconcile/feedback，照常落盘。"""
-    providers: dict[str, BaseProvider] = {
-        "rater_1": _StageAwareProvider(score=3, fail_on_code="*", name="r1"),
-        "rater_2": _StageAwareProvider(score=3, name="r2"),
-        "feedback": FakeProvider([]),
+    providers: dict[str, BaseChatModel] = {
+        "rater_1": _stage_aware_model(score=3, fail_on_code="*", name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
+        "feedback": fake_model([]),
     }
     output_dir = tmp_path / "artifacts"
     engine = Engine.from_configs(
         configs_root_multi,
         "testtask",
-        providers=providers,
+        models=providers,
         model_config_path=_model_config_with_max_workers(tmp_path, 3),
         output_dir=output_dir,
     )
@@ -721,15 +664,15 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
 ) -> None:
     """一个二级指标整体失败，不能拖垮同一 submission 下其余二级指标（US31：不崩整份
     提交）。configs_root 里 d1/d2 各有一个观测点，让 d1 的那个必失败。"""
-    providers: dict[str, BaseProvider] = {
-        "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-1", name="r1"),
-        "rater_2": _StageAwareProvider(score=3, name="r2"),
-        "feedback": FakeProvider([_text_response("反馈")] * 4),
+    providers: dict[str, BaseChatModel] = {
+        "rater_1": _stage_aware_model(score=3, fail_on_code="D1-1", name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
+        "feedback": fake_model(["反馈"] * 4),
     }
     engine = Engine.from_configs(
         configs_root,
         "testtask",
-        providers=providers,
+        models=providers,
         output_dir=tmp_path / "artifacts",
     )
 
@@ -746,13 +689,13 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
     曾经漏传 indicator_description——单测 run_chain 抓不到，只有端到端能抓。
 
     同时守住隔离方向：判档阶段绝不能拿到这段泛论，否则两位评委各自发挥它会放大分歧。"""
-    rater_1 = _StageAwareProvider(score=3)
+    rater_1 = _stage_aware_model(score=3)
     engine = _engine(
-        configs_root, rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3)}
+        configs_root, rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3)}
     )
     engine.evaluate(_package(), dim="d1")
 
-    by_stage = {r.metadata.get("stage_name"): r.prompt for r in rater_1.requests}
+    by_stage = {r.stage: r.prompt for r in rater_1.calls}
     assert "desc" in by_stage["select"]
     assert "desc" in by_stage["extract"]
     assert "desc" not in by_stage["score"]
@@ -791,8 +734,8 @@ def test_all_codes_failed_still_records_the_rubric_fingerprint(configs_root: Pat
     """全军覆没时没有分数（分数指纹为空），但量规指纹照记——
     「这次是拿哪一版量规跑的」与跑没跑出分是两回事。"""
     raters = {
-        "rater_1": _StageAwareProvider(score=3, fail_on_code="D1-1", name="r1"),
-        "rater_2": _StageAwareProvider(score=3, name="r2"),
+        "rater_1": _stage_aware_model(score=3, fail_on_code="D1-1", name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
     }
 
     trace = (
@@ -815,15 +758,15 @@ def test_guidance_reaches_both_chains_select_and_extract_but_not_score(configs_r
     而仲裁触发规则（分差/同向漂移）是真花钱的。"""
     _write_guidance(configs_root, 'overall: "留意误差分析这一节。"\n')
     raters = {
-        "rater_1": _StageAwareProvider(score=3, name="r1"),
-        "rater_2": _StageAwareProvider(score=3, name="r2"),
+        "rater_1": _stage_aware_model(score=3, name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
     }
     engine = _engine(configs_root, rater_providers=raters)
 
     engine.evaluate(_package(), dim="d1")
 
     for provider in raters.values():
-        by_stage = {r.metadata.get("stage_name"): r.prompt for r in provider.requests}
+        by_stage = {r.stage: r.prompt for r in provider.calls}
         assert "留意误差分析这一节。" in by_stage["select"]
         assert "留意误差分析这一节。" in by_stage["extract"]
         assert "留意误差分析这一节。" not in by_stage["score"]
@@ -831,17 +774,15 @@ def test_guidance_reaches_both_chains_select_and_extract_but_not_score(configs_r
 
 def test_by_dim_guidance_only_reaches_its_own_dim(configs_root: Path) -> None:
     _write_guidance(configs_root, 'overall: "全局背景。"\nby_dim:\n  d2: "只给 d2 看的一句。"\n')
-    rater_1 = _StageAwareProvider(score=3, name="r1")
+    rater_1 = _stage_aware_model(score=3, name="r1")
     engine = _engine(
         configs_root,
-        rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3, name="r2")},
+        rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3, name="r2")},
     )
 
     engine.evaluate(_package(), dim="d1")
 
-    select_prompt = next(
-        r.prompt for r in rater_1.requests if r.metadata.get("stage_name") == "select"
-    )
+    select_prompt = next(r.prompt for r in rater_1.calls if r.stage == "select")
     assert "全局背景。" in select_prompt
     assert "只给 d2 看的一句。" not in select_prompt
 
@@ -859,14 +800,14 @@ def test_run_trace_records_the_guidance_text_and_fingerprint(configs_root: Path)
 
 
 def test_no_guidance_file_leaves_prompts_and_trace_clean(configs_root: Path) -> None:
-    rater_1 = _StageAwareProvider(score=3, name="r1")
+    rater_1 = _stage_aware_model(score=3, name="r1")
     engine = _engine(
         configs_root,
-        rater_providers={"rater_1": rater_1, "rater_2": _StageAwareProvider(score=3, name="r2")},
+        rater_providers={"rater_1": rater_1, "rater_2": _stage_aware_model(score=3, name="r2")},
     )
 
     trace = engine.evaluate(_package(), dim="d1")["d1"].run_trace
 
     assert trace.guidance == ""
     assert trace.guidance_fingerprint == ""
-    assert all("Teacher Guidance" not in r.prompt for r in rater_1.requests)
+    assert all("Teacher Guidance" not in r.prompt for r in rater_1.calls)

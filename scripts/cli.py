@@ -50,12 +50,7 @@ from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, FinalDecision, RaterChainResult, ScoreSource
 from src.engine import DimensionEvaluation, Engine
-from src.engine_config import (
-    EngineConfigError,
-    load_context_budget_tokens,
-    load_runtime_config,
-    validate_model_config,
-)
+from src.engine_config import EngineConfigError, load_model_config
 from src.providers.prompt_loader import load_prompt
 
 load_dotenv()
@@ -232,14 +227,16 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     # model_config 是模型/参数的唯一来源且必填项不少，一并校验结构——否则漏填
     # model 要等到真跑评价、建 provider 时才炸。只看字段在不在，不读密钥、不建
     # provider，因此 CI 里没有 .env 也能跑。
-    entries = validate_model_config(configs_root / "model_config.yaml")
-    for name, entry in sorted(entries.items()):
-        lines.append(f"OK  provider       : {name} → {entry.model} @ {entry.api_base}")
-    max_workers, retry = load_runtime_config(configs_root / "model_config.yaml")
-    budget_tokens = load_context_budget_tokens(configs_root / "model_config.yaml")
+    model_config = load_model_config(configs_root / "model_config.yaml")
+    for name, entry in sorted(model_config.providers.items()):
+        lines.append(
+            f"OK  provider       : {name} → {entry.model} @ {entry.api_base}（{entry.client}）"
+        )
+    runtime = model_config.runtime
     lines.append(
-        f"OK  runtime        : max_workers={max_workers} timeout={retry.timeout_seconds:g}s "
-        f"retries={retry.max_retries} context_budget={budget_tokens}"
+        f"OK  runtime        : max_workers={runtime.max_workers} "
+        f"timeout={runtime.timeout_seconds:g}s retries={runtime.max_retries} "
+        f"context_budget={runtime.context_budget_tokens}"
     )
 
     return lines

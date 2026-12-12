@@ -9,14 +9,18 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.callbacks import Callbacks
+from langchain_core.language_models import BaseChatModel
+from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.runnables import RunnableConfig
 
 from src.agents.prompt_builders import build_feedback_prompt
+from src.agents.tracing import call_metadata
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.policies.aggregation import aggregate_final_decisions
-from src.providers.base import BaseProvider, LLMRequest
 
 
 def build_radar_data(decisions: Sequence[FinalDecision]) -> list[dict[str, Any]]:
@@ -31,30 +35,28 @@ def generate_feedback_text(
     decision: FinalDecision,
     dimension: dict[str, Any],
     scale_levels: dict[int, str],
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
+    *,
+    callbacks: Callbacks = None,
 ) -> str:
     """调用 LLM，基于最终分 + 引用证据全文，为一个观测点生成学生可读的文字反馈。"""
     prompt_text = build_feedback_prompt(package, decision, dimension, scale_levels, template)
-    response = provider.complete(
-        LLMRequest(
-            prompt=prompt_text,
-            metadata={
-                "node_id": "node_feedback",
-                "stage_name": "feedback",
-                "code": decision.code,
-            },
-        )
+    config = RunnableConfig(
+        callbacks=callbacks, metadata=call_metadata(stage="feedback", code=decision.code)
     )
-    return response.content.strip()
+    text = (model | StrOutputParser()).invoke(prompt_text, config=config)
+    return text.strip()
 
 
 def build_feedback_report(
     package: DataPackage,
     decisions: Sequence[FinalDecision],
     rubric: RubricSnapshot,
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
+    *,
+    callbacks: Callbacks = None,
 ) -> dict[str, Any]:
     """产出 feedback.json 的完整内容：二级指标分 + 雷达 + 各观测点
     final_score/source/证据 unit_ids/文字反馈（证据存 unit_ids，不存复述原文）。"""
@@ -68,7 +70,13 @@ def build_feedback_report(
             "source": decision.source.value,
             "unit_ids": list(decision.unit_ids),
             "feedback": generate_feedback_text(
-                package, decision, dimension, rubric.scale_levels, provider, template
+                package,
+                decision,
+                dimension,
+                rubric.scale_levels,
+                model,
+                template,
+                callbacks=callbacks,
             ),
         }
 

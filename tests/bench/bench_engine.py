@@ -23,7 +23,7 @@ from typing import Any
 
 from src.contracts.package import DataPackage, Unit
 from src.engine import Engine
-from tests.support.fake_llm import CallLog, LLMCall, scripted_providers
+from tests.support.fake_llm import CallLog, LLMCall, scripted_models
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TASK = "bench"
@@ -118,7 +118,7 @@ def run_scenario(scenario: Scenario, *, delay: float) -> BenchResult:
         engine = Engine.from_configs(
             configs,
             _TASK,
-            providers=scripted_providers(_responder(adjudicated), log, delay_seconds=delay),
+            models=scripted_models(_responder(adjudicated), log, delay_seconds=delay),
             output_dir=Path(tmp) / "artifacts",
         )
         started = time.perf_counter()

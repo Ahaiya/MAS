@@ -1,19 +1,22 @@
 """
 单 Rater 完整链：select → extract → score，产出 RaterChainResult。
 
-一个 Rater 三趟共用同一个 provider（raters.rater_N），不拆分；取证与评分是两次
-独立 LLM 调用，保证证据先于分数生成。模型引用证据只能返回已存在的单元编号——
-select 阶段越界编号静默过滤（只是候选范围，不是证据主张），extract/score 阶段
-越界编号直接拒绝（消除自由复述 + 模糊匹配）。"""
+一个 Rater 三趟共用同一个模型，不拆分；取证与评分是两次独立 LLM 调用，保证证据
+先于分数生成。模型引用证据只能返回已存在的单元编号——select 阶段越界编号静默过滤
+（只是候选范围，不是证据主张），extract/score 阶段越界编号直接拒绝（消除自由复述
++ 模糊匹配）。"""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
 
+from langchain_core.callbacks import Callbacks
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 
-from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
+from src.agents.llm_call import call_structured, dedupe_ids, reject_out_of_bounds
+from src.agents.outputs import EvidenceUnits, RaterScore, SelectedUnits
 from src.agents.prompt_builders import (
     build_rater_extraction_prompt,
     build_rater_scoring_prompt,
@@ -22,28 +25,6 @@ from src.agents.prompt_builders import (
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
-from src.providers.base import BaseProvider
-
-_SELECT_OUTPUT_SCHEMA = {
-    "type": "object",
-    "required": ["selected_unit_ids"],
-    "properties": {"selected_unit_ids": {"type": "array", "items": {"type": "integer"}}},
-}
-_EXTRACTION_OUTPUT_SCHEMA = {
-    "type": "object",
-    "required": ["evidence_unit_ids"],
-    "properties": {"evidence_unit_ids": {"type": "array", "items": {"type": "integer"}}},
-}
-_SCORING_OUTPUT_SCHEMA = {
-    "type": "object",
-    "required": ["proposed_score"],
-    "properties": {
-        "proposed_score": {"type": "integer"},
-        "supporting_unit_ids": {"type": "array", "items": {"type": "integer"}},
-        "confidence": {"type": "number"},
-        "rationale": {"type": "string"},
-    },
-}
 
 DEFAULT_SELECT_PREVIEW_BYTES = 200
 
@@ -52,12 +33,14 @@ def select(
     package: DataPackage,
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
     rater_id: str,
     indicator_description: str,
     guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
+    *,
+    callbacks: Callbacks = None,
 ) -> list[int]:
     """看「unit_id + 每段前若干字节」选出与该观测点相关的unit_id（粗筛）。
 
@@ -75,18 +58,17 @@ def select(
         indicator_description=indicator_description,
         guidance=guidance,
     )
-    data = call_llm(
-        provider,
+    output = call_structured(
+        model,
         prompt_text,
-        _SELECT_OUTPUT_SCHEMA,
-        node_id="node_rater_select",
-        stage_name="select",
+        SelectedUnits,
+        stage="select",
         code=code,
         rater_id=rater_id,
+        callbacks=callbacks,
     )
-    candidate_ids = coerce_int_ids(data.get("selected_unit_ids"))
     valid_ids = {unit.id for unit in package.units}
-    return [uid for uid in candidate_ids if uid in valid_ids]
+    return [uid for uid in dedupe_ids(output.selected_unit_ids) if uid in valid_ids]
 
 
 def extract(
@@ -94,11 +76,13 @@ def extract(
     selected_unit_ids: Sequence[int],
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
     rater_id: str,
     indicator_description: str,
     guidance: str,
+    *,
+    callbacks: Callbacks = None,
 ) -> list[int]:
     """选中unit 全文 → 证据，返回其中真正构成证据的unit_id。
 
@@ -114,16 +98,16 @@ def extract(
         indicator_description=indicator_description,
         guidance=guidance,
     )
-    data = call_llm(
-        provider,
+    output = call_structured(
+        model,
         prompt_text,
-        _EXTRACTION_OUTPUT_SCHEMA,
-        node_id="node_rater_extract",
-        stage_name="extract",
+        EvidenceUnits,
+        stage="extract",
         code=code,
         rater_id=rater_id,
+        callbacks=callbacks,
     )
-    evidence_ids = coerce_int_ids(data.get("evidence_unit_ids"))
+    evidence_ids = dedupe_ids(output.evidence_unit_ids)
     reject_out_of_bounds(evidence_ids, set(selected_unit_ids), rater_id=rater_id, stage="extract")
     return evidence_ids
 
@@ -133,9 +117,11 @@ def score(
     evidence_unit_ids: Sequence[int],
     dimension: dict[str, Any],
     rubric: RubricSnapshot,
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
     rater_id: str,
+    *,
+    callbacks: Callbacks = None,
 ) -> DimensionScore:
     """证据 + 锚点 → DimensionScore。
 
@@ -144,21 +130,21 @@ def score(
     prompt_text = build_rater_scoring_prompt(
         package, evidence_unit_ids, dimension, rubric.scale_levels, template
     )
-    data = call_llm(
-        provider,
+    output = call_structured(
+        model,
         prompt_text,
-        _SCORING_OUTPUT_SCHEMA,
-        node_id="node_rater_score",
-        stage_name="score",
+        RaterScore,
+        stage="score",
         code=code,
         rater_id=rater_id,
+        callbacks=callbacks,
     )
 
     scale_min, scale_max = rubric.scale_min, rubric.scale_max
-    raw_score = int(data.get("proposed_score", scale_min))
+    raw_score = output.proposed_score if output.proposed_score is not None else scale_min
     score_val = max(scale_min, min(scale_max, raw_score))
 
-    supporting_unit_ids = coerce_int_ids(data.get("supporting_unit_ids"))
+    supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
     reject_out_of_bounds(
         supporting_unit_ids, set(evidence_unit_ids), rater_id=rater_id, stage="score"
     )
@@ -166,8 +152,8 @@ def score(
     return DimensionScore(
         score=score_val,
         supporting_unit_ids=supporting_unit_ids,
-        rationale=str(data.get("rationale", "")),
-        confidence=float(data.get("confidence", 0.7)),
+        rationale=output.rationale,
+        confidence=output.confidence,
     )
 
 
@@ -175,13 +161,15 @@ def run_chain(
     package: DataPackage,
     code: str,
     rubric: RubricSnapshot,
-    provider: BaseProvider,
+    model: BaseChatModel,
     select_template: ChatPromptTemplate,
     extraction_template: ChatPromptTemplate,
     scoring_template: ChatPromptTemplate,
     rater_id: str,
     guidance: str,
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES,
+    *,
+    callbacks: Callbacks = None,
 ) -> RaterChainResult:
     """跑完一个 Rater 对一个观测点的完整链：select → extract → score。
 
@@ -197,26 +185,35 @@ def run_chain(
         package,
         dimension,
         rubric,
-        provider,
+        model,
         select_template,
         rater_id,
         preview_bytes=preview_bytes,
         indicator_description=rubric.indicator_description,
         guidance=guidance,
+        callbacks=callbacks,
     )
     evidence_unit_ids = extract(
         package,
         selected_unit_ids,
         dimension,
         rubric,
-        provider,
+        model,
         extraction_template,
         rater_id,
         indicator_description=rubric.indicator_description,
         guidance=guidance,
+        callbacks=callbacks,
     )
     dimension_score = score(
-        package, evidence_unit_ids, dimension, rubric, provider, scoring_template, rater_id
+        package,
+        evidence_unit_ids,
+        dimension,
+        rubric,
+        model,
+        scoring_template,
+        rater_id,
+        callbacks=callbacks,
     )
 
     return RaterChainResult(

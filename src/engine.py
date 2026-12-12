@@ -2,7 +2,7 @@
 Engine Facade：`Engine.from_configs(root, task_id).evaluate(package, dim)` 跑通一次完整评价。
 
 流水线：rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback.
-同一 submission 下各观测点的双链评价用 ThreadPoolExecutor 并发跑（provider IO 密集，GIL 不碍事）
+同一 submission 下各观测点的双链评价用 ThreadPoolExecutor 并发跑（模型调用是 IO 密集，GIL 不碍事）
 上限 `max_workers` 从 model_config.yaml 的 runtime 段读取，默认 8。
 数据包由外部产生（发生在 Engine.evaluate() 之外），engine 只认「量规 + 数据包」，
 数据包从哪来不是它的关心范围。
@@ -12,11 +12,10 @@ model_config.yaml 是模型/参数的唯一来源：`providers` 缺 rater_1/rate
 密钥值只从 .env 读，配置里只存环境变量的名字。rater_3 允许缺失：只在真正触发
 仲裁时才需要，报错逻辑在 reconcile.py 里。
 
-trace 用收集器模式：provider 包装器（InstrumentedProvider）按每次 LLM 调用的
-metadata 自动记一条 StageTrace（stage/rater/观测点/token/耗时），engine 在一个
-二级指标跑完后一次性 drain，不侵入
-rater.py/adjudicator.py/feedback.py 内部。仲裁调用同样经过 provider，因此
-「跑没跑 Rater3、在哪个观测点上跑的」逐条在案，不会被折叠进一条汇总里。
+调用追踪用 LangChain 回调：每个二级指标的评价新建一个 CallTraceCollector，随调用的
+config 传下去，按每次调用的 metadata 记一条 StageTrace（stage/rater/观测点/token/耗时）。
+收集器只属于这一次评价，Engine 本身不持有可变的追踪状态，可以被多个线程同时使用。
+仲裁调用同样带着回调，「跑没跑 Rater3、在哪个观测点上跑的」逐条在案。
 
 失败隔离：一个观测点的双链评价（select→extract→score ×2）失败（LLM 报错/
 超时/越界证据）只把该观测点计入 run_trace 的 failed_codes，不参与 reconcile/
@@ -33,9 +32,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 
 from src.agents import feedback, rater, reconcile
+from src.agents.tracing import CallTraceCollector
 from src.artifacts import (
     write_feedback_artifact,
     write_rater_chains_artifact,
@@ -55,20 +57,17 @@ from src.contracts.package import DataPackage
 from src.contracts.scoring import RaterChainResult, ScoreSource
 from src.contracts.trace import RunTraceSummary, StageTrace
 from src.engine_config import (
-    DEFAULT_MAX_WORKERS,
+    DEFAULT_RUNTIME,
     EngineConfigError,
-    load_providers_from_model_config,
+    build_chat_models,
+    load_model_config,
     load_runtime_config,
 )
 from src.fingerprints import rubric_fingerprint, score_fingerprint
-from src.providers.base import BaseProvider
-from src.providers.instrumented import InstrumentedProvider
 from src.providers.prompt_loader import load_prompt
 
-_REQUIRED_PROVIDERS = frozenset({"rater_1", "rater_2", "feedback"})
+_REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
-# run_trace.json 里 stage_traces 的排序权重，按流水线先后而非字母序。
-_STAGE_ORDER = {"select": 0, "extract": 1, "score": 2, "adjudicate": 3, "feedback": 4}
 
 
 # ── Engine ───────────────────────────────────────────────────────────────────
@@ -96,13 +95,13 @@ class Engine:
         policy: PolicySnapshot,
         guidance: GuidanceSnapshot,
         templates: dict[str, ChatPromptTemplate],
-        providers: dict[str, BaseProvider],
+        models: dict[str, BaseChatModel],
         output_dir: Path = Path("artifacts"),
-        max_workers: int = DEFAULT_MAX_WORKERS,
+        max_workers: int = DEFAULT_RUNTIME.max_workers,
     ) -> None:
-        missing_providers = _REQUIRED_PROVIDERS - providers.keys()
-        if missing_providers:
-            raise EngineConfigError(f"Engine 缺少必需 provider：{sorted(missing_providers)}")
+        missing_models = _REQUIRED_MODELS - models.keys()
+        if missing_models:
+            raise EngineConfigError(f"Engine 缺少必需角色的模型：{sorted(missing_models)}")
         missing_templates = _REQUIRED_TEMPLATES - templates.keys()
         if missing_templates:
             raise EngineConfigError(f"Engine 缺少必需 prompt 模板：{sorted(missing_templates)}")
@@ -113,9 +112,7 @@ class Engine:
         self._policy = policy
         self._guidance = guidance
         self._templates = templates
-        self._providers: dict[str, InstrumentedProvider] = {
-            name: InstrumentedProvider(p) for name, p in providers.items()
-        }
+        self._models = dict(models)
         self._output_dir = Path(output_dir)
         self._max_workers = max_workers
         self._rubric_cache: dict[str, RubricSnapshot] = {}
@@ -127,7 +124,7 @@ class Engine:
         task_id: str,
         *,
         model_config_path: Path | str | None = None,
-        providers: dict[str, BaseProvider] | None = None,
+        models: dict[str, BaseChatModel] | None = None,
         output_dir: Path | str = "artifacts",
         max_workers: int | None = None,
     ) -> Engine:
@@ -137,8 +134,8 @@ class Engine:
             configs_root: 配置根目录（如 `configs`）。
             task_id: 要评价的任务，对应 `{configs_root}/tasks/{task_id}/`。
             model_config_path: 覆盖默认的 `{configs_root}/model_config.yaml`。
-            providers: 测试注入用（如 FakeProvider）；提供时完全替代从
-                model_config 构建的真实 provider，键为 "rater_1"/"rater_2"/
+            models: 测试注入用（如脚本化的 fake chat model）；提供时完全替代从
+                model_config 构建的真实模型，键为 "rater_1"/"rater_2"/
                 "rater_3"（可选）/"feedback"。
             output_dir: 产物落盘根目录，默认 "artifacts"。
             max_workers: 覆盖 runtime 段里的观测点级并发上限。外层自己做并发调度时
@@ -157,14 +154,13 @@ class Engine:
             if model_config_path is not None
             else configs_root / "model_config.yaml"
         )
-        # runtime 段先读：超时/重试要传给 build_provider，并发上限归 Engine 自己用。
-        # 注入 providers（测试用）时也照读，好让并发上限在两条路径上保持一致。
-        runtime_max_workers, retry_config = load_runtime_config(resolved_model_config_path)
-        effective_max_workers = runtime_max_workers if max_workers is None else max_workers
-        resolved_providers = (
-            providers
-            if providers is not None
-            else load_providers_from_model_config(resolved_model_config_path, retry_config)
+        # 注入模型（测试用）时也照读 runtime 段，好让并发上限在两条路径上保持一致。
+        runtime = load_runtime_config(resolved_model_config_path)
+        effective_max_workers = runtime.max_workers if max_workers is None else max_workers
+        resolved_models = (
+            models
+            if models is not None
+            else build_chat_models(load_model_config(resolved_model_config_path))
         )
 
         return cls(
@@ -174,7 +170,7 @@ class Engine:
             policy=policy,
             guidance=guidance,
             templates=templates,
-            providers=resolved_providers,
+            models=resolved_models,
             output_dir=Path(output_dir),
             max_workers=effective_max_workers,
         )
@@ -199,39 +195,43 @@ class Engine:
         code: str,
         dimension: dict[str, Any],
         rubric: RubricSnapshot,
-        provider: InstrumentedProvider,
+        model: BaseChatModel,
         rater_id: str,
         guidance: str,
+        callbacks: list[BaseCallbackHandler],
     ) -> RaterChainResult:
         selected = rater.select(
             package,
             dimension,
             rubric,
-            provider,
+            model,
             self._templates["select"],
             rater_id,
             rubric.indicator_description,
             guidance,
+            callbacks=callbacks,
         )
         evidence = rater.extract(
             package,
             selected,
             dimension,
             rubric,
-            provider,
+            model,
             self._templates["extraction"],
             rater_id,
             rubric.indicator_description,
             guidance,
+            callbacks=callbacks,
         )
         dimension_score = rater.score(
             package,
             evidence,
             dimension,
             rubric,
-            provider,
+            model,
             self._templates["scoring"],
             rater_id,
+            callbacks=callbacks,
         )
         return RaterChainResult(
             rater_id=rater_id,
@@ -246,31 +246,34 @@ class Engine:
         package: DataPackage,
         dimension: dict[str, Any],
         rubric: RubricSnapshot,
-        rater_1: InstrumentedProvider,
-        rater_2: InstrumentedProvider,
         guidance: str,
+        callbacks: list[BaseCallbackHandler],
     ) -> tuple[RaterChainResult, RaterChainResult]:
         """一个观测点的双链评价（rater_1 + rater_2），跑在ThreadPoolExecutor 的 worker 线程里。
         异常原样向上抛出，由`_evaluate_one` 捕获并把这一个观测点标记失败。"""
 
         code = str(dimension["code"])
         chain_a = self._run_rater_chain(
-            package, code, dimension, rubric, rater_1, "rater_1", guidance
+            package,
+            code,
+            dimension,
+            rubric,
+            self._models["rater_1"],
+            "rater_1",
+            guidance,
+            callbacks,
         )
         chain_b = self._run_rater_chain(
-            package, code, dimension, rubric, rater_2, "rater_2", guidance
+            package,
+            code,
+            dimension,
+            rubric,
+            self._models["rater_2"],
+            "rater_2",
+            guidance,
+            callbacks,
         )
         return chain_a, chain_b
-
-    def _drain_stage_traces(self) -> list[StageTrace]:
-        """取走所有 provider 记下的 StageTrace。
-        并发下各条记录的产生顺序不确定，按 观测点 → 阶段 → rater 排序，
-        让 run_trace.json 在同样地输入下逐行可比。"""
-
-        traces = [t for provider in self._providers.values() for t in provider.drain_traces()]
-        return sorted(
-            traces, key=lambda t: (t.code or "", _STAGE_ORDER.get(t.stage, 99), t.rater or "")
-        )
 
     def _empty_evaluation(
         self,
@@ -312,16 +315,10 @@ class Engine:
         # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
         guidance_text = self._guidance.for_dim(dim_id)
 
-        # 上一个二级指标若在 reconcile/feedback 阶段抛错退出，它的记录还留在 provider 里；
-        # 丢掉，免得算到这个二级指标头上。
-        self._drain_stage_traces()
+        collector = CallTraceCollector()
+        callbacks: list[BaseCallbackHandler] = [collector]
 
         codes = [str(d["code"]) for d in rubric.dimensions]
-
-        rater_1 = self._providers["rater_1"]
-        rater_2 = self._providers["rater_2"]
-        rater_3 = self._providers.get("rater_3")
-        feedback_provider = self._providers["feedback"]
 
         dimensions: list[dict[str, Any]] = []
         for code in codes:
@@ -331,7 +328,7 @@ class Engine:
             dimensions.append(dimension)
 
         # 观测点级并发：每个观测点的双链评价（select→extract→score ×2）
-        # 是一整个 provider IO 密集单元，互相独立、互不共享状态，天然适合
+        # 是一整个 IO 密集单元，互相独立、互不共享状态，天然适合
         # ThreadPoolExecutor（GIL 不碍事）。失败隔离落在这一层——一个观测点
         # 抛错（LLM 报错/超时/越界证据）只把它计入 failed_codes，其余
         # 观测点不受影响照常产出；不在这里重试或降级。
@@ -345,9 +342,8 @@ class Engine:
                     package,
                     dimension,
                     rubric,
-                    rater_1,
-                    rater_2,
                     guidance_text,
+                    callbacks,
                 ): str(dimension["code"])
                 for dimension in dimensions
             }
@@ -363,30 +359,31 @@ class Engine:
 
         if not chains_a:
             return self._empty_evaluation(
-                dim_id, self._drain_stage_traces(), failed_codes, guidance_text, rubric
+                dim_id, collector.stage_traces(), failed_codes, guidance_text, rubric
             )
 
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
-        # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目
-        # （带观测点 code），不需要在这里手工插桩。
+        # 触发仲裁时 Rater3 的调用带着同一个收集器，自动记成 stage="adjudicate" 的条目。
         decisions = reconcile.reconcile(
             package,
             chains_a,
             chains_b,
             rubric,
             self._policy,
-            rater_3,
+            self._models.get("rater_3"),
             self._templates.get("adjudication"),
+            callbacks=callbacks,
         )
 
         feedback_report_dict = feedback.build_feedback_report(
             package,
             decisions,
             rubric,
-            feedback_provider,
+            self._models["feedback"],
             self._templates["feedback"],
+            callbacks=callbacks,
         )
-        stage_traces = self._drain_stage_traces()
+        stage_traces = collector.stage_traces()
 
         rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
 

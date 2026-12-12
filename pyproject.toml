@@ -117,11 +117,6 @@ forbidden_modules = [
     "src.engine_config",
     "src.artifacts",
 ]
-# 存量违规：这两个模块在重构阶段 1 换成 LangChain 时删除，届时去掉这里的豁免。
-ignore_imports = [
-    "src.providers.instrumented -> src.contracts.trace",
-    "src.providers.factory -> src.contracts.configuration",
-]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

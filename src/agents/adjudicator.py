@@ -12,25 +12,16 @@ from __future__ import annotations
 
 from typing import Any
 
+from langchain_core.callbacks import Callbacks
+from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 
-from src.agents.llm_json import call_llm, coerce_int_ids, reject_out_of_bounds
+from src.agents.llm_call import call_structured, dedupe_ids, reject_out_of_bounds
+from src.agents.outputs import AdjudicatedScore
 from src.agents.prompt_builders import build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
-from src.providers.base import BaseProvider
-
-_ADJUDICATION_OUTPUT_SCHEMA = {
-    "type": "object",
-    "required": ["proposed_score", "supporting_unit_ids"],
-    "properties": {
-        "proposed_score": {"type": "integer"},
-        "supporting_unit_ids": {"type": "array", "items": {"type": "integer"}},
-        "confidence": {"type": "number"},
-        "rationale": {"type": "string"},
-    },
-}
 
 DEFAULT_ADJUDICATOR_RATER_ID = "rater_3"
 
@@ -41,9 +32,11 @@ def adjudicate(
     rubric: RubricSnapshot,
     chain_a: RaterChainResult,
     chain_b: RaterChainResult,
-    provider: BaseProvider,
+    model: BaseChatModel,
     template: ChatPromptTemplate,
     rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
+    *,
+    callbacks: Callbacks = None,
 ) -> DimensionScore:
     """Rater3 复议一个观测点：看双链各自的证据 unit_ids 与判档理由 + 完整原文 +
     量规锚点（不看双方分数/confidence），产出自己的 DimensionScore。
@@ -53,22 +46,22 @@ def adjudicate(
     prompt_text = build_adjudication_prompt(
         package, dimension, rubric.scale_levels, chain_a, chain_b, template
     )
-    data = call_llm(
-        provider,
+    output = call_structured(
+        model,
         prompt_text,
-        _ADJUDICATION_OUTPUT_SCHEMA,
-        node_id="node_adjudicator",
-        stage_name="adjudicate",
+        AdjudicatedScore,
+        stage="adjudicate",
         code=code,
         rater_id=rater_id,
+        callbacks=callbacks,
     )
 
     scale_min, scale_max = rubric.scale_min, rubric.scale_max
-    raw_score = int(data.get("proposed_score", scale_min))
+    raw_score = output.proposed_score if output.proposed_score is not None else scale_min
     score_val = max(scale_min, min(scale_max, raw_score))
 
     valid_ids = {unit.id for unit in package.units}
-    supporting_unit_ids = coerce_int_ids(data.get("supporting_unit_ids"))
+    supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
     if not supporting_unit_ids:
         # 强制引用证据 unit_ids：仲裁分必须可核验，不允许零引用的"裸分数"。
@@ -79,6 +72,6 @@ def adjudicate(
     return DimensionScore(
         score=score_val,
         supporting_unit_ids=supporting_unit_ids,
-        rationale=str(data.get("rationale", "")),
-        confidence=float(data.get("confidence", 0.7)),
+        rationale=output.rationale,
+        confidence=output.confidence,
     )
