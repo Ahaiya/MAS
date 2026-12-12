@@ -38,6 +38,21 @@ def test_unit_round_trips_through_dict() -> None:
     assert Unit.model_validate(unit.model_dump()) == unit
 
 
+def test_unit_supports_process_data_without_document_fields() -> None:
+    """过程数据类 Unit 不需要 source_file/page，可携带 source_ref 与透传 metadata。"""
+    unit = Unit(
+        id=10,
+        type="analysis_job",
+        markdown="### [TMR拟合] tanh 模型拟合 Uout_inc(Im)，R²=0.999992",
+        source_ref="analysis_job:job_dae65cdc94",
+        metadata={"dataset_id": "data_068df91cc6", "experiment_type": "tmr"},
+    )
+    assert unit.source_file is None
+    assert unit.page is None
+    assert unit.source_ref == "analysis_job:job_dae65cdc94"
+    assert Unit.model_validate_json(unit.model_dump_json()) == unit
+
+
 def test_data_package_constructs_with_units() -> None:
     package = DataPackage(
         package_id="experiment/2025213223",
