@@ -243,5 +243,5 @@ def test_mismatched_dimension_sets_raise() -> None:
     chains_a = [_chain("rater_1", "A4-1", 3)]
     chains_b = [_chain("rater_2", "A4-2", 3)]
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="覆盖的观测点不一致"):
         reconcile.reconcile(_package(), chains_a, chains_b, _rubric(), _policy())

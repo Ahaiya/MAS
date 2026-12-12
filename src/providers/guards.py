@@ -110,9 +110,8 @@ class GuardedProvider(BaseProvider):
                 raise  # 不可重试
             except ProviderCallError as exc:
                 last_exc = exc
-                if attempt < self._config.max_retries:
-                    if self._config.retry_delay_seconds > 0:
-                        time.sleep(self._config.retry_delay_seconds)
+                if attempt < self._config.max_retries and self._config.retry_delay_seconds > 0:
+                    time.sleep(self._config.retry_delay_seconds)
 
         raise last_exc
 

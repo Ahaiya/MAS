@@ -58,7 +58,7 @@ def test_data_package_is_immutable() -> None:
 
 
 def test_data_package_rejects_duplicate_unit_ids() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="duplicate unit id 1"):
         DataPackage(package_id="t/s", units=[_unit(id=1), _unit(id=1)], provenance={})
 
 

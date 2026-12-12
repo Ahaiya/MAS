@@ -12,13 +12,13 @@ scoring schema：独立双链路评价的数据结构。
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 # ── ScoreSource ──────────────────────────────────────────────────────────────
 
 
-class ScoreSource(str, Enum):
+class ScoreSource(StrEnum):
     """FinalDecision.final_score 的来源。
 
     CONSENSUS   – 双链结果一致，直接取一致值。

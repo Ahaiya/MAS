@@ -37,7 +37,10 @@ scale:
   max: 5
   levels: {{1: 待改进, 2: 合格, 3: 良好, 4: 优秀, 5: 卓越}}
 dimensions:
-  - {{code: "{code}", name: "sub {code}", weight: 1.0, anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}
+  - code: "{code}"
+    name: "sub {code}"
+    weight: 1.0
+    anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}
 """
 
 _ADJUDICATION_YAML = """
@@ -208,7 +211,7 @@ def recorded(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     return box
 
 
-def test_eval_读回已解析的数据包(
+def test_eval_reads_back_parsed_package(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """eval 不再吃文件路径：按约定去 packages/{task}/{submission}/package.json 找包。"""
@@ -221,7 +224,7 @@ def test_eval_读回已解析的数据包(
     assert dim == "d1"
 
 
-def test_eval_不传_dim_时评全部二级指标(
+def test_eval_without_dim_evaluates_all_dims(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, configs_root)
@@ -231,7 +234,7 @@ def test_eval_不传_dim_时评全部二级指标(
     assert dim is None
 
 
-def test_eval_透传配置根任务与产物目录(
+def test_eval_passes_configs_task_and_output_dir(
     configs_root: Path, packages_root: Path, tmp_path: Path, recorded: dict[str, Any]
 ) -> None:
     out = tmp_path / "out"
@@ -248,7 +251,7 @@ def test_eval_透传配置根任务与产物目录(
 # ── eval：--task / --submission 必须显式指定 ──────────────────────────────────
 
 
-def test_eval_必须给_task_并列出可选任务(
+def test_eval_requires_task_and_lists_choices(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """漏传 --task 时报错退出，并把可选任务列出来——不许有默认任务静默评错。"""
@@ -262,7 +265,7 @@ def test_eval_必须给_task_并列出可选任务(
     assert recorded["engine"].evaluate_calls == []
 
 
-def test_eval_必须给_submission(
+def test_eval_requires_submission(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = runner.invoke(cli.app, ["eval", "--configs", str(configs_root), "--task", "testtask"])
@@ -272,7 +275,7 @@ def test_eval_必须给_submission(
     assert recorded["engine"].evaluate_calls == []
 
 
-def test_eval_拒绝不存在的任务(
+def test_eval_rejects_unknown_task(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, configs_root, task="nosuchtask")
@@ -286,7 +289,7 @@ def test_eval_拒绝不存在的任务(
 # ── eval：找不到包 ───────────────────────────────────────────────────────────
 
 
-def test_eval_找不到包时报错且不调引擎(
+def test_eval_missing_package_errors_without_engine(
     configs_root: Path, packages_root: Path, recorded: dict[str, Any]
 ) -> None:
     """包不存在：报人话，不调引擎。"""
@@ -307,7 +310,7 @@ def test_eval_找不到包时报错且不调引擎(
         KeyError("providers"),
     ],
 )
-def test_eval_用户可修的错误只印一行(
+def test_eval_user_fixable_error_prints_one_line(
     configs_root: Path, packages_root: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
 ) -> None:
     """配置写错（yaml 少字段、--dim 拼错、引用文件缺失）都是用户能自己修的，
@@ -325,7 +328,7 @@ def test_eval_用户可修的错误只印一行(
     assert "Traceback" not in result.output
 
 
-def test_eval_拒绝不存在的配置目录(
+def test_eval_rejects_missing_configs_dir(
     packages_root: Path, tmp_path: Path, recorded: dict[str, Any]
 ) -> None:
     result = _run_eval(packages_root, tmp_path / "nope")
@@ -335,7 +338,7 @@ def test_eval_拒绝不存在的配置目录(
     assert recorded["engine"].evaluate_calls == []
 
 
-def test_eval_一个分都没评出来时退非零(
+def test_eval_exits_nonzero_when_nothing_scored(
     configs_root: Path, packages_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """全维度失败时 engine 不再抛异常（否则会拖垮同 submission 其余二级指标），
@@ -362,8 +365,10 @@ def test_render_summary_shows_scores_sources_and_totals() -> None:
 
     assert "d1" in text
     assert "3.5" in text
-    assert "d1_1" in text and "consensus" in text
-    assert "d1_2" in text and "adjudicated" in text
+    assert "d1_1" in text
+    assert "consensus" in text
+    assert "d1_2" in text
+    assert "adjudicated" in text
     assert "1234" in text
 
 
@@ -385,7 +390,8 @@ def test_config_validate_passes_on_valid_configs(configs_root: Path) -> None:
 
     assert result.exit_code == 0, result.output
     assert "testtask" in result.output
-    assert "d1" in result.output and "d2" in result.output
+    assert "d1" in result.output
+    assert "d2" in result.output
     assert "PASS: 配置校验通过。" in result.output
 
 
@@ -436,7 +442,8 @@ def test_config_validate_also_checks_model_config(configs_root: Path) -> None:
     result = _run_validate(configs_root)
 
     assert result.exit_code == 0, result.output
-    assert "rater_1" in result.output and "feedback" in result.output
+    assert "rater_1" in result.output
+    assert "feedback" in result.output
 
 
 def test_config_validate_fails_when_model_config_missing_required_field(configs_root: Path) -> None:
@@ -447,7 +454,8 @@ def test_config_validate_fails_when_model_config_missing_required_field(configs_
     result = _run_validate(configs_root)
 
     assert result.exit_code == 1
-    assert "model" in result.output and "rater_2" in result.output
+    assert "model" in result.output
+    assert "rater_2" in result.output
 
 
 def test_config_validate_fails_when_model_config_missing_required_provider(

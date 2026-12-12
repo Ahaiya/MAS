@@ -1,7 +1,7 @@
 import shutil
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 
@@ -37,7 +37,10 @@ dimensions:
 {sub_dims}
 """
 
-_SUB_DIM_TEMPLATE = '  - {{code: "{code}", name: "sub {code}", weight: {weight}, anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}'
+_SUB_DIM_TEMPLATE = (
+    '  - {{code: "{code}", name: "sub {code}", weight: {weight}, '
+    "anchors: {{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}}}}"
+)
 
 
 def _write_dim_yaml(
@@ -46,7 +49,8 @@ def _write_dim_yaml(
     # 权重必须和为 1.0（量规校验要求）；缺省按观测点数均分
     weights = weights or [1 / len(sub_dim_codes)] * len(sub_dim_codes)
     sub_dims = "\n".join(
-        _SUB_DIM_TEMPLATE.format(code=code, weight=w) for code, w in zip(sub_dim_codes, weights)
+        _SUB_DIM_TEMPLATE.format(code=code, weight=w)
+        for code, w in zip(sub_dim_codes, weights, strict=True)
     )
     (dim_dir / f"{dim_id}_rubric.yaml").write_text(
         _DIM_YAML_TEMPLATE.format(dim_id=dim_id, sub_dims=sub_dims), encoding="utf-8"
@@ -123,7 +127,7 @@ class _StageAwareProvider(BaseProvider):
     `fail_on_code` 指定时，命中该 code 的调用直接抛错，用来
     验证单个观测点失败被隔离、不拖垮其余观测点。"""
 
-    _RESPONSES = {
+    _RESPONSES: ClassVar[dict[str, dict[str, list[int]]]] = {
         "select": {"selected_unit_ids": [0, 1]},
         "extract": {"evidence_unit_ids": [0]},
     }

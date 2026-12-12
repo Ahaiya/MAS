@@ -64,7 +64,7 @@ def test_aggregate_treats_consensus_and_adjudicated_the_same() -> None:
 
 
 def test_aggregate_rejects_empty_decisions() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="decisions 不能为空"):
         aggregate_final_decisions([], {"A4-1": 1.0})
 
 

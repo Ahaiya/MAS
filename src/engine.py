@@ -264,7 +264,8 @@ class Engine:
 
     def _drain_stage_traces(self) -> list[StageTrace]:
         """取走所有 provider 记下的 StageTrace。
-        并发下各条记录的产生顺序不确定，按 观测点 → 阶段 → rater 排序，让 run_trace.json 在同样地输入下逐行可比。"""
+        并发下各条记录的产生顺序不确定，按 观测点 → 阶段 → rater 排序，
+        让 run_trace.json 在同样地输入下逐行可比。"""
 
         traces = [t for provider in self._providers.values() for t in provider.drain_traces()]
         return sorted(
@@ -311,7 +312,8 @@ class Engine:
         # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
         guidance_text = self._guidance.for_dim(dim_id)
 
-        # 上一个二级指标若在 reconcile/feedback 阶段抛错退出，它的记录还留在 provider 里；丢掉，免得算到这个二级指标头上。
+        # 上一个二级指标若在 reconcile/feedback 阶段抛错退出，它的记录还留在 provider 里；
+        # 丢掉，免得算到这个二级指标头上。
         self._drain_stage_traces()
 
         codes = [str(d["code"]) for d in rubric.dimensions]
@@ -365,7 +367,8 @@ class Engine:
             )
 
         # reconcile() 是纯比较，本身不发 LLM 调用，因此没有自己的 StageTrace；
-        # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目（带观测点 code），不需要在这里手工插桩。
+        # 触发仲裁时 Rater3 的调用经过 provider，自动记成 stage="adjudicate" 的条目
+        # （带观测点 code），不需要在这里手工插桩。
         decisions = reconcile.reconcile(
             package,
             chains_a,

@@ -41,7 +41,7 @@ def test_teacher_override_flows_through_the_same_weights() -> None:
 
 
 def test_empty_scores_raises() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="scores 不能为空"):
         aggregate_scores({}, _WEIGHTS)
 
 

@@ -34,7 +34,7 @@ def test_write_rater_chains_artifact_lands_at_dim_layer(tmp_path: Path) -> None:
     assert json.loads(path.read_text(encoding="utf-8")) == {"rater_1": []}
 
 
-def test_产物目录里不另存_package_json(tmp_path: Path) -> None:
+def test_package_json_is_not_copied_into_artifacts(tmp_path: Path) -> None:
     """package.json 是 parse 花钱买来的输入，住在 packages/；同一份包评 N 次，
     往 artifacts/ 里各存一份只会得到 N 份一模一样的副本。"""
     write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
@@ -43,7 +43,7 @@ def test_产物目录里不另存_package_json(tmp_path: Path) -> None:
     assert list(tmp_path.rglob("package.json")) == []
 
 
-def test_三层目录结构(tmp_path: Path) -> None:
+def test_artifacts_use_three_level_layout(tmp_path: Path) -> None:
     write_feedback_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
     write_rater_chains_artifact(tmp_path, "maker_hackathon", "s1", "a4", {})
 
@@ -79,7 +79,6 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
             "anchors": {r: f"level {r}" for r in range(1, 6)},
         },
     ]
-    scale = {"scale_id": "ordinal_1_5", "type": "ordinal", "min": 1, "max": 5}
     rubric = RubricSnapshot(
         dim_id="a4",
         dim_name="A4",

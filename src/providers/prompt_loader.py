@@ -101,7 +101,8 @@ class PromptLoader:
         """
         使用提供的 context dict 渲染 PromptTemplate。
 
-        使用 Jinja2 StrictUndefined，以便模板中引用但 context 中缺失的任何变量会立即抛出 UndefinedError。
+        使用 Jinja2 StrictUndefined，以便模板中引用但 context 中缺失的任何变量
+        会立即抛出 UndefinedError。
 
         Args:
             template: 之前由 load() 返回的 PromptTemplate。

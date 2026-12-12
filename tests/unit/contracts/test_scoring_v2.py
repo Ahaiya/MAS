@@ -28,7 +28,7 @@ def test_dimension_score_is_immutable() -> None:
 
 
 def test_dimension_score_rejects_out_of_range_confidence() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="confidence must be in"):
         _dimension_score(confidence=1.5)
 
 

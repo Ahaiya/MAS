@@ -61,7 +61,8 @@ class FakeProvider(BaseProvider):
         self.requests.append(request)
         if not self._responses:
             raise ProviderCallError(
-                f"FakeProvider '{self._name}': script exhausted after {len(self.requests)} call(s); "
+                f"FakeProvider '{self._name}': script exhausted after "
+                f"{len(self.requests)} call(s); "
                 "add another scripted LLMResponse for this call."
             )
         return self._responses.pop(0)

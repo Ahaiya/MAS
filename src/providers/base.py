@@ -66,7 +66,8 @@ class LLMResponse:
 
     Fields:
         content         : 来自模型的原始文本内容。
-        structured_data : 解析后的结构化输出（当提供了 output_schema 且解析成功时设置；否则为 None）。
+        structured_data : 解析后的结构化输出（当提供了 output_schema 且解析成功时设置；
+                          否则为 None）。
         usage           : Token 使用统计。
         provider_name   : 生成此响应的 provider 名称。
         model_id        : 此调用使用的 model 标识符。"""
@@ -145,7 +146,8 @@ class BaseProvider(abc.ABC):
         执行单次补全调用。
 
         Args:
-            request: 包含 prompt、可选 system 消息、可选 model 覆盖、可选输出 schema 和 params 的 LLMRequest。
+            request: 包含 prompt、可选 system 消息、可选 model 覆盖、可选输出 schema
+                和 params 的 LLMRequest。
 
         Returns:
             包含 content、可选 structured_data 和 usage 信息的 LLMResponse。

@@ -230,7 +230,7 @@ def test_run_chain_raises_on_unknown_dimension() -> None:
     select_t, extract_t, score_t = _templates()
     provider = FakeProvider([])
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="不在量规里"):
         rater.run_chain(
             _package(),
             "does_not_exist",

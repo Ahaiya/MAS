@@ -25,7 +25,7 @@ def test_stage_trace_is_immutable() -> None:
 
 
 def test_stage_trace_rejects_negative_values() -> None:
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="llm_calls must be >= 0"):
         StageTrace(stage="select", rater=None, code=None, llm_calls=-1, tokens=0, ms=0.0)
 
 
