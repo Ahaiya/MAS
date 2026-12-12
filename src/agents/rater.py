@@ -33,6 +33,7 @@ from src.agents.prompt_builders import (
     build_rater_select_prompt,
 )
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
 
@@ -73,7 +74,7 @@ class _ChainState:
 def _resolve_state(request: RaterInput) -> _ChainState:
     dimension = request.rubric.get_dimension(request.code)
     if dimension is None:
-        raise ValueError(f"观测点 '{request.code}' 不在量规里")
+        raise EvaluationError(f"观测点 '{request.code}' 不在量规里")
     return _ChainState(request=request, dimension=dimension)
 
 

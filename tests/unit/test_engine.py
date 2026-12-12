@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 from langchain_core.language_models import BaseChatModel
 
+from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage, Unit
 from src.engine import DimensionEvaluation, Engine, EngineConfigError
 from tests.support.fake_llm import CallLog, LLMCall, ScriptedChatModel, fake_model
@@ -330,7 +331,7 @@ def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> 
     }
     engine = _engine(configs_root, rater_providers=rater_providers)  # 没有 rater_3
 
-    with pytest.raises(ValueError, match="rater_3"):
+    with pytest.raises(AdjudicationError, match="rater_3"):
         engine.evaluate(_package(), dim="d1")
 
 

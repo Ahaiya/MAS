@@ -21,6 +21,7 @@ from langchain_core.language_models import BaseChatModel
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from src.config.errors import format_validation_error
+from src.contracts.errors import EngineConfigError as EngineConfigError
 from src.providers.chat_models import (
     MissingApiKeyError,
     ProviderEntry,
@@ -29,10 +30,6 @@ from src.providers.chat_models import (
 )
 
 REQUIRED_PROVIDERS = ("rater_1", "rater_2", "feedback")
-
-
-class EngineConfigError(Exception):
-    """model_config 缺失或写错时抛出——不静默降级。"""
 
 
 class RuntimeConfig(BaseModel):
@@ -78,7 +75,10 @@ class ModelConfig(BaseModel):
 def _read_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         raise EngineConfigError(f"model_config 不存在：{path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as exc:
+        raise EngineConfigError(f"{path} 不是合法的 YAML：{exc}") from exc
     if not isinstance(data, dict):
         raise EngineConfigError(f"{path} 的顶层应是一组键值对，当前是 {type(data).__name__}。")
     return data

@@ -15,6 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
 from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
 from src.policies.adjudication import needs_adjudication
@@ -60,7 +61,7 @@ def reconcile(
     by_b = _by_code(request.chains_b)
     dims_a, dims_b = set(by_a), set(by_b)
     if dims_a != dims_b:
-        raise ValueError(
+        raise EvaluationError(
             "两条 Rater 链覆盖的观测点不一致："
             f"only_in_a={sorted(dims_a - dims_b)}, only_in_b={sorted(dims_b - dims_a)}"
         )
@@ -87,14 +88,14 @@ def reconcile(
             continue
 
         if adjudicator_runtime is None:
-            raise ValueError(
+            raise AdjudicationError(
                 f"观测点 '{code}' 触发仲裁但缺少 rater_3 provider/adjudication 模板"
                 "——分歧一律走 Rater3，不静默降级。"
             )
 
         dimension = request.rubric.get_dimension(code)
         if dimension is None:
-            raise ValueError(f"观测点 '{code}' 不在量规里")
+            raise EvaluationError(f"观测点 '{code}' 不在量规里")
 
         adjudicated_score = adjudicator.adjudicate(
             AdjudicationInput(

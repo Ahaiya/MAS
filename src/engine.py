@@ -50,24 +50,22 @@ from src.config.compiler import (
     list_task_dimension_ids,
     load_adjudication_policy,
     load_dimension_rubric,
+    load_stage_prompt,
     load_task_guidance,
-    prompt_path,
 )
-from src.config.errors import ConfigCompileError
 from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
+from src.contracts.errors import ConfigCompileError, EngineConfigError
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.scoring import RaterChainResult, ScoreSource
 from src.contracts.trace import FailedCode, RunTrace, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
-    EngineConfigError,
     build_chat_models,
     load_model_config,
     load_runtime_config,
 )
 from src.fingerprints import rubric_fingerprint, score_fingerprint
-from src.providers.prompt_loader import load_prompt
 
 _REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
@@ -161,7 +159,7 @@ class Engine:
         policy = load_adjudication_policy(configs_root)
         # 指引可缺省：没有 guidance.yaml 时是一份空快照，注入的就是空串。
         guidance = load_task_guidance(configs_root, task_id)
-        templates = {name: load_prompt(prompt_path(configs_root, name)) for name in PROMPT_STAGES}
+        templates = {name: load_stage_prompt(configs_root, name) for name in PROMPT_STAGES}
 
         resolved_model_config_path = (
             Path(model_config_path)

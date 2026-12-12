@@ -3,9 +3,13 @@ import asyncio
 import pytest
 
 from src.agents import rater
-from src.agents.llm_call import StructuredOutputError
 from src.agents.rater import RaterInput, RaterTemplates
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import (
+    EvaluationError,
+    EvidenceOutOfBoundsError,
+    StructuredOutputError,
+)
 from src.contracts.package import DataPackage, Unit
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
@@ -91,7 +95,7 @@ def test_extract_rejects_out_of_bounds_unit_id() -> None:
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
 
-    with pytest.raises(ValueError, match="越界"):
+    with pytest.raises(EvidenceOutOfBoundsError, match="越界"):
         chain.invoke(_request())
 
 
@@ -135,7 +139,7 @@ def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
 
-    with pytest.raises(ValueError, match="越界"):
+    with pytest.raises(EvidenceOutOfBoundsError, match="越界"):
         chain.invoke(_request())
 
 
@@ -225,7 +229,7 @@ def test_rater_chain_raises_on_unknown_dimension() -> None:
     model = fake_model([])
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
 
-    with pytest.raises(ValueError, match="不在量规里"):
+    with pytest.raises(EvaluationError, match="不在量规里"):
         chain.invoke(_request(code="does_not_exist"))
 
 

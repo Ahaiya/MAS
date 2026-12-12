@@ -8,4 +8,5 @@
 - `scoring`: DimensionScore / RaterChainResult / FinalDecision
 - `trace`: StageTrace / RunTrace（只记成本与性能）
 - `reports`: FeedbackReport / RaterChainsReport（dim 层的决策产物）
+- `errors`: MasError / ErrorCode 及各领域异常子类
 """

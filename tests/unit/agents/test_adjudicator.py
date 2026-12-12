@@ -2,9 +2,13 @@ import pytest
 
 from src.agents import adjudicator
 from src.agents.adjudicator import AdjudicationInput
-from src.agents.llm_call import StructuredOutputError
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import (
+    AdjudicationError,
+    EvidenceOutOfBoundsError,
+    StructuredOutputError,
+)
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult
 from src.providers.prompt_loader import load_prompt
@@ -110,7 +114,7 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    with pytest.raises(ValueError, match="越界"):
+    with pytest.raises(EvidenceOutOfBoundsError, match="越界"):
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
@@ -120,7 +124,7 @@ def test_adjudicate_rejects_empty_supporting_unit_ids() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    with pytest.raises(ValueError, match="未引用任何证据"):
+    with pytest.raises(AdjudicationError, match="未引用任何证据"):
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
@@ -129,7 +133,7 @@ def test_adjudicate_rejects_omitted_supporting_unit_ids() -> None:
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
-    with pytest.raises(ValueError, match="未引用任何证据"):
+    with pytest.raises(AdjudicationError, match="未引用任何证据"):
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 

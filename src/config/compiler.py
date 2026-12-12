@@ -15,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from langchain_core.prompts import ChatPromptTemplate
 
 from src.config.errors import ConfigCompileError
 from src.config.rubric_validation import validate_rubric
 from src.contracts.configuration import GuidanceSnapshot, PolicySnapshot, RubricSnapshot
+from src.providers.prompt_loader import load_prompt
 
 # 提示词阶段名 = 文件名（`{configs_root}/prompts/{stage}.yaml`）。
 PROMPT_STAGES = ("select", "extraction", "scoring", "adjudication", "feedback")
@@ -56,9 +58,25 @@ def _build_rubric_snapshot(rubric_file_data: dict[str, Any]) -> RubricSnapshot:
     )
 
 
+def _read_yaml(path: Path) -> Any:
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigCompileError(f"{path} 不是合法的 YAML：{exc}") from exc
+
+
 def prompt_path(configs_root: Path | str, stage: str) -> Path:
     """提示词按约定固定在 `{configs_root}/prompts/{stage}.yaml`——文件名即阶段名。"""
     return Path(configs_root) / "prompts" / f"{stage}.yaml"
+
+
+def load_stage_prompt(configs_root: Path | str, stage: str) -> ChatPromptTemplate:
+    """读取约定路径下的阶段提示词，把底层 IO/格式错误统一包装成 `ConfigCompileError`。"""
+    path = prompt_path(configs_root, stage)
+    try:
+        return load_prompt(path)
+    except (FileNotFoundError, yaml.YAMLError, ValueError) as exc:
+        raise ConfigCompileError(str(exc)) from exc
 
 
 def load_adjudication_policy(configs_root: Path | str) -> PolicySnapshot:
@@ -67,7 +85,7 @@ def load_adjudication_policy(configs_root: Path | str) -> PolicySnapshot:
     path = Path(configs_root) / "adjudication.yaml"
     if not path.exists():
         raise ConfigCompileError(f"仲裁策略文件不存在：{path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = _read_yaml(path) or {}
 
     values: dict[str, int] = {}
     for key in ("score_gap_threshold", "drift_min_dimensions"):
@@ -99,7 +117,7 @@ def load_task_guidance(configs_root: Path | str, task_id: str) -> GuidanceSnapsh
     if not path.exists():
         return GuidanceSnapshot()
 
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    data = _read_yaml(path) or {}
     if not isinstance(data, dict):
         raise ConfigCompileError(f"{path} 的顶层不是映射：{type(data).__name__}")
 
@@ -127,7 +145,7 @@ def load_dimension_rubric(configs_root: Path | str, task_id: str, dim_id: str) -
     path = Path(configs_root) / "tasks" / task_id / "dimension" / f"{dim_id}_rubric.yaml"
     if not path.exists():
         raise ConfigCompileError(f"Dimension rubric file not found: {path}")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = _read_yaml(path)
     # 先校验后构建：缺字段在这里响，而不是烂到 prompt 里变成"没有量规也照样打分"。
     validate_rubric(data, source=str(path))
     return _build_rubric_snapshot(data)

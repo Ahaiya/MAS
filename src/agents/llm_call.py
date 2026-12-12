@@ -17,12 +17,14 @@ from langchain_core.runnables.config import merge_configs
 from pydantic import BaseModel, ValidationError
 
 from src.agents.tracing import call_metadata
+from src.contracts.errors import (
+    EvidenceOutOfBoundsError,
+)
+from src.contracts.errors import (
+    StructuredOutputError as StructuredOutputError,
+)
 
 _Output = TypeVar("_Output", bound=BaseModel)
-
-
-class StructuredOutputError(Exception):
-    """模型没有按要求返回结构化结果。"""
 
 
 @dataclass(frozen=True)
@@ -125,7 +127,7 @@ def reject_out_of_bounds(ids: list[int], valid_ids: set[int], *, rater_id: str, 
     """模型引用的 unit_ids 必须都在 valid_ids 内，否则直接拒绝（不静默降级）。"""
     invalid = [uid for uid in ids if uid not in valid_ids]
     if invalid:
-        raise ValueError(
+        raise EvidenceOutOfBoundsError(
             f"rater '{rater_id}' {stage}: unit_ids {invalid} 引用了未展示给模型的单元编号"
             "（越界证据引用被拒绝）。"
         )

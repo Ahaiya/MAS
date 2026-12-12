@@ -3,6 +3,7 @@ import pytest
 from src.agents import reconcile
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.contracts.configuration import PolicySnapshot, RubricSnapshot
+from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import DimensionScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
@@ -202,7 +203,7 @@ def test_missing_rater_3_provider_raises_instead_of_silent_fallback() -> None:
     chains_a = [_chain("rater_1", "A4-1", 2)]
     chains_b = [_chain("rater_2", "A4-1", 4)]
 
-    with pytest.raises(ValueError, match="rater_3"):
+    with pytest.raises(AdjudicationError, match="rater_3"):
         reconcile.reconcile(_request(chains_a, chains_b))
 
 
@@ -243,5 +244,5 @@ def test_mismatched_dimension_sets_raise() -> None:
     chains_a = [_chain("rater_1", "A4-1", 3)]
     chains_b = [_chain("rater_2", "A4-2", 3)]
 
-    with pytest.raises(ValueError, match="覆盖的观测点不一致"):
+    with pytest.raises(EvaluationError, match="覆盖的观测点不一致"):
         reconcile.reconcile(_request(chains_a, chains_b))

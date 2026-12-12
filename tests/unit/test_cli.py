@@ -18,6 +18,12 @@ import pytest
 from typer.testing import CliRunner
 
 from scripts import cli
+from src.contracts.errors import (
+    AdjudicationError,
+    ConfigCompileError,
+    EngineConfigError,
+    MasError,
+)
 from src.contracts.package import DataPackage, Unit
 from src.contracts.reports import DimensionFeedback, FeedbackReport, RaterChainsReport
 from src.contracts.scoring import ScoreSource
@@ -308,17 +314,15 @@ def test_eval_missing_package_errors_without_engine(
 @pytest.mark.parametrize(
     "exc",
     [
-        cli.EngineConfigError("model_config 缺少 raters.rater_2"),
-        cli.ConfigCompileError("Dimension rubric file not found: .../zz9_rubric.yaml"),
-        FileNotFoundError("configs/nope.yaml"),
-        KeyError("providers"),
+        EngineConfigError("model_config 缺少 providers.rater_2"),
+        ConfigCompileError("Dimension rubric file not found: .../zz9_rubric.yaml"),
+        AdjudicationError("观测点 'D1-1' 触发仲裁但缺少 rater_3"),
     ],
 )
-def test_eval_user_fixable_error_prints_one_line(
-    configs_root: Path, packages_root: Path, monkeypatch: pytest.MonkeyPatch, exc: Exception
+def test_eval_mas_error_prints_one_line_with_code(
+    configs_root: Path, packages_root: Path, monkeypatch: pytest.MonkeyPatch, exc: MasError
 ) -> None:
-    """配置写错（yaml 少字段、--dim 拼错、引用文件缺失）都是用户能自己修的，
-    印一行人话即可，不甩一屏 traceback。"""
+    """所有 MasError 统一按错误码 + 说明打印，不甩 traceback。"""
 
     def _boom(*_args: Any, **_kwargs: Any) -> None:
         raise exc
@@ -328,8 +332,25 @@ def test_eval_user_fixable_error_prints_one_line(
     result = _run_eval(packages_root, configs_root)
 
     assert result.exit_code == 1
-    assert type(exc).__name__ in result.output
+    assert f"[{exc.code}]" in result.output
+    assert str(exc) in result.output
     assert "Traceback" not in result.output
+
+
+def test_eval_does_not_swallow_unexpected_bugs(
+    configs_root: Path, packages_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """非 MasError 异常代表代码 bug，CLI 不捕获。"""
+
+    def _boom(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("unexpected internal bug")
+
+    monkeypatch.setattr(cli.Engine, "from_configs", _boom)
+
+    result = _run_eval(packages_root, configs_root)
+
+    assert result.exit_code != 0
+    assert isinstance(result.exception, RuntimeError)
 
 
 def test_eval_rejects_missing_configs_dir(

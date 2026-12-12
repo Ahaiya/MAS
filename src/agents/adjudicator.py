@@ -21,6 +21,7 @@ from src.agents.llm_call import CallMeta, call_structured, dedupe_ids, reject_ou
 from src.agents.outputs import AdjudicatedScore
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage
 from src.contracts.scoring import DimensionScore, RaterChainResult
 
@@ -75,7 +76,7 @@ def adjudicate(
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
     if not supporting_unit_ids:
         # 强制引用证据 unit_ids：仲裁分必须可核验，不允许零引用的"裸分数"。
-        raise ValueError(
+        raise AdjudicationError(
             f"rater '{rater_id}' adjudicate: 未引用任何证据 unit_ids，仲裁输出被拒绝。"
         )
 

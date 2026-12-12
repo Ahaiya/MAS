@@ -18,6 +18,7 @@ from langchain_core.runnables.config import merge_configs
 from src.agents.prompt_builders import PromptTarget, build_feedback_prompt
 from src.agents.tracing import call_metadata
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import EvaluationError
 from src.contracts.package import DataPackage
 from src.contracts.reports import (
     DimensionFeedback,
@@ -77,7 +78,7 @@ def build_feedback_report(
     for decision in sorted(request.decisions, key=lambda d: d.code):
         dimension = request.rubric.get_dimension(decision.code)
         if dimension is None:
-            raise ValueError(f"观测点 '{decision.code}' 不在量规里")
+            raise EvaluationError(f"观测点 '{decision.code}' 不在量规里")
         target = PromptTarget(
             package=request.package,
             dimension=dimension,

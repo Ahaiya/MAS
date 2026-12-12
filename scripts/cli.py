@@ -26,7 +26,6 @@ _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-import yaml
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -39,19 +38,18 @@ from src.agents.rater import RaterInput, RaterTemplates, render_rater_prompts
 from src.artifacts import dim_dir
 from src.config.compiler import (
     PROMPT_STAGES,
-    ConfigCompileError,
     list_task_dimension_ids,
     load_adjudication_policy,
     load_dimension_rubric,
-    prompt_path,
+    load_stage_prompt,
 )
 from src.contracts.configuration import RubricSnapshot
+from src.contracts.errors import ConfigCompileError, MasError
 from src.contracts.package import DataPackage
 from src.contracts.reports import RaterChainsReport
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.engine import DimensionEvaluation, Engine
-from src.engine_config import EngineConfigError, load_model_config
-from src.providers.prompt_loader import load_prompt
+from src.engine_config import load_model_config
 
 load_dotenv()
 
@@ -63,18 +61,6 @@ _DEFAULT_PACKAGES_ROOT = _PROJECT_ROOT / "packages"
 app = typer.Typer(name="mas", help="MAS 评价引擎命令行入口。", add_completion=False)
 config_app = typer.Typer(name="config", help="配置校验工具。", add_completion=False)
 app.add_typer(config_app, name="config")
-
-
-# 用户能自己修的配置类错误（改 yaml、补 .env、纠正 --dim 拼写）统一按"终端提示"
-# 处理，不甩 traceback；不在这张网里的异常照常向上抛，别把 bug 藏起来。
-# 注意：新增的校验必须抛这些类型之一，否则一个 yaml 笔误就会变成一屏 traceback。
-_USER_FIXABLE_ERRORS = (
-    EngineConfigError,
-    ConfigCompileError,
-    FileNotFoundError,
-    yaml.YAMLError,
-    KeyError,
-)
 
 
 def _exit_with_error(message: str) -> typer.Exit:
@@ -182,8 +168,8 @@ def eval_command(
     try:
         engine = Engine.from_configs(configs, task_id, output_dir=output_dir)
         results = engine.evaluate(package, dim=dim)
-    except _USER_FIXABLE_ERRORS as exc:
-        raise _exit_with_error(f"{type(exc).__name__}: {exc}") from exc
+    except MasError as exc:
+        raise _exit_with_error(f"[{exc.code}] {exc}") from exc
 
     typer.echo(_render_summary(results))
     typer.echo(f"产物已写入：{output_dir}")
@@ -210,10 +196,7 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
         f"drift>={policy.drift_min_dimensions}"
     )
     for stage in PROMPT_STAGES:
-        path = prompt_path(configs_root, stage)
-        if not path.exists():
-            raise ConfigCompileError(f"提示词文件不存在：{path}")
-        load_prompt(path)  # 顺带校验 prompt yaml 的结构
+        load_stage_prompt(configs_root, stage)  # 顺带校验 prompt yaml 的结构
         lines.append(f"OK  prompt         : {stage}")
 
     dim_ids = list_task_dimension_ids(configs_root, task_id)
@@ -258,14 +241,8 @@ def config_validate(
 
     try:
         lines = _validate_configs(configs, task_id)
-    except (
-        ConfigCompileError,
-        EngineConfigError,
-        ValueError,
-        FileNotFoundError,
-        yaml.YAMLError,
-    ) as exc:
-        raise _exit_with_error(str(exc)) from exc
+    except MasError as exc:
+        raise _exit_with_error(f"[{exc.code}] {exc}") from exc
 
     for line in lines:
         typer.echo(line)
@@ -363,9 +340,9 @@ def prompt_command(
         raise _exit_with_error("必须用 --submission 指定看的是哪份提交。")
     try:
         rubric = load_dimension_rubric(configs, task_id, dim)
-        templates = {s: load_prompt(prompt_path(configs, s)) for s in PROMPT_STAGES}
-    except _USER_FIXABLE_ERRORS as exc:
-        raise _exit_with_error(str(exc)) from exc
+        templates = {s: load_stage_prompt(configs, s) for s in PROMPT_STAGES}
+    except MasError as exc:
+        raise _exit_with_error(f"[{exc.code}] {exc}") from exc
 
     package = _load_package(packages, task_id, submission)
     rater_chains = RaterChainsReport.model_validate(

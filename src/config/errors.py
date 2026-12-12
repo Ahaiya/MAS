@@ -9,9 +9,9 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from src.contracts.errors import ConfigCompileError
 
-class ConfigCompileError(Exception):
-    """加载或校验配置失败时抛出。"""
+__all__ = ["ConfigCompileError", "format_validation_error"]
 
 
 def _reason(error: Any) -> str:
