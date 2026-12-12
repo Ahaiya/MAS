@@ -1,11 +1,17 @@
 """
-Engine Facade：`Engine.from_configs(root, task_id).evaluate(package, dim)` 跑通一次完整评价。
+Engine Facade：进程级评价引擎，持有模型、提示词模板与仲裁策略，不绑定具体任务。
+
+推荐入口：
+  engine = Engine.from_configs(configs_root)
+  result = engine.run(EvaluationRequest(package=pkg, rubric=rubric, guidance=guidance, dims=["A1"]))
+
+兼容入口：
+  Engine.from_configs(configs_root, task_id).evaluate(package, dim="A1")
+  绑定默认任务并在评价后把产物落盘。
 
 流水线：rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback.
-同一 submission 下各观测点的双链评价用 ThreadPoolExecutor 并发跑（模型调用是 IO 密集，GIL 不碍事）
-上限 `max_workers` 从 model_config.yaml 的 runtime 段读取，默认 8。
-数据包由外部产生（发生在 Engine.evaluate() 之外），engine 只认「量规 + 数据包」，
-数据包从哪来不是它的关心范围。
+数据包由外部产生（发生在 Engine 之外），engine 只认「量规 + 数据包」，不关心数据包从哪来。
+`run()` 过程纯内存计算，不写盘。
 
 model_config.yaml 是模型/参数的唯一来源：`providers` 缺 rater_1/rater_2/feedback
 直接报错，条目缺 model/api_base/api_key_env 也直接报错。
@@ -28,12 +34,12 @@ from __future__ import annotations
 
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 from pathlib import Path
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableConfig
-from pydantic import BaseModel, ConfigDict
 
 from src.agents import feedback, rater, reconcile
 from src.agents.feedback import FeedbackInput
@@ -54,6 +60,9 @@ from src.config.compiler import (
 )
 from src.contracts.configuration import AdjudicationPolicy, Guidance
 from src.contracts.errors import ConfigCompileError, EngineConfigError
+from src.contracts.evaluation import DimEvaluation as DimEvaluation
+from src.contracts.evaluation import EvaluationRequest as EvaluationRequest
+from src.contracts.evaluation import EvaluationResult as EvaluationResult
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.rubric import Dim, Rubric
@@ -71,31 +80,26 @@ _REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
 _REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
 
 
-class DimEvaluation(BaseModel):
-    """一次二级指标评价的完整产物（同时也是落盘到 dim 层的三份 JSON 的内容）。"""
+@dataclass(frozen=True)
+class _TaskBinding:
+    """兼容入口 `from_configs(root, task_id).evaluate(...)` 绑定的默认任务与落盘目录。"""
 
-    model_config = ConfigDict(frozen=True)
-
-    dim_id: str
-    feedback_report: FeedbackReport
-    rater_chains_report: RaterChainsReport
-    run_trace: RunTrace
+    task_id: str
+    rubric: Rubric
+    guidance: Guidance
+    output_dir: Path
 
 
 class Engine:
-    """`量规 + 数据包 → 评价` Facade。用 `Engine.from_configs(root, task_id)` 构造。"""
+    """进程级评价引擎：持有模型、提示词模板与仲裁策略，可服务多个任务与并发请求。"""
 
     def __init__(
         self,
         *,
-        configs_ref: str,
-        active_task_id: str,
-        rubric: Rubric,
         policy: AdjudicationPolicy,
-        guidance: Guidance,
         templates: dict[str, ChatPromptTemplate],
         models: dict[str, BaseChatModel],
-        output_dir: Path = Path("artifacts"),
+        configs_ref: str = "",
         max_workers: int = DEFAULT_RUNTIME.max_workers,
     ) -> None:
         missing_models = _REQUIRED_MODELS - models.keys()
@@ -106,19 +110,16 @@ class Engine:
             raise EngineConfigError(f"Engine 缺少必需 prompt 模板：{sorted(missing_templates)}")
 
         self._configs_ref = configs_ref
-        self._active_task_id = active_task_id
-        self._rubric = rubric
         self._policy = policy
-        self._guidance = guidance
-        self._templates = templates
+        self._templates = dict(templates)
         self._models = dict(models)
-        self._output_dir = Path(output_dir)
         self._max_workers = max_workers
+        self._default_task: _TaskBinding | None = None
 
         rater_templates = RaterTemplates(
-            select=templates["select"],
-            extraction=templates["extraction"],
-            scoring=templates["scoring"],
+            select=self._templates["select"],
+            extraction=self._templates["extraction"],
+            scoring=self._templates["scoring"],
         )
         self._rater_chains = {
             role: rater.build_rater_chain(self._models[role], rater_templates, rater_id=role)
@@ -129,19 +130,21 @@ class Engine:
     def from_configs(
         cls,
         configs_root: Path | str,
-        task_id: str,
+        task_id: str | None = None,
         *,
         model_config_path: Path | str | None = None,
         models: dict[str, BaseChatModel] | None = None,
         output_dir: Path | str = "artifacts",
         max_workers: int | None = None,
     ) -> Engine:
-        """按约定路径读配置：量规 + 仲裁策略 + 指引 + prompts + model_config，建出 Engine。"""
+        """按约定路径加载仲裁策略、prompts 和模型配置，建出进程级 Engine。
+
+        传入 `task_id` 时额外加载该任务的量规与指引并绑定为默认任务，供兼容入口
+        `evaluate(package, dim)` 使用；省略 `task_id` 时返回无任务绑定的进程级实例，
+        通过 `run(EvaluationRequest(...))` 传入任意任务的量规和数据包。
+        """
         configs_root = Path(configs_root)
-        rubric = load_rubric(configs_root, task_id)
         policy = load_adjudication_policy(configs_root)
-        # 指引可缺省：没有 guidance.yaml 时是一份空指引，注入的就是空串。
-        guidance = load_task_guidance(configs_root, task_id, rubric=rubric)
         templates = {name: load_stage_prompt(configs_root, name) for name in PROMPT_STAGES}
 
         resolved_model_config_path = (
@@ -158,17 +161,24 @@ class Engine:
             else build_chat_models(load_model_config(resolved_model_config_path))
         )
 
-        return cls(
-            configs_ref=str(configs_root),
-            active_task_id=task_id,
-            rubric=rubric,
+        engine = cls(
             policy=policy,
-            guidance=guidance,
             templates=templates,
             models=resolved_models,
-            output_dir=Path(output_dir),
+            configs_ref=str(configs_root),
             max_workers=effective_max_workers,
         )
+        if task_id is not None:
+            rubric = load_rubric(configs_root, task_id)
+            # 指引可缺省：没有 guidance.yaml 时是一份空指引，注入的就是空串。
+            guidance = load_task_guidance(configs_root, task_id, rubric=rubric)
+            engine._default_task = _TaskBinding(
+                task_id=task_id,
+                rubric=rubric,
+                guidance=guidance,
+                output_dir=Path(output_dir),
+            )
+        return engine
 
     def _run_point_chains(
         self,
@@ -177,13 +187,14 @@ class Engine:
         config: RunnableConfig,
     ) -> tuple[RaterChainResult, RaterChainResult]:
         """一个观测点的双链评价（rater_1 + rater_2），跑在 ThreadPoolExecutor 的 worker 线程里。
-        异常原样向上抛出，由 `_evaluate_one` 捕获并把这一个观测点标记失败。"""
+        异常原样向上抛出，由 `_evaluate_dim` 捕获并把这一个观测点标记失败。"""
         chain_a = self._rater_chains["rater_1"].invoke(request, config=config)
         chain_b = self._rater_chains["rater_2"].invoke(request, config=config)
         return chain_a, chain_b
 
     def _empty_evaluation(
         self,
+        request: EvaluationRequest,
         dim: Dim,
         *,
         stage_traces: list[StageTrace],
@@ -208,23 +219,30 @@ class Engine:
                 stage_traces=stage_traces,
                 failed_points=failed_points,
                 guidance=guidance_text,
-                guidance_fingerprint=self._guidance.fingerprint(dim.id),
+                guidance_fingerprint=request.guidance.fingerprint(dim.id),
                 # 没跑出分，但「这次是拿哪一版量规跑的」照记。
-                rubric_fingerprint=rubric_fingerprint(dim, self._rubric.scale),
+                rubric_fingerprint=rubric_fingerprint(dim, request.rubric.scale),
                 score_fingerprint="",
             ),
         )
 
-    def _evaluate_one(self, package: DataPackage, dim_id: str) -> DimEvaluation:
-        dim = self._rubric.get_dim(dim_id)
-        if dim is None:
-            raise ConfigCompileError(
-                f"二级指标 '{dim_id}' 不在任务 '{self._active_task_id}' 的量规里，"
-                f"可选：{self._rubric.dim_ids()}"
-            )
+    def _resolve_dims(self, request: EvaluationRequest) -> list[Dim]:
+        target_ids = list(request.dims) if request.dims is not None else request.rubric.dim_ids()
+        dims: list[Dim] = []
+        for dim_id in target_ids:
+            dim = request.rubric.get_dim(dim_id)
+            if dim is None:
+                raise ConfigCompileError(
+                    f"二级指标 '{dim_id}' 不在量规 '{request.rubric.id}' 里，"
+                    f"可选：{request.rubric.dim_ids()}"
+                )
+            dims.append(dim)
+        return dims
+
+    def _evaluate_dim(self, request: EvaluationRequest, dim: Dim) -> DimEvaluation:
         # 全局段 + 该 dim 的条目，拼接在这里；模板不做拼接逻辑。
-        guidance_text = self._guidance.for_dim(dim.id)
-        scale = self._rubric.scale
+        guidance_text = request.guidance.for_dim(dim.id)
+        scale = request.rubric.scale
 
         collector = CallTraceCollector()
         run_config = RunnableConfig(callbacks=[collector])
@@ -242,7 +260,7 @@ class Engine:
                 executor.submit(
                     self._run_point_chains,
                     RaterInput(
-                        package=package,
+                        package=request.package,
                         point_id=point.id,
                         dim=dim,
                         scale=scale,
@@ -265,6 +283,7 @@ class Engine:
 
         if not chains_a:
             return self._empty_evaluation(
+                request,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
@@ -283,7 +302,7 @@ class Engine:
         # 触发仲裁时 Rater3 的调用带着同一个收集器，自动记成 stage="adjudicate" 的条目。
         decisions = reconcile.reconcile(
             ReconcileInput(
-                package=package,
+                package=request.package,
                 chains_a=chains_a,
                 chains_b=chains_b,
                 dim=dim,
@@ -295,7 +314,7 @@ class Engine:
         )
 
         feedback_report = feedback.build_feedback_report(
-            FeedbackInput(package=package, decisions=decisions, dim=dim, scale=scale),
+            FeedbackInput(package=request.package, decisions=decisions, dim=dim, scale=scale),
             self._models["feedback"],
             self._templates["feedback"],
             config=run_config,
@@ -315,7 +334,7 @@ class Engine:
             stage_traces=stage_traces,
             failed_points=failed_points,
             guidance=guidance_text,
-            guidance_fingerprint=self._guidance.fingerprint(dim.id),
+            guidance_fingerprint=request.guidance.fingerprint(dim.id),
             rubric_fingerprint=rubric_fingerprint(dim, scale),
             score_fingerprint=score_fingerprint(
                 {d.point_id: (d.final_score, d.source.value) for d in decisions}
@@ -329,32 +348,61 @@ class Engine:
             run_trace=run_trace,
         )
 
+    def run(self, request: EvaluationRequest) -> EvaluationResult:
+        """执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
+
+        Args:
+            request: 包含数据包、量规、可选指引与目标二级指标的请求对象。
+
+        Returns:
+            `EvaluationResult`，内含每个目标二级指标的 `DimEvaluation`。
+        """
+        dims = self._resolve_dims(request)
+        results = {dim.id: self._evaluate_dim(request, dim) for dim in dims}
+        return EvaluationResult(
+            package_id=request.package.package_id,
+            rubric_id=request.rubric.id,
+            dims=results,
+        )
+
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
-        """执行 rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback；
-        同一二级指标下各观测点的 rate 阶段并发执行，其余阶段串行。
+        """兼容入口：用构造时绑定的默认任务执行评价并落盘到 `output_dir`。
 
         Args:
             package: DataPackage（由外部产生）。
             dim: 指定单个二级指标（原文 id，区分大小写）；缺省评当前任务下全部二级指标。
 
         Returns:
-            {dim_id: DimEvaluation}，每个被评价的二级指标一条。"""
-        dim_ids = [dim] if dim is not None else self._rubric.dim_ids()
-        task = self._active_task_id
+            {dim_id: DimEvaluation}，每个被评价的二级指标一条。
+        """
+        if self._default_task is None:
+            raise EngineConfigError(
+                "当前 Engine 未绑定默认任务，无法调用 evaluate()；"
+                "请用 engine.run(EvaluationRequest(...)) 显式传入量规与数据包。"
+            )
+        binding = self._default_task
+        request = EvaluationRequest(
+            package=package,
+            rubric=binding.rubric,
+            guidance=binding.guidance,
+            dims=[dim] if dim is not None else None,
+        )
+        result = self.run(request)
+
         # package_id 是 "{task}/{submission}"，产物目录只用后半段。
         submission = package.package_id.split("/")[-1]
-
-        results: dict[str, DimEvaluation] = {}
-        for dim_id in dim_ids:
-            evaluation = self._evaluate_one(package, dim_id)
+        for dim_id, evaluation in result.dims.items():
             write_feedback_artifact(
-                self._output_dir, task, submission, dim_id, evaluation.feedback_report
+                binding.output_dir, binding.task_id, submission, dim_id, evaluation.feedback_report
             )
             write_rater_chains_artifact(
-                self._output_dir, task, submission, dim_id, evaluation.rater_chains_report
+                binding.output_dir,
+                binding.task_id,
+                submission,
+                dim_id,
+                evaluation.rater_chains_report,
             )
             write_run_trace_artifact(
-                self._output_dir, task, submission, dim_id, evaluation.run_trace
+                binding.output_dir, binding.task_id, submission, dim_id, evaluation.run_trace
             )
-            results[dim_id] = evaluation
-        return results
+        return result.dims

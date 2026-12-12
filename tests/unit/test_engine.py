@@ -898,3 +898,79 @@ def test_implicit_dim_marks_implicit_true_in_artifacts(tmp_path: Path) -> None:
     )
     assert feedback_json["schema_version"] == 2
     assert feedback_json["points"]["A2"]["implicit"] is True
+
+
+# ── 两层结构：进程级 Engine + EvaluationRequest / EvaluationResult ──────────
+
+
+def test_process_level_engine_runs_multiple_rubrics_without_writing_disk(
+    configs_root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """进程级 Engine 不绑定任务：同一实例可评不同量规，且 run() 全程不写盘。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.configuration import Guidance
+    from src.contracts.evaluation import EvaluationRequest, EvaluationResult
+
+    # 切到空目录，确保 run() 不会顺手往当前目录写 artifacts/。
+    workdir = tmp_path / "clean_cwd"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+
+    task_b = configs_root / "tasks" / "other_task"
+    task_b.mkdir(parents=True)
+    _write_rubric_yaml(task_b, [("X1", ["X1-1"], None)])
+
+    engine = Engine.from_configs(
+        configs_root,
+        models={
+            "rater_1": _stage_aware_model(score=3, name="r1"),
+            "rater_2": _stage_aware_model(score=3, name="r2"),
+            "feedback": ScriptedChatModel(responder=lambda _call: "反馈"),
+        },
+    )
+
+    rubric_a = load_rubric(configs_root, "testtask")
+    rubric_b = load_rubric(configs_root, "other_task")
+
+    res_a = engine.run(
+        EvaluationRequest(
+            package=_package(),
+            rubric=rubric_a,
+            guidance=Guidance(overall="通用提示"),
+            dims=["D1"],
+        )
+    )
+    res_b = engine.run(EvaluationRequest(package=_package(), rubric=rubric_b))
+
+    assert isinstance(res_a, EvaluationResult)
+    assert res_a.package_id == "student1"
+    assert res_a.rubric_id == rubric_a.id
+    assert list(res_a.dims) == ["D1"]
+    assert res_a.dims["D1"].run_trace.guidance == "通用提示"
+
+    assert list(res_b.dims) == ["X1"]
+    assert res_b.dims["X1"].feedback_report.points["X1-1"].final_score == 3
+    # run() 绝不写盘
+    assert list(workdir.rglob("*")) == []
+
+
+def test_unbound_engine_rejects_legacy_evaluate_and_unknown_dims(configs_root: Path) -> None:
+    from src.config.compiler import load_rubric
+    from src.contracts.errors import ConfigCompileError
+    from src.contracts.evaluation import EvaluationRequest
+
+    engine = Engine.from_configs(
+        configs_root,
+        models={
+            "rater_1": _stage_aware_model(score=3, name="r1"),
+            "rater_2": _stage_aware_model(score=3, name="r2"),
+            "feedback": ScriptedChatModel(responder=lambda _call: "反馈"),
+        },
+    )
+
+    with pytest.raises(EngineConfigError, match="未绑定默认任务"):
+        engine.evaluate(_package())
+
+    rubric = load_rubric(configs_root, "testtask")
+    with pytest.raises(ConfigCompileError, match="NOPE"):
+        engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["NOPE"]))
