@@ -159,24 +159,47 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
 
 def test_artifact_sink_writes_result_with_explicit_task_and_submission(tmp_path: Path) -> None:
     from src.artifacts import ArtifactSink
-    from src.contracts.evaluation import DimEvaluation, EvaluationResult
-    from src.contracts.trace import RunTrace
+    from src.contracts.evaluation import (
+        DimAudit,
+        DimFingerprints,
+        DimResult,
+        DimTrace,
+        EvaluationMeta,
+        EvaluationResult,
+        EvaluationStatus,
+        EvaluationSummary,
+    )
 
-    dim_eval = DimEvaluation(
+    dim_res = DimResult(
         dim_id="D1",
-        feedback_report=FeedbackReport(dim_score=3.5, radar=[], points={}),
-        rater_chains_report=RaterChainsReport(chains=[], final_decisions=[]),
-        run_trace=RunTrace(
-            run_id="run-123456789abc",
-            configs_ref="configs",
-            dim_id="D1",
+        dim_name="工具使用",
+        domain_id="D",
+        domain_name="技术能力",
+        status=EvaluationStatus.COMPLETED,
+        score=3.5,
+        points={},
+        fingerprints=DimFingerprints(rubric="r_fp", score="s_fp", guidance=""),
+        audit=DimAudit(),
+        trace=DimTrace(run_id="run-123456789abc", total_tokens=10, total_ms=12.0),
+    )
+    result = EvaluationResult(
+        request_id="req-123456789abc",
+        subject_id="20250001",
+        package_id="other/pkg",
+        rubric_id="r1",
+        status=EvaluationStatus.COMPLETED,
+        scale=Scale(min=1, max=4, levels={1: "一", 2: "二", 3: "三", 4: "四"}),
+        dims={"D1": dim_res},
+        summary=EvaluationSummary(
+            total_dims=1,
+            completed_dims=1,
+            partial_dims=0,
+            failed_dims=0,
             total_tokens=10,
             total_ms=12.0,
-            adjudicated_points=[],
-            stage_traces=[],
         ),
+        meta=EvaluationMeta(engine_version="0.0.1", configs_fingerprint="cfg_fp"),
     )
-    result = EvaluationResult(package_id="other/pkg", rubric_id="r1", dims={"D1": dim_eval})
     sink = ArtifactSink(tmp_path)
 
     written_dirs = sink.write_result(result, task="experiment", submission="20250001")

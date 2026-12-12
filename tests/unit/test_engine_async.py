@@ -83,6 +83,8 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
     )
     rubric = load_rubric(configs, "testtask")
     request = EvaluationRequest(
+        request_id="req-async-parity",
+        subject_id="student-async-001",
         package=_package(),
         rubric=rubric,
         guidance=Guidance(overall="异步一致性测试"),
@@ -120,29 +122,32 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
     sync_res = sync_engine.run(request)
     async_res = asyncio.run(async_engine.arun(request))
 
+    assert sync_res.request_id == async_res.request_id == "req-async-parity"
+    assert sync_res.subject_id == async_res.subject_id == "student-async-001"
     assert sync_res.package_id == async_res.package_id
     assert sync_res.rubric_id == async_res.rubric_id
+    assert sync_res.status == async_res.status == "partial"
+    assert sync_res.meta == async_res.meta
     assert list(sync_res.dims) == list(async_res.dims) == ["D1", "D2", "D3"]
 
     for dim_id in ("D1", "D2", "D3"):
         s_dim = sync_res.dims[dim_id]
         a_dim = async_res.dims[dim_id]
-        assert a_dim.feedback_report == s_dim.feedback_report
-        assert a_dim.rater_chains_report == s_dim.rater_chains_report
-        assert a_dim.run_trace.adjudicated_points == s_dim.run_trace.adjudicated_points
-        assert a_dim.run_trace.failed_points == s_dim.run_trace.failed_points
-        assert a_dim.run_trace.score_fingerprint == s_dim.run_trace.score_fingerprint
-        assert a_dim.run_trace.rubric_fingerprint == s_dim.run_trace.rubric_fingerprint
-        assert a_dim.run_trace.guidance_fingerprint == s_dim.run_trace.guidance_fingerprint
+        assert a_dim.status == s_dim.status
+        assert a_dim.score == s_dim.score
+        assert a_dim.points == s_dim.points
+        assert a_dim.failed_points == s_dim.failed_points
+        assert a_dim.fingerprints == s_dim.fingerprints
+        assert a_dim.audit == s_dim.audit
 
-    # 抽检关键断言：D1-3 仲裁失败隔离、D1-5 反馈失败保留分、D2/D3 全失败返回 dim_score=None
+    # 抽检关键断言：D1-3 仲裁失败隔离、D1-5 反馈失败保留分、D2/D3 全失败返回 score=None
     d1 = async_res.dims["D1"]
-    assert {f.point_id for f in d1.run_trace.failed_points} == {"D1-3", "D1-4"}
-    assert d1.feedback_report.points["D1-5"].final_score == 4
-    assert d1.feedback_report.points["D1-5"].feedback == ""
-    assert d1.feedback_report.points["D1-5"].feedback_error is not None
-    assert async_res.dims["D2"].feedback_report.dim_score is None
-    assert async_res.dims["D3"].feedback_report.dim_score is None
+    assert {f.point_id for f in d1.failed_points} == {"D1-3", "D1-4"}
+    assert d1.points["D1-5"].score == 4
+    assert d1.points["D1-5"].feedback == ""
+    assert d1.points["D1-5"].feedback_error is not None
+    assert async_res.dims["D2"].score is None
+    assert async_res.dims["D3"].score is None
 
 
 def test_async_full_parallelism_and_shared_global_gate(tmp_path: Path) -> None:
@@ -172,10 +177,12 @@ def test_async_full_parallelism_and_shared_global_gate(tmp_path: Path) -> None:
     )
 
     started = time.perf_counter()
-    res = asyncio.run(fast_engine.arun(EvaluationRequest(package=_package(), rubric=rubric)))
+    res = asyncio.run(
+        fast_engine.arun(EvaluationRequest(subject_id="s1", package=_package(), rubric=rubric))
+    )
     elapsed = time.perf_counter() - started
 
-    assert len(res.dims["D1"].run_trace.adjudicated_points) == 3
+    assert len(res.dims["D1"].audit.adjudicated_points) == 3
     assert log_fast.max_in_flight == 6
     assert elapsed < 0.6
 
@@ -188,11 +195,13 @@ def test_async_full_parallelism_and_shared_global_gate(tmp_path: Path) -> None:
     async def _run_three() -> list[int]:
         results = await asyncio.gather(
             *(
-                gated_engine.arun(EvaluationRequest(package=_package(f"s{i}"), rubric=rubric))
+                gated_engine.arun(
+                    EvaluationRequest(subject_id=f"s{i}", package=_package(f"s{i}"), rubric=rubric)
+                )
                 for i in range(3)
             )
         )
-        return [len(r.dims["D1"].feedback_report.points) for r in results]
+        return [len(r.dims["D1"].points) for r in results]
 
     counts = asyncio.run(_run_three())
     assert counts == [3, 3, 3]
@@ -203,7 +212,7 @@ def test_async_hooks_cancel_token_and_deadline_interrupt_in_flight_call(tmp_path
     """异步路径支持 EvaluationHooks、CancelToken 以及能在调用中途准时打断的截止时间。"""
     configs = _setup_configs(tmp_path, [("D1", ["D1-1"])])
     rubric = load_rubric(configs, "testtask")
-    req = EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])
+    req = EvaluationRequest(subject_id="s1", package=_package(), rubric=rubric, dims=["D1"])
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
         if call.stage == "select":

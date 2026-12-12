@@ -1,0 +1,330 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mas://schemas/v3/evaluation_request.schema.json",
+  "x-schema-version": 3,
+  "$defs": {
+    "DataPackage": {
+      "description": "引擎的最小输入单元：量规 + DataPackage → 评价。\n\nAttributes:\n    package_id: 本次数据快照的唯一标识（与 `unit_ids` 绑定，避免重打包后编号漂移）。\n    units: 全局唯一编号的 Unit 列表。\n    provenance: 溯源信息（由产出方填写，引擎不解读）。",
+      "properties": {
+        "package_id": {
+          "title": "Package Id",
+          "type": "string"
+        },
+        "units": {
+          "items": {
+            "$ref": "#/$defs/Unit"
+          },
+          "title": "Units",
+          "type": "array"
+        },
+        "provenance": {
+          "additionalProperties": true,
+          "title": "Provenance",
+          "type": "object"
+        }
+      },
+      "required": [
+        "package_id",
+        "units"
+      ],
+      "title": "DataPackage",
+      "type": "object"
+    },
+    "Dim": {
+      "additionalProperties": false,
+      "description": "二级指标：评价与产物的组织单位。\n\n输入时在 `points` 和 `descriptors` 之间二选一；写 `descriptors` 时自动构造一个\n`implicit=True` 的隐含观测点。",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/Point"
+          },
+          "minItems": 1,
+          "title": "Points",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "points"
+      ],
+      "title": "Dim",
+      "type": "object"
+    },
+    "Domain": {
+      "additionalProperties": false,
+      "description": "一级指标（能力域）：只用于分组，不直接评分。",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "dims": {
+          "items": {
+            "$ref": "#/$defs/Dim"
+          },
+          "minItems": 1,
+          "title": "Dims",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "dims"
+      ],
+      "title": "Domain",
+      "type": "object"
+    },
+    "Guidance": {
+      "additionalProperties": false,
+      "description": "一个任务的评阅指引（`configs/tasks/<task>/guidance.yaml`）。\n\n**不塞进 Rubric**：量规是跨轮次复用的官方标准，指引是本轮次的临时\n定向，混在一起量规就不再可复用。整份可缺省——这是它与量规的根本区别。\n\nAttributes:\n    overall: 全局段，进该任务下每一个二级指标的 select / extract prompt。\n    by_dim:  {dim_id: 文本}，只进对应二级指标的 prompt。键在加载时按原文 id 校验。",
+      "properties": {
+        "overall": {
+          "default": "",
+          "title": "Overall",
+          "type": "string"
+        },
+        "by_dim": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "By Dim",
+          "type": "object"
+        }
+      },
+      "title": "Guidance",
+      "type": "object"
+    },
+    "Point": {
+      "additionalProperties": false,
+      "description": "观测点：最小评价粒度，每个观测点产出唯一的最终分。",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "weight": {
+          "title": "Weight",
+          "type": "number"
+        },
+        "descriptors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Descriptors",
+          "type": "object"
+        },
+        "implicit": {
+          "default": false,
+          "title": "Implicit",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "weight",
+        "descriptors"
+      ],
+      "title": "Point",
+      "type": "object"
+    },
+    "Rubric": {
+      "additionalProperties": false,
+      "description": "一个任务的完整量规。",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "scale": {
+          "$ref": "#/$defs/Scale"
+        },
+        "domains": {
+          "items": {
+            "$ref": "#/$defs/Domain"
+          },
+          "minItems": 1,
+          "title": "Domains",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "scale",
+        "domains"
+      ],
+      "title": "Rubric",
+      "type": "object"
+    },
+    "Scale": {
+      "additionalProperties": false,
+      "description": "整份量规共用的量表。",
+      "properties": {
+        "min": {
+          "title": "Min",
+          "type": "integer"
+        },
+        "max": {
+          "title": "Max",
+          "type": "integer"
+        },
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Levels",
+          "type": "object"
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "levels"
+      ],
+      "title": "Scale",
+      "type": "object"
+    },
+    "Unit": {
+      "description": "一个最小可引用证据片段。\n\nAttributes:\n    id: 包内唯一整数编号，跨多来源共享同一编号空间。\n    markdown: 单元正文（Markdown 文本），引擎喂给评委的唯一内容字段。\n    type: 片段类型，产出方原值，不做枚举限制。\n    source_file: 可选，文档类来源的文件名（兼容文档解析器）。\n    page: 可选，文档类来源的页码，0 起（兼容文档解析器）。\n    source_ref: 可选，调用方原生记录定位键（如 `\"analysis_job:job_dae65cdc94\"`）。\n    metadata: 可选，调用方附加定位/时间/角色等元数据，引擎透传不解读。",
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "markdown": {
+          "title": "Markdown",
+          "type": "string"
+        },
+        "type": {
+          "title": "Type",
+          "type": "string"
+        },
+        "source_file": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source File"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        }
+      },
+      "required": [
+        "id",
+        "markdown",
+        "type"
+      ],
+      "title": "Unit",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "一次评价请求的完整 API 输入。",
+  "properties": {
+    "schema_version": {
+      "default": 3,
+      "minimum": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "request_id": {
+      "title": "Request Id",
+      "type": "string"
+    },
+    "subject_id": {
+      "title": "Subject Id",
+      "type": "string"
+    },
+    "package": {
+      "$ref": "#/$defs/DataPackage"
+    },
+    "rubric": {
+      "$ref": "#/$defs/Rubric"
+    },
+    "guidance": {
+      "$ref": "#/$defs/Guidance"
+    },
+    "dims": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dims"
+    }
+  },
+  "required": [
+    "subject_id",
+    "package",
+    "rubric"
+  ],
+  "title": "EvaluationRequest",
+  "type": "object"
+}

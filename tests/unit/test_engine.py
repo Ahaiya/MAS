@@ -934,22 +934,31 @@ def test_process_level_engine_runs_multiple_rubrics_without_writing_disk(
 
     res_a = engine.run(
         EvaluationRequest(
+            request_id="req-custom-001",
+            subject_id="student-001",
             package=_package(),
             rubric=rubric_a,
             guidance=Guidance(overall="通用提示"),
             dims=["D1"],
         )
     )
-    res_b = engine.run(EvaluationRequest(package=_package(), rubric=rubric_b))
+    res_b = engine.run(
+        EvaluationRequest(subject_id="student-002", package=_package(), rubric=rubric_b)
+    )
 
     assert isinstance(res_a, EvaluationResult)
+    assert res_a.request_id == "req-custom-001"
+    assert res_a.subject_id == "student-001"
     assert res_a.package_id == "student1"
     assert res_a.rubric_id == rubric_a.id
+    assert res_a.status == "completed"
+    assert res_a.scale == rubric_a.scale
     assert list(res_a.dims) == ["D1"]
-    assert res_a.dims["D1"].run_trace.guidance == "通用提示"
+    assert res_a.dims["D1"].domain_id == "D"
+    assert res_a.dims["D1"].trace.guidance == "通用提示"
 
     assert list(res_b.dims) == ["X1"]
-    assert res_b.dims["X1"].feedback_report.points["X1-1"].final_score == 3
+    assert res_b.dims["X1"].points["X1-1"].score == 3
     # run() 绝不写盘
     assert list(workdir.rglob("*")) == []
 
@@ -973,7 +982,11 @@ def test_unbound_engine_rejects_legacy_evaluate_and_unknown_dims(configs_root: P
 
     rubric = load_rubric(configs_root, "testtask")
     with pytest.raises(ConfigCompileError, match="NOPE"):
-        engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["NOPE"]))
+        engine.run(
+            EvaluationRequest(
+                subject_id="student1", package=_package(), rubric=rubric, dims=["NOPE"]
+            )
+        )
 
 
 # ── 全局并发闸门与全阶段并行 ──────────────────────────────────────────────────
@@ -1010,10 +1023,12 @@ def test_dual_raters_adjudication_and_feedback_run_in_parallel(configs_root_mult
     rubric = load_rubric(configs_root_multi, "testtask")
 
     started = time.perf_counter()
-    result = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
+    result = engine.run(
+        EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric, dims=["D1"])
+    )
     elapsed = time.perf_counter() - started
 
-    assert len(result.dims["D1"].run_trace.adjudicated_points) == 3
+    assert len(result.dims["D1"].audit.adjudicated_points) == 3
     # 3 个观测点 × 2 评委 = 6 并发（<=8）；全串行 24 次 × 0.05s = 1.2s，并行约 5 轮 = 0.25s。
     assert log.max_in_flight == 6
     assert elapsed < 0.7
@@ -1049,8 +1064,10 @@ def test_global_concurrency_gate_caps_in_flight_calls_across_concurrent_requests
 
     def _run_one(sub_id: str) -> int:
         pkg = DataPackage(package_id=f"testtask/{sub_id}", units=_package().units, provenance={})
-        res = engine.run(EvaluationRequest(package=pkg, rubric=rubric, dims=["D1"]))
-        return len(res.dims["D1"].feedback_report.points)
+        res = engine.run(
+            EvaluationRequest(subject_id=sub_id, package=pkg, rubric=rubric, dims=["D1"])
+        )
+        return len(res.dims["D1"].points)
 
     with ThreadPoolExecutor(max_workers=3) as pool:
         counts = list(pool.map(_run_one, ["s1", "s2", "s3"]))
@@ -1115,8 +1132,13 @@ def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: P
     )
     rubric = load_rubric(configs_root, "testtask")
 
-    engine.run(EvaluationRequest(package=_package(), rubric=rubric), hooks=hooks)
+    result = engine.run(
+        EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric), hooks=hooks
+    )
 
+    assert result.status == "partial"
+    assert result.summary.completed_dims == 1
+    assert result.summary.failed_dims == 1
     assert dim_starts == ["D1", "D2"]
     assert dim_ends == ["D1", "D2"]
     d1_end_stages = {(e.stage, e.rater, e.point_id) for e in stage_ends if e.dim_id == "D1"}
@@ -1160,7 +1182,9 @@ def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> 
     assert token_pre.reason == "提前取消"
     with pytest.raises(EvaluationCancelledError, match="提前取消") as exc_pre:
         engine_pre.run(
-            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            EvaluationRequest(
+                subject_id="student1", package=_package(), rubric=rubric, dims=["D1"]
+            ),
             cancel_token=token_pre,
         )
     assert exc_pre.value.code == ErrorCode.CANCELLED
@@ -1187,7 +1211,9 @@ def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> 
     )
     with pytest.raises(EvaluationCancelledError, match="中途取消"):
         engine_mid.run(
-            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            EvaluationRequest(
+                subject_id="student1", package=_package(), rubric=rubric, dims=["D1"]
+            ),
             cancel_token=token_mid,
         )
     assert all(r.call.stage == "select" for r in log_mid.records)
@@ -1220,7 +1246,9 @@ def test_overall_deadline_raises_deadline_exceeded_error(configs_root: Path) -> 
 
     with pytest.raises(DeadlineExceededError) as exc_info:
         engine.run(
-            EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]),
+            EvaluationRequest(
+                subject_id="student1", package=_package(), rubric=rubric, dims=["D1"]
+            ),
             timeout_seconds=0.06,
         )
     assert exc_info.value.code == ErrorCode.DEADLINE_EXCEEDED
@@ -1266,22 +1294,23 @@ def test_adjudication_failure_is_isolated_to_failed_points(configs_root_weighted
     )
     rubric = load_rubric(configs_root_weighted, "testtask")
 
-    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
-        "D1"
-    ]
+    dim_res = engine.run(
+        EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric, dims=["D1"])
+    ).dims["D1"]
 
-    assert set(dim_eval.feedback_report.points) == {"D1-1", "D1-3"}
+    assert dim_res.status == "partial"
+    assert set(dim_res.points) == {"D1-1", "D1-3"}
     # D1-1(权重 0.2, 2 分) + D1-3(权重 0.5, 4 分) → (0.2*2 + 0.5*4) / 0.7 = 2.4 / 0.7
-    assert dim_eval.feedback_report.dim_score == pytest.approx(2.4 / 0.7)
-    assert len(dim_eval.run_trace.failed_points) == 1
-    assert dim_eval.run_trace.failed_points[0].point_id == "D1-2"
-    assert "503 unavailable" in dim_eval.run_trace.failed_points[0].error
+    assert dim_res.score == pytest.approx(2.4 / 0.7)
+    assert len(dim_res.failed_points) == 1
+    assert dim_res.failed_points[0].point_id == "D1-2"
+    assert "503 unavailable" in dim_res.failed_points[0].error
 
 
 def test_all_points_failing_in_adjudication_returns_empty_dim_evaluation(
     configs_root: Path,
 ) -> None:
-    """所有观测点都在仲裁阶段失败时短路 feedback，产出 dim_score=None 并保留双链审计。"""
+    """所有观测点都在仲裁阶段失败时短路 feedback，产出 score=None 并保留双链审计。"""
     from src.config.compiler import load_rubric
     from src.contracts.evaluation import EvaluationRequest
     from tests.support.fake_llm import scripted_models
@@ -1304,16 +1333,18 @@ def test_all_points_failing_in_adjudication_returns_empty_dim_evaluation(
     engine = Engine.from_configs(configs_root, models=scripted_models(respond, CallLog()))
     rubric = load_rubric(configs_root, "testtask")
 
-    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
-        "D1"
-    ]
+    result = engine.run(
+        EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric, dims=["D1"])
+    )
+    dim_res = result.dims["D1"]
 
-    assert dim_eval.feedback_report.dim_score is None
-    assert dim_eval.feedback_report.points == {}
-    assert dim_eval.run_trace.score_fingerprint == ""
-    assert [f.point_id for f in dim_eval.run_trace.failed_points] == ["D1-1"]
-    assert len(dim_eval.rater_chains_report.chains) == 2
-    assert dim_eval.rater_chains_report.final_decisions == []
+    assert result.status == "failed"
+    assert dim_res.status == "failed"
+    assert dim_res.score is None
+    assert dim_res.points == {}
+    assert dim_res.fingerprints.score == ""
+    assert [f.point_id for f in dim_res.failed_points] == ["D1-1"]
+    assert len(dim_res.audit.rater_chains) == 2
 
 
 def test_feedback_failure_preserves_score_and_sets_feedback_error(
@@ -1340,21 +1371,21 @@ def test_feedback_failure_preserves_score_and_sets_feedback_error(
     engine = Engine.from_configs(configs_root_multi, models=scripted_models(respond, CallLog()))
     rubric = load_rubric(configs_root_multi, "testtask")
 
-    dim_eval = engine.run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"])).dims[
-        "D1"
-    ]
-    report = dim_eval.feedback_report
+    dim_res = engine.run(
+        EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric, dims=["D1"])
+    ).dims["D1"]
 
-    assert report.dim_score == pytest.approx(4.0)
-    assert [r.point_id for r in report.radar] == ["D1-1", "D1-2", "D1-3"]
-    assert report.points["D1-1"].feedback == "D1-1 正常反馈"
-    assert report.points["D1-1"].feedback_error is None
-    assert report.points["D1-2"].final_score == 4
-    assert report.points["D1-2"].unit_ids == [0]
-    assert report.points["D1-2"].feedback == ""
-    assert report.points["D1-2"].feedback_error is not None
-    assert "feedback rate limit" in report.points["D1-2"].feedback_error
-    assert dim_eval.run_trace.failed_points == []
+    assert dim_res.status == "partial"
+    assert dim_res.score == pytest.approx(4.0)
+    assert list(dim_res.points) == ["D1-1", "D1-2", "D1-3"]
+    assert dim_res.points["D1-1"].feedback == "D1-1 正常反馈"
+    assert dim_res.points["D1-1"].feedback_error is None
+    assert dim_res.points["D1-2"].score == 4
+    assert dim_res.points["D1-2"].unit_ids == [0]
+    assert dim_res.points["D1-2"].feedback == ""
+    assert dim_res.points["D1-2"].feedback_error is not None
+    assert "feedback rate limit" in dim_res.points["D1-2"].feedback_error
+    assert dim_res.failed_points == []
 
 
 # ── 可追溯元数据与配置指纹 ────────────────────────────────────────────────────
@@ -1363,7 +1394,7 @@ def test_feedback_failure_preserves_score_and_sets_feedback_error(
 def test_run_trace_records_models_prompt_fingerprints_version_and_path_independent_configs_ref(
     configs_root: Path, tmp_path: Path
 ) -> None:
-    """run_trace 记录模型 id、提示词指纹和引擎版本；configs_ref 是与路径无关的配置指纹。"""
+    """meta 与投影出的 run_trace 记录模型 id、提示词指纹、引擎版本与路径无关的配置指纹。"""
     from src.config.compiler import load_rubric
     from src.contracts.evaluation import EvaluationRequest
 
@@ -1381,46 +1412,36 @@ def test_run_trace_records_models_prompt_fingerprints_version_and_path_independe
             ),
         }
 
-    # 复制到另一个目录路径，configs_ref 必须完全相同
+    # 复制到另一个目录路径，configs_fingerprint 必须完全相同
     copied_root = tmp_path / "relocated_configs"
     shutil.copytree(configs_root, copied_root)
     rubric = load_rubric(configs_root, "testtask")
+    req = EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric, dims=["D1"])
 
-    trace_a = (
-        Engine.from_configs(configs_root, models=_models("deepseek-chat"))
-        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
-        .dims["D1"]
-        .run_trace
-    )
-    trace_b = (
-        Engine.from_configs(copied_root, models=_models("deepseek-chat"))
-        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
-        .dims["D1"]
-        .run_trace
-    )
-    trace_c = (
-        Engine.from_configs(configs_root, models=_models("deepseek-reasoner"))
-        .run(EvaluationRequest(package=_package(), rubric=rubric, dims=["D1"]))
-        .dims["D1"]
-        .run_trace
-    )
+    res_a = Engine.from_configs(configs_root, models=_models("deepseek-chat")).run(req)
+    res_b = Engine.from_configs(copied_root, models=_models("deepseek-chat")).run(req)
+    res_c = Engine.from_configs(configs_root, models=_models("deepseek-reasoner")).run(req)
 
-    assert trace_a.engine_version
-    assert trace_a.models == {
+    assert res_a.meta.engine_version
+    assert res_a.meta.models == {
         "feedback": "deepseek-chat",
         "rater_1": "deepseek-chat",
         "rater_2": "qwen-plus",
     }
-    assert set(trace_a.prompt_fingerprints) == {
+    assert set(res_a.meta.prompt_fingerprints) == {
         "select",
         "extraction",
         "scoring",
         "adjudication",
         "feedback",
     }
-    assert len(trace_a.configs_ref) == 16
-    assert trace_a.configs_ref == trace_b.configs_ref
-    assert trace_a.configs_ref != trace_c.configs_ref
+    assert len(res_a.meta.configs_fingerprint) == 16
+    assert res_a.meta.configs_fingerprint == res_b.meta.configs_fingerprint
+    assert res_a.meta.configs_fingerprint != res_c.meta.configs_fingerprint
+    # 投影到离线 run_trace 也完全一致
+    trace_a = res_a.dims["D1"].to_run_trace(res_a.meta)
+    assert trace_a.configs_ref == res_a.meta.configs_fingerprint
+    assert trace_a.models == res_a.meta.models
 
 
 # ── 输入准入检查 ──────────────────────────────────────────────────────────────
@@ -1452,7 +1473,9 @@ def test_engine_rejects_package_exceeding_budget_before_any_llm_call(
         units=[Unit(id=0, type="text", markdown="字" * 60)],
     )
     with pytest.raises(InputRejectedError, match="上下文预算上限 40") as exc_budget:
-        engine.run(EvaluationRequest(package=too_long, rubric=rubric, dims=["D1"]))
+        engine.run(
+            EvaluationRequest(subject_id="big", package=too_long, rubric=rubric, dims=["D1"])
+        )
     assert exc_budget.value.code == ErrorCode.INPUT_REJECTED
     assert log.records == []
 
@@ -1461,6 +1484,8 @@ def test_engine_rejects_package_exceeding_budget_before_any_llm_call(
         units=[Unit(id=i, type="text", markdown="x") for i in range(4)],
     )
     with pytest.raises(InputRejectedError, match="超过上限 3") as exc_units:
-        engine.run(EvaluationRequest(package=too_many, rubric=rubric, dims=["D1"]))
+        engine.run(
+            EvaluationRequest(subject_id="many", package=too_many, rubric=rubric, dims=["D1"])
+        )
     assert exc_units.value.code == ErrorCode.INPUT_REJECTED
     assert log.records == []

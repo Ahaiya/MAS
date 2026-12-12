@@ -93,10 +93,10 @@ class ArtifactSink:
         task: str,
         submission: str,
     ) -> list[Path]:
-        """将整次 `EvaluationResult` 下的全部二级指标产物原子落盘。"""
+        """将整次 `EvaluationResult` 下的全部二级指标投影为离线三文件并原子落盘。"""
         return [
             self.write_dim(evaluation, task=task, submission=submission)
-            for evaluation in result.dims.values()
+            for evaluation in result.to_dim_evaluations().values()
         ]
 
 

@@ -64,18 +64,26 @@ from src.contracts.errors import (
     EngineConfigError,
     EvaluationCancelledError,
 )
+from src.contracts.evaluation import DimAudit as DimAudit
 from src.contracts.evaluation import DimEvaluation as DimEvaluation
+from src.contracts.evaluation import DimFingerprints as DimFingerprints
+from src.contracts.evaluation import DimResult as DimResult
+from src.contracts.evaluation import DimTrace as DimTrace
+from src.contracts.evaluation import EvaluationMeta as EvaluationMeta
 from src.contracts.evaluation import EvaluationRequest as EvaluationRequest
 from src.contracts.evaluation import EvaluationResult as EvaluationResult
+from src.contracts.evaluation import EvaluationStatus as EvaluationStatus
+from src.contracts.evaluation import EvaluationSummary as EvaluationSummary
+from src.contracts.evaluation import PointResult as PointResult
 from src.contracts.hooks import CancelToken as CancelToken
 from src.contracts.hooks import EvaluationHooks as EvaluationHooks
 from src.contracts.hooks import ExecutionControl
 from src.contracts.hooks import StageEvent as StageEvent
 from src.contracts.package import DataPackage
-from src.contracts.reports import FeedbackReport, RaterChainsReport
-from src.contracts.rubric import Dim, Rubric
+from src.contracts.reports import FeedbackReport
+from src.contracts.rubric import Dim, Domain, Rubric
 from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
-from src.contracts.trace import FailedPoint, RunTrace, StageTrace
+from src.contracts.trace import FailedPoint, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
     RuntimeConfig,
@@ -293,9 +301,39 @@ class Engine:
             chains_b.append(item["rater_2"])
         return chains_a, chains_b, failed_points
 
-    def _empty_evaluation(
+    def _evaluation_meta(self) -> EvaluationMeta:
+        return EvaluationMeta(
+            engine_version=self._engine_version,
+            configs_fingerprint=self._configs_ref,
+            models=dict(self._model_ids),
+            prompt_fingerprints=dict(self._prompt_fingerprints),
+        )
+
+    @staticmethod
+    def _dim_status(
+        points: dict[str, PointResult], failed_points: list[FailedPoint]
+    ) -> EvaluationStatus:
+        if not points:
+            return EvaluationStatus.FAILED
+        if failed_points or any(p.feedback_error is not None for p in points.values()):
+            return EvaluationStatus.PARTIAL
+        return EvaluationStatus.COMPLETED
+
+    @staticmethod
+    def _overall_status(dims: dict[str, DimResult]) -> EvaluationStatus:
+        if not dims:
+            return EvaluationStatus.COMPLETED
+        statuses = {d.status for d in dims.values()}
+        if statuses == {EvaluationStatus.COMPLETED}:
+            return EvaluationStatus.COMPLETED
+        if statuses == {EvaluationStatus.FAILED}:
+            return EvaluationStatus.FAILED
+        return EvaluationStatus.PARTIAL
+
+    def _empty_dim_result(
         self,
         request: EvaluationRequest,
+        domain: Domain,
         dim: Dim,
         *,
         stage_traces: list[StageTrace],
@@ -303,43 +341,43 @@ class Engine:
         guidance_text: str,
         chains_a: list[RaterChainResult] | None = None,
         chains_b: list[RaterChainResult] | None = None,
-    ) -> DimEvaluation:
+    ) -> DimResult:
         """一个二级指标下没有任何观测点产出最终决策时的产物：没有分数，但失败原因逐条在案。
 
-        `dim_score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
+        `score` 为 None 而不是 0——0 是"评了，得零分"，None 是"没评出来"，
         两者对下游和教师是完全不同的意思，不能混。"""
-        rater_chains_report = (
-            feedback.build_rater_chains_report(chains_a or [], chains_b or [], [])
-            if chains_a or chains_b
-            else RaterChainsReport(chains=[], final_decisions=[])
+        sorted_chains = sorted(
+            list(chains_a or []) + list(chains_b or []),
+            key=lambda c: (c.point_id, c.rater_id),
         )
-        return DimEvaluation(
+        return DimResult(
             dim_id=dim.id,
-            feedback_report=FeedbackReport(dim_score=None, radar=[], points={}),
-            rater_chains_report=rater_chains_report,
-            run_trace=RunTrace(
+            dim_name=dim.name,
+            domain_id=domain.id,
+            domain_name=domain.name,
+            status=EvaluationStatus.FAILED,
+            score=None,
+            points={},
+            failed_points=failed_points,
+            fingerprints=DimFingerprints(
+                rubric=rubric_fingerprint(dim, request.rubric.scale),
+                score="",
+                guidance=request.guidance.fingerprint(dim.id),
+            ),
+            audit=DimAudit(adjudicated_points=[], rater_chains=sorted_chains),
+            trace=DimTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
-                configs_ref=self._configs_ref,
-                engine_version=self._engine_version,
-                models=dict(self._model_ids),
-                prompt_fingerprints=dict(self._prompt_fingerprints),
-                dim_id=dim.id,
                 total_tokens=sum(t.tokens for t in stage_traces),
                 total_ms=sum(t.ms for t in stage_traces),
-                adjudicated_points=[],
-                stage_traces=stage_traces,
-                failed_points=failed_points,
                 guidance=guidance_text,
-                guidance_fingerprint=request.guidance.fingerprint(dim.id),
-                # 没跑出分，但「这次是拿哪一版量规跑的」照记。
-                rubric_fingerprint=rubric_fingerprint(dim, request.rubric.scale),
-                score_fingerprint="",
+                stage_traces=stage_traces,
             ),
         )
 
-    def _assemble_dim_evaluation(
+    def _assemble_dim_result(
         self,
         request: EvaluationRequest,
+        domain: Domain,
         dim: Dim,
         *,
         chains_a: list[RaterChainResult],
@@ -349,56 +387,108 @@ class Engine:
         stage_traces: list[StageTrace],
         failed_points: list[FailedPoint],
         guidance_text: str,
-    ) -> DimEvaluation:
-        rater_chains_report = feedback.build_rater_chains_report(chains_a, chains_b, decisions)
+    ) -> DimResult:
+        decision_by_point = {d.point_id: d for d in decisions}
+        points_out: dict[str, PointResult] = {}
+        for point_id in sorted(feedback_report.points):
+            pf = feedback_report.points[point_id]
+            decision = decision_by_point[point_id]
+            point_spec = dim.get_point(point_id)
+            points_out[point_id] = PointResult(
+                point_id=point_id,
+                point_name=point_spec.name if point_spec is not None else point_id,
+                weight=point_spec.weight if point_spec is not None else 1.0,
+                implicit=pf.implicit,
+                score=pf.final_score,
+                source=pf.source,
+                agreement=pf.agreement,
+                unit_ids=list(pf.unit_ids),
+                rationale=decision.rationale,
+                feedback=pf.feedback,
+                feedback_error=pf.feedback_error,
+            )
+
+        sorted_chains = sorted(
+            list(chains_a) + list(chains_b), key=lambda c: (c.point_id, c.rater_id)
+        )
         adjudicated_points = [d.point_id for d in decisions if d.source == ScoreSource.ADJUDICATED]
-        run_trace = RunTrace(
-            run_id=f"run-{uuid.uuid4().hex[:12]}",
-            configs_ref=self._configs_ref,
-            engine_version=self._engine_version,
-            models=dict(self._model_ids),
-            prompt_fingerprints=dict(self._prompt_fingerprints),
+        return DimResult(
             dim_id=dim.id,
-            total_tokens=sum(t.tokens for t in stage_traces),
-            total_ms=sum(t.ms for t in stage_traces),
-            adjudicated_points=adjudicated_points,
-            stage_traces=stage_traces,
+            dim_name=dim.name,
+            domain_id=domain.id,
+            domain_name=domain.name,
+            status=self._dim_status(points_out, failed_points),
+            score=feedback_report.dim_score,
+            points=points_out,
             failed_points=failed_points,
-            guidance=guidance_text,
-            guidance_fingerprint=request.guidance.fingerprint(dim.id),
-            rubric_fingerprint=rubric_fingerprint(dim, request.rubric.scale),
-            score_fingerprint=score_fingerprint(
-                {d.point_id: (d.final_score, d.source.value) for d in decisions}
+            fingerprints=DimFingerprints(
+                rubric=rubric_fingerprint(dim, request.rubric.scale),
+                score=score_fingerprint(
+                    {d.point_id: (d.final_score, d.source.value) for d in decisions}
+                ),
+                guidance=request.guidance.fingerprint(dim.id),
+            ),
+            audit=DimAudit(
+                adjudicated_points=adjudicated_points,
+                rater_chains=sorted_chains,
+            ),
+            trace=DimTrace(
+                run_id=f"run-{uuid.uuid4().hex[:12]}",
+                total_tokens=sum(t.tokens for t in stage_traces),
+                total_ms=sum(t.ms for t in stage_traces),
+                guidance=guidance_text,
+                stage_traces=stage_traces,
             ),
         )
-        return DimEvaluation(
-            dim_id=dim.id,
-            feedback_report=feedback_report,
-            rater_chains_report=rater_chains_report,
-            run_trace=run_trace,
+
+    def _assemble_evaluation_result(
+        self, request: EvaluationRequest, dims: dict[str, DimResult]
+    ) -> EvaluationResult:
+        completed = sum(1 for d in dims.values() if d.status == EvaluationStatus.COMPLETED)
+        partial = sum(1 for d in dims.values() if d.status == EvaluationStatus.PARTIAL)
+        failed = sum(1 for d in dims.values() if d.status == EvaluationStatus.FAILED)
+        return EvaluationResult(
+            request_id=request.request_id,
+            subject_id=request.subject_id,
+            package_id=request.package.package_id,
+            rubric_id=request.rubric.id,
+            status=self._overall_status(dims),
+            scale=request.rubric.scale,
+            dims=dims,
+            summary=EvaluationSummary(
+                total_dims=len(dims),
+                completed_dims=completed,
+                partial_dims=partial,
+                failed_dims=failed,
+                total_tokens=sum(d.trace.total_tokens for d in dims.values()),
+                total_ms=sum(d.trace.total_ms for d in dims.values()),
+            ),
+            meta=self._evaluation_meta(),
         )
 
-    def _resolve_dims(self, request: EvaluationRequest) -> list[Dim]:
+    def _resolve_dims(self, request: EvaluationRequest) -> list[tuple[Domain, Dim]]:
         target_ids = list(request.dims) if request.dims is not None else request.rubric.dim_ids()
-        dims: list[Dim] = []
+        resolved: list[tuple[Domain, Dim]] = []
         for dim_id in target_ids:
             dim = request.rubric.get_dim(dim_id)
-            if dim is None:
+            domain = request.rubric.get_domain_for_dim(dim_id)
+            if dim is None or domain is None:
                 raise ConfigCompileError(
                     f"二级指标 '{dim_id}' 不在量规 '{request.rubric.id}' 里，"
                     f"可选：{request.rubric.dim_ids()}"
                 )
-            dims.append(dim)
-        return dims
+            resolved.append((domain, dim))
+        return resolved
 
     def _evaluate_dim(
         self,
         request: EvaluationRequest,
+        domain: Domain,
         dim: Dim,
         *,
         hooks: EvaluationHooks | None = None,
         control: ExecutionControl | None = None,
-    ) -> DimEvaluation:
+    ) -> DimResult:
         if control is not None:
             control.check()
         if hooks is not None and hooks.on_dim_start is not None:
@@ -416,16 +506,17 @@ class Engine:
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
         if not chains_a:
-            evaluation = self._empty_evaluation(
+            dim_result = self._empty_dim_result(
                 request,
+                domain,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
             )
             if hooks is not None and hooks.on_dim_end is not None:
-                hooks.on_dim_end(evaluation)
-            return evaluation
+                hooks.on_dim_end(dim_result)
+            return dim_result
 
         if control is not None:
             control.check()
@@ -443,8 +534,9 @@ class Engine:
         )
         all_failed = sorted(failed_points + outcome.failed_points, key=lambda f: f.point_id)
         if not outcome.decisions:
-            evaluation = self._empty_evaluation(
+            dim_result = self._empty_dim_result(
                 request,
+                domain,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=all_failed,
@@ -453,8 +545,8 @@ class Engine:
                 chains_b=chains_b,
             )
             if hooks is not None and hooks.on_dim_end is not None:
-                hooks.on_dim_end(evaluation)
-            return evaluation
+                hooks.on_dim_end(dim_result)
+            return dim_result
 
         if control is not None:
             control.check()
@@ -466,8 +558,9 @@ class Engine:
             self._templates["feedback"],
             config=run_config,
         )
-        evaluation = self._assemble_dim_evaluation(
+        dim_result = self._assemble_dim_result(
             request,
+            domain,
             dim,
             chains_a=chains_a,
             chains_b=chains_b,
@@ -478,17 +571,18 @@ class Engine:
             guidance_text=guidance_text,
         )
         if hooks is not None and hooks.on_dim_end is not None:
-            hooks.on_dim_end(evaluation)
-        return evaluation
+            hooks.on_dim_end(dim_result)
+        return dim_result
 
     async def _aevaluate_dim(
         self,
         request: EvaluationRequest,
+        domain: Domain,
         dim: Dim,
         *,
         hooks: EvaluationHooks | None = None,
         control: ExecutionControl | None = None,
-    ) -> DimEvaluation:
+    ) -> DimResult:
         if control is not None:
             control.check()
         if hooks is not None and hooks.on_dim_start is not None:
@@ -506,16 +600,17 @@ class Engine:
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
         if not chains_a:
-            evaluation = self._empty_evaluation(
+            dim_result = self._empty_dim_result(
                 request,
+                domain,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
             )
             if hooks is not None and hooks.on_dim_end is not None:
-                hooks.on_dim_end(evaluation)
-            return evaluation
+                hooks.on_dim_end(dim_result)
+            return dim_result
 
         if control is not None:
             control.check()
@@ -533,8 +628,9 @@ class Engine:
         )
         all_failed = sorted(failed_points + outcome.failed_points, key=lambda f: f.point_id)
         if not outcome.decisions:
-            evaluation = self._empty_evaluation(
+            dim_result = self._empty_dim_result(
                 request,
+                domain,
                 dim,
                 stage_traces=collector.stage_traces(),
                 failed_points=all_failed,
@@ -543,8 +639,8 @@ class Engine:
                 chains_b=chains_b,
             )
             if hooks is not None and hooks.on_dim_end is not None:
-                hooks.on_dim_end(evaluation)
-            return evaluation
+                hooks.on_dim_end(dim_result)
+            return dim_result
 
         if control is not None:
             control.check()
@@ -556,8 +652,9 @@ class Engine:
             self._templates["feedback"],
             config=run_config,
         )
-        evaluation = self._assemble_dim_evaluation(
+        dim_result = self._assemble_dim_result(
             request,
+            domain,
             dim,
             chains_a=chains_a,
             chains_b=chains_b,
@@ -568,10 +665,10 @@ class Engine:
             guidance_text=guidance_text,
         )
         if hooks is not None and hooks.on_dim_end is not None:
-            hooks.on_dim_end(evaluation)
-        return evaluation
+            hooks.on_dim_end(dim_result)
+        return dim_result
 
-    def _admit_request(self, request: EvaluationRequest) -> list[Dim]:
+    def _admit_request(self, request: EvaluationRequest) -> list[tuple[Domain, Dim]]:
         validate_package_admission(
             request.package,
             max_units=self._runtime.max_units,
@@ -590,28 +687,25 @@ class Engine:
         """同步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
 
         Args:
-            request: 包含数据包、量规、可选指引与目标二级指标的请求对象。
+            request: 包含三层标识、数据包、量规、可选指引与目标二级指标的请求对象。
             hooks: 可选进度钩子，接收二级指标与各阶段模型调用事件。
             cancel_token: 可选取消令牌，触发后在下次模型调用前中止并抛 `EvaluationCancelledError`。
             timeout_seconds: 可选整体截止时间（秒），超时抛 `DeadlineExceededError`。
 
         Returns:
-            `EvaluationResult`，内含每个目标二级指标的 `DimEvaluation`。
+            `EvaluationResult`，内含顶层状态、量表、每个二级指标的 `DimResult`、汇总与元数据。
         """
         control = ExecutionControl.from_options(
             cancel_token=cancel_token, timeout_seconds=timeout_seconds
         )
         if control is not None:
             control.check()
-        dims = self._admit_request(request)
+        targets = self._admit_request(request)
         results = {
-            dim.id: self._evaluate_dim(request, dim, hooks=hooks, control=control) for dim in dims
+            dim.id: self._evaluate_dim(request, domain, dim, hooks=hooks, control=control)
+            for domain, dim in targets
         }
-        return EvaluationResult(
-            package_id=request.package.package_id,
-            rubric_id=request.rubric.id,
-            dims=results,
-        )
+        return self._assemble_evaluation_result(request, results)
 
     async def arun(
         self,
@@ -627,15 +721,13 @@ class Engine:
         )
         if control is not None:
             control.check()
-        dims = self._admit_request(request)
-        results: dict[str, DimEvaluation] = {}
-        for dim in dims:
-            results[dim.id] = await self._aevaluate_dim(request, dim, hooks=hooks, control=control)
-        return EvaluationResult(
-            package_id=request.package.package_id,
-            rubric_id=request.rubric.id,
-            dims=results,
-        )
+        targets = self._admit_request(request)
+        results: dict[str, DimResult] = {}
+        for domain, dim in targets:
+            results[dim.id] = await self._aevaluate_dim(
+                request, domain, dim, hooks=hooks, control=control
+            )
+        return self._assemble_evaluation_result(request, results)
 
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         """兼容入口：用构造时绑定的默认任务执行评价并落盘到 `output_dir`。
@@ -645,7 +737,7 @@ class Engine:
             dim: 指定单个二级指标（原文 id，区分大小写）；缺省评当前任务下全部二级指标。
 
         Returns:
-            {dim_id: DimEvaluation}，每个被评价的二级指标一条。
+            {dim_id: DimEvaluation}，离线三文件视图。
         """
         if self._default_task is None:
             raise EngineConfigError(
@@ -653,17 +745,17 @@ class Engine:
                 "请用 engine.run(EvaluationRequest(...)) 显式传入量规与数据包。"
             )
         binding = self._default_task
+        # package_id 是 "{task}/{submission}"，默认用后半段作为 subject_id 与落盘目录名。
+        submission = package.package_id.split("/")[-1]
         request = EvaluationRequest(
+            subject_id=submission,
             package=package,
             rubric=binding.rubric,
             guidance=binding.guidance,
             dims=[dim] if dim is not None else None,
         )
         result = self.run(request)
-
-        # package_id 是 "{task}/{submission}"，产物目录只用后半段。
-        submission = package.package_id.split("/")[-1]
         ArtifactSink(binding.output_dir).write_result(
             result, task=binding.task_id, submission=submission
         )
-        return result.dims
+        return result.to_dim_evaluations()

@@ -272,3 +272,10 @@ class Rubric(BaseModel):
     def get_domain(self, domain_id: str) -> Domain | None:
         """按原文 `domain_id` 查找一级指标，不存在返回 None。"""
         return next((domain for domain in self.domains if domain.id == domain_id), None)
+
+    def get_domain_for_dim(self, dim_id: str) -> Domain | None:
+        """查找给定 `dim_id` 所属的一级指标，不存在返回 None。"""
+        for domain in self.domains:
+            if any(dim.id == dim_id for dim in domain.dims):
+                return domain
+        return None

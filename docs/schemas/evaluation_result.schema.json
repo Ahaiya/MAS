@@ -1,0 +1,573 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "mas://schemas/v3/evaluation_result.schema.json",
+  "x-schema-version": 3,
+  "$defs": {
+    "Agreement": {
+      "description": "双评委一致性细分类（见 ADR-0003）。\n\nIDENTICAL        – 两位评委给出完全相同的分数。\nWITHIN_THRESHOLD – 两位评委分数不同，但未触发仲裁阈值，按规则取评委一分数。\nDISAGREED        – 两位评委分歧触发仲裁，由 Rater3 复议定分。",
+      "enum": [
+        "identical",
+        "within_threshold",
+        "disagreed"
+      ],
+      "title": "Agreement",
+      "type": "string"
+    },
+    "DimAudit": {
+      "description": "教师复核与审计视图：触发仲裁的观测点与双评委完整评价链。",
+      "properties": {
+        "adjudicated_points": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Adjudicated Points",
+          "type": "array"
+        },
+        "rater_chains": {
+          "items": {
+            "$ref": "#/$defs/RaterChainResult"
+          },
+          "title": "Rater Chains",
+          "type": "array"
+        }
+      },
+      "title": "DimAudit",
+      "type": "object"
+    },
+    "DimFingerprints": {
+      "description": "单个二级指标的三类缓存/失效判据指纹（见 ADR-0005）。",
+      "properties": {
+        "rubric": {
+          "title": "Rubric",
+          "type": "string"
+        },
+        "score": {
+          "title": "Score",
+          "type": "string"
+        },
+        "guidance": {
+          "title": "Guidance",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rubric",
+        "score",
+        "guidance"
+      ],
+      "title": "DimFingerprints",
+      "type": "object"
+    },
+    "DimResult": {
+      "description": "API 出参里单个二级指标的完整结果。",
+      "properties": {
+        "dim_id": {
+          "title": "Dim Id",
+          "type": "string"
+        },
+        "dim_name": {
+          "title": "Dim Name",
+          "type": "string"
+        },
+        "domain_id": {
+          "title": "Domain Id",
+          "type": "string"
+        },
+        "domain_name": {
+          "title": "Domain Name",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/EvaluationStatus"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Score"
+        },
+        "points": {
+          "additionalProperties": {
+            "$ref": "#/$defs/PointResult"
+          },
+          "title": "Points",
+          "type": "object"
+        },
+        "failed_points": {
+          "items": {
+            "$ref": "#/$defs/FailedPoint"
+          },
+          "title": "Failed Points",
+          "type": "array"
+        },
+        "fingerprints": {
+          "$ref": "#/$defs/DimFingerprints"
+        },
+        "audit": {
+          "$ref": "#/$defs/DimAudit"
+        },
+        "trace": {
+          "$ref": "#/$defs/DimTrace"
+        }
+      },
+      "required": [
+        "dim_id",
+        "dim_name",
+        "domain_id",
+        "domain_name",
+        "status",
+        "score",
+        "points",
+        "fingerprints",
+        "audit",
+        "trace"
+      ],
+      "title": "DimResult",
+      "type": "object"
+    },
+    "DimTrace": {
+      "description": "单个二级指标的运行标识、成本与阶段耗时明细。",
+      "properties": {
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "total_tokens": {
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        },
+        "total_ms": {
+          "minimum": 0,
+          "title": "Total Ms",
+          "type": "number"
+        },
+        "guidance": {
+          "default": "",
+          "title": "Guidance",
+          "type": "string"
+        },
+        "stage_traces": {
+          "items": {
+            "$ref": "#/$defs/StageTrace"
+          },
+          "title": "Stage Traces",
+          "type": "array"
+        }
+      },
+      "required": [
+        "run_id",
+        "total_tokens",
+        "total_ms"
+      ],
+      "title": "DimTrace",
+      "type": "object"
+    },
+    "EvaluationMeta": {
+      "description": "全请求共享的可追溯元数据。",
+      "properties": {
+        "engine_version": {
+          "title": "Engine Version",
+          "type": "string"
+        },
+        "configs_fingerprint": {
+          "title": "Configs Fingerprint",
+          "type": "string"
+        },
+        "models": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Models",
+          "type": "object"
+        },
+        "prompt_fingerprints": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Prompt Fingerprints",
+          "type": "object"
+        }
+      },
+      "required": [
+        "engine_version",
+        "configs_fingerprint"
+      ],
+      "title": "EvaluationMeta",
+      "type": "object"
+    },
+    "EvaluationStatus": {
+      "description": "请求级或二级指标级的评价完成状态。",
+      "enum": [
+        "completed",
+        "partial",
+        "failed"
+      ],
+      "title": "EvaluationStatus",
+      "type": "string"
+    },
+    "EvaluationSummary": {
+      "description": "一次评价请求的汇总统计。",
+      "properties": {
+        "total_dims": {
+          "minimum": 0,
+          "title": "Total Dims",
+          "type": "integer"
+        },
+        "completed_dims": {
+          "minimum": 0,
+          "title": "Completed Dims",
+          "type": "integer"
+        },
+        "partial_dims": {
+          "minimum": 0,
+          "title": "Partial Dims",
+          "type": "integer"
+        },
+        "failed_dims": {
+          "minimum": 0,
+          "title": "Failed Dims",
+          "type": "integer"
+        },
+        "total_tokens": {
+          "minimum": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        },
+        "total_ms": {
+          "minimum": 0,
+          "title": "Total Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "total_dims",
+        "completed_dims",
+        "partial_dims",
+        "failed_dims",
+        "total_tokens",
+        "total_ms"
+      ],
+      "title": "EvaluationSummary",
+      "type": "object"
+    },
+    "FailedPoint": {
+      "description": "评价失败被隔离的一个观测点。",
+      "properties": {
+        "point_id": {
+          "title": "Point Id",
+          "type": "string"
+        },
+        "error": {
+          "title": "Error",
+          "type": "string"
+        }
+      },
+      "required": [
+        "point_id",
+        "error"
+      ],
+      "title": "FailedPoint",
+      "type": "object"
+    },
+    "PointResult": {
+      "description": "API 出参里单个观测点的完整评价结果。",
+      "properties": {
+        "point_id": {
+          "title": "Point Id",
+          "type": "string"
+        },
+        "point_name": {
+          "title": "Point Name",
+          "type": "string"
+        },
+        "weight": {
+          "title": "Weight",
+          "type": "number"
+        },
+        "implicit": {
+          "default": false,
+          "title": "Implicit",
+          "type": "boolean"
+        },
+        "score": {
+          "title": "Score",
+          "type": "integer"
+        },
+        "source": {
+          "$ref": "#/$defs/ScoreSource"
+        },
+        "agreement": {
+          "$ref": "#/$defs/Agreement"
+        },
+        "unit_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Unit Ids",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "feedback": {
+          "title": "Feedback",
+          "type": "string"
+        },
+        "feedback_error": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Feedback Error"
+        }
+      },
+      "required": [
+        "point_id",
+        "point_name",
+        "weight",
+        "score",
+        "source",
+        "agreement",
+        "unit_ids",
+        "rationale",
+        "feedback"
+      ],
+      "title": "PointResult",
+      "type": "object"
+    },
+    "PointScore": {
+      "description": "单次评分（Rater 的 score 阶段，或 Rater3 仲裁）对一个观测点的评分结果。\n\n分值就是量规尺度上的整数，尺度定义留在量规配置里，不随每个分数复制一份。",
+      "properties": {
+        "score": {
+          "title": "Score",
+          "type": "integer"
+        },
+        "supporting_unit_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Supporting Unit Ids",
+          "type": "array"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "score",
+        "supporting_unit_ids",
+        "rationale",
+        "confidence"
+      ],
+      "title": "PointScore",
+      "type": "object"
+    },
+    "RaterChainResult": {
+      "description": "单个 Rater 对一个观测点的完整链：选段 → 取证 → 评分。\n\n序列化时把 `PointScore` 摊平进这条链（产物里不多一层嵌套），读回时再收拢。",
+      "properties": {
+        "rater_id": {
+          "title": "Rater Id",
+          "type": "string"
+        },
+        "point_id": {
+          "title": "Point Id",
+          "type": "string"
+        },
+        "selected_unit_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Selected Unit Ids",
+          "type": "array"
+        },
+        "evidence_unit_ids": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Evidence Unit Ids",
+          "type": "array"
+        },
+        "score": {
+          "$ref": "#/$defs/PointScore"
+        }
+      },
+      "required": [
+        "rater_id",
+        "point_id",
+        "selected_unit_ids",
+        "evidence_unit_ids",
+        "score"
+      ],
+      "title": "RaterChainResult",
+      "type": "object"
+    },
+    "Scale": {
+      "additionalProperties": false,
+      "description": "整份量规共用的量表。",
+      "properties": {
+        "min": {
+          "title": "Min",
+          "type": "integer"
+        },
+        "max": {
+          "title": "Max",
+          "type": "integer"
+        },
+        "levels": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Levels",
+          "type": "object"
+        }
+      },
+      "required": [
+        "min",
+        "max",
+        "levels"
+      ],
+      "title": "Scale",
+      "type": "object"
+    },
+    "ScoreSource": {
+      "description": "FinalDecision.final_score 的来源。\n\nCONSENSUS   – 双链结果一致，直接取一致值。\nADJUDICATED – 双链分歧，经 Rater3 仲裁产出。",
+      "enum": [
+        "consensus",
+        "adjudicated"
+      ],
+      "title": "ScoreSource",
+      "type": "string"
+    },
+    "StageTrace": {
+      "description": "单个流水线阶段的成本/性能记录。",
+      "properties": {
+        "stage": {
+          "title": "Stage",
+          "type": "string"
+        },
+        "rater": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Rater"
+        },
+        "point_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Point Id"
+        },
+        "llm_calls": {
+          "minimum": 0,
+          "title": "Llm Calls",
+          "type": "integer"
+        },
+        "tokens": {
+          "minimum": 0,
+          "title": "Tokens",
+          "type": "integer"
+        },
+        "ms": {
+          "minimum": 0,
+          "title": "Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stage",
+        "rater",
+        "point_id",
+        "llm_calls",
+        "tokens",
+        "ms"
+      ],
+      "title": "StageTrace",
+      "type": "object"
+    }
+  },
+  "description": "一次评价请求的完整 API 输出。",
+  "properties": {
+    "schema_version": {
+      "default": 3,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "request_id": {
+      "title": "Request Id",
+      "type": "string"
+    },
+    "subject_id": {
+      "title": "Subject Id",
+      "type": "string"
+    },
+    "package_id": {
+      "title": "Package Id",
+      "type": "string"
+    },
+    "rubric_id": {
+      "title": "Rubric Id",
+      "type": "string"
+    },
+    "status": {
+      "$ref": "#/$defs/EvaluationStatus"
+    },
+    "scale": {
+      "$ref": "#/$defs/Scale"
+    },
+    "dims": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DimResult"
+      },
+      "title": "Dims",
+      "type": "object"
+    },
+    "summary": {
+      "$ref": "#/$defs/EvaluationSummary"
+    },
+    "meta": {
+      "$ref": "#/$defs/EvaluationMeta"
+    }
+  },
+  "required": [
+    "request_id",
+    "subject_id",
+    "package_id",
+    "rubric_id",
+    "status",
+    "scale",
+    "dims",
+    "summary",
+    "meta"
+  ],
+  "title": "EvaluationResult",
+  "type": "object"
+}

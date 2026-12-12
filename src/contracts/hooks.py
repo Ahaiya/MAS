@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from src.contracts.errors import DeadlineExceededError, EvaluationCancelledError
-from src.contracts.evaluation import DimEvaluation
+from src.contracts.evaluation import DimResult
 
 
 @dataclass(frozen=True)
@@ -35,7 +35,7 @@ class EvaluationHooks:
     """评价进度回调集合，所有回调均可选。"""
 
     on_dim_start: Callable[[str], None] | None = None
-    on_dim_end: Callable[[DimEvaluation], None] | None = None
+    on_dim_end: Callable[[DimResult], None] | None = None
     on_stage_start: Callable[[StageEvent], None] | None = None
     on_stage_end: Callable[[StageEvent], None] | None = None
     on_stage_error: Callable[[StageEvent], None] | None = None
