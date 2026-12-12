@@ -36,7 +36,11 @@ classifiers = [
 
 dependencies = [
     "jinja2>=3.1.6",
-    "openai>=2.49.0",
+    "langchain-core>=1.9.4",
+    "langchain-deepseek>=1.2.1",
+    "langchain-openai>=1.8.9",
+    "pydantic>=2.13.4",
+    "pydantic-settings>=2.16.4",
     # 运行时依赖而非 dev：CLI 靠它读 .env 里的密钥值（模型选择在 yaml，密钥只在 .env）。
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.3",
