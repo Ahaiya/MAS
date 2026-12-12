@@ -59,7 +59,7 @@ flowchart LR
 
 | 项 | 内容 | 替换掉的代码 |
 |---|---|---|
-| 1.1 | 依赖：加回 pydantic，新增 `langchain-core`、`langchain-deepseek`，以及 0.5 选定的 Qwen 接入包 | — |
+| 1.1 | 依赖：加回 pydantic，新增 `langchain-core`、`langchain-deepseek`、`langchain-openai`（0.5 选定：Qwen 用 `ChatOpenAI` 走 DashScope 兼容模式） | — |
 | 1.2 | **模型工厂**：用 pydantic 的 `ModelConfig` 读 `model_config.yaml`，密钥用 `pydantic-settings` 读；为每个角色建一个 ChatModel，重试和超时用模型自带的参数 | `providers/base.py`、`openai_compatible.py`、`factory.py`、`guards.py` |
 | 1.3 | **结构化输出**：每个阶段定义一个 pydantic 输出模型，用 `.with_structured_output` 取结果；越界编号的校验仍放在领域代码里 | `structured_output.py`、`llm_json.py`、三份手写的 JSON schema |
 | 1.4 | **提示词**：从现有的 YAML 构建 `ChatPromptTemplate`（`template_format="jinja2"`） | `prompt_loader.py` |
@@ -68,6 +68,7 @@ flowchart LR
 
 - **风险**：fake chat model 对 `with_structured_output` 的支持有限，可能需要一层很薄的适配，让它返回 tool call。1.6 开始前先验证这一点。
 - **行为变化要单独提交**：现在模型漏给分数时，代码默认按最低分算；改完后会直接报错，该观测点记为失败（符合 ADR-0001）。
+- **快照接缝**：快照和基准只依赖 `tests/support/fake_llm.py` 的 `Responder` 接口，1.6 时只改写其中的 `ScriptedProvider` 适配层。快照里的失败都是「调用成功、校验失败」，所以 1.5 开始记录失败调用不会动快照。
 
 ## 阶段 2：内核重整 🅱【内部】
 
@@ -124,17 +125,17 @@ flowchart LR
 | 问题 | 在哪一步遇到 | 目前的倾向 |
 |---|---|---|
 | `context_budget_tokens` 当准入检查用，还是实现成截断 | 5.4 | 当准入检查：超了就拒绝，不改变模型看到的内容 |
-| rater_2 什么时候从 GLM 换成 Qwen | 0.5 之后 | 实测通过后，单独做一次配置提交，提交说明里写明它会改变评分结果 |
+| rater_2 什么时候从 GLM 换成 Qwen | 0.5 之后 | `qwen-plus` 已实测通过（见 ADR-0007）；等用户确认后单独做一次配置提交，提交说明里写明它会改变评分结果 |
 
 ## 进度
 
 | 项 | 状态 | 提交 |
 |---|---|---|
-| 0.1 产物与 prompt 快照 | ☐ | |
-| 0.2 钉死指纹 | ☐ | |
-| 0.3 性能基准 | ☐ | |
-| 0.4 工具链 | ☐ | |
-| 0.5 真实接口实测 | ☐ | |
+| 0.1 产物与 prompt 快照 | ☑ | `9057fd2` |
+| 0.2 钉死指纹 | ☑ | `c7bed57` |
+| 0.3 性能基准 | ☑ | `d115cd1` |
+| 0.4 工具链 | ☑ | `5267ef7` `274f0f8` `6f60677` `68ccc8f` |
+| 0.5 真实接口实测 | ☑ | `c3b1753`（rater_2 接入地址 `354b375`） |
 | 1.1–1.6 模型接入换成 LangChain | ☐ | |
 | 2.1–2.4 内核重整 | ☐ | |
 | 3.1–3.5 量规结构迁移 | ☐ | |
