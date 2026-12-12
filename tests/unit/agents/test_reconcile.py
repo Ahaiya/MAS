@@ -6,7 +6,7 @@ from src.contracts.configuration import AdjudicationPolicy
 from src.contracts.errors import AdjudicationError, EvaluationError
 from src.contracts.package import DataPackage, Unit
 from src.contracts.rubric import Dim, Point, Scale
-from src.contracts.scoring import PointScore, RaterChainResult, ScoreSource
+from src.contracts.scoring import Agreement, PointScore, RaterChainResult, ScoreSource
 from src.providers.prompt_loader import load_prompt
 from tests.support.fake_llm import fake_model
 
@@ -114,7 +114,10 @@ def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministical
     by_point = {d.point_id: d for d in decisions}
 
     assert by_point["A4-1"].source == ScoreSource.CONSENSUS
+    assert by_point["A4-1"].agreement == Agreement.WITHIN_THRESHOLD
     assert by_point["A4-1"].final_score == 3
+    assert by_point["A4-2"].agreement == Agreement.IDENTICAL
+    assert by_point["A4-3"].agreement == Agreement.IDENTICAL
 
 
 def test_score_distance_over_one_triggers_adjudication() -> None:
@@ -148,9 +151,12 @@ def test_score_distance_over_one_triggers_adjudication() -> None:
     by_point = {d.point_id: d for d in decisions}
 
     assert by_point["A4-1"].source == ScoreSource.ADJUDICATED
+    assert by_point["A4-1"].agreement == Agreement.DISAGREED
     assert by_point["A4-1"].final_score == 3
     assert by_point["A4-2"].source == ScoreSource.CONSENSUS
+    assert by_point["A4-2"].agreement == Agreement.IDENTICAL
     assert by_point["A4-3"].source == ScoreSource.CONSENSUS
+    assert by_point["A4-3"].agreement == Agreement.IDENTICAL
     assert len(rater_3_provider.calls) == 1
 
 

@@ -27,7 +27,13 @@ from src.contracts.errors import (
 )
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Dim, Scale
-from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
+from src.contracts.scoring import (
+    Agreement,
+    FinalDecision,
+    PointScore,
+    RaterChainResult,
+    ScoreSource,
+)
 from src.contracts.trace import FailedPoint
 from src.policies.adjudication import needs_adjudication
 
@@ -89,12 +95,19 @@ def _partition_points(
 
         if point_id not in triggered:
             # "一致" = 未触发仲裁规则，不要求两分完全相等（分差<=1 且非同向漂移组
-            # 也算一致）。不相等时确定性地取 chains_a 的值——不平均、不取高分。
+            # 也算一致）。不相等时确定性地取 chains_a 的值——不平均、不取高分；
+            # 通过 agreement 区分完全相等与阈值内一致（ADR-0003）。
+            agreement = (
+                Agreement.IDENTICAL
+                if chain_a.score.score == chain_b.score.score
+                else Agreement.WITHIN_THRESHOLD
+            )
             consensus.append(
                 FinalDecision(
                     point_id=point_id,
                     final_score=chain_a.score.score,
                     source=ScoreSource.CONSENSUS,
+                    agreement=agreement,
                     implicit=point.implicit,
                     unit_ids=list(chain_a.score.supporting_unit_ids),
                     rationale=chain_a.score.rationale,
@@ -148,6 +161,7 @@ def _merge_isolated(
                 point_id=item.point.id,
                 final_score=adjudicated_score.score,
                 source=ScoreSource.ADJUDICATED,
+                agreement=Agreement.DISAGREED,
                 implicit=item.point.implicit,
                 unit_ids=list(adjudicated_score.supporting_unit_ids),
                 rationale=adjudicated_score.rationale,

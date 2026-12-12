@@ -34,6 +34,18 @@ class ScoreSource(StrEnum):
     ADJUDICATED = "adjudicated"
 
 
+class Agreement(StrEnum):
+    """双评委一致性细分类（见 ADR-0003）。
+
+    IDENTICAL        – 两位评委给出完全相同的分数。
+    WITHIN_THRESHOLD – 两位评委分数不同，但未触发仲裁阈值，按规则取评委一分数。
+    DISAGREED        – 两位评委分歧触发仲裁，由 Rater3 复议定分。"""
+
+    IDENTICAL = "identical"
+    WITHIN_THRESHOLD = "within_threshold"
+    DISAGREED = "disagreed"
+
+
 class PointScore(BaseModel):
     """单次评分（Rater 的 score 阶段，或 Rater3 仲裁）对一个观测点的评分结果。
 
@@ -84,6 +96,19 @@ class FinalDecision(BaseModel):
     point_id: str
     final_score: int
     source: ScoreSource
+    agreement: Agreement = Agreement.IDENTICAL
     implicit: bool = False
     unit_ids: list[int]
     rationale: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_agreement_from_source(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "agreement" not in data:
+            source = data.get("source")
+            is_adj = source in (ScoreSource.ADJUDICATED, ScoreSource.ADJUDICATED.value)
+            return {
+                **data,
+                "agreement": Agreement.DISAGREED if is_adj else Agreement.IDENTICAL,
+            }
+        return data

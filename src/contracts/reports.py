@@ -8,9 +8,11 @@ run_trace.json 的结构是 `trace.RunTrace`。证据一律存 unit_ids，不存
 
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Any
 
-from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
+from pydantic import BaseModel, ConfigDict, model_validator
+
+from src.contracts.scoring import Agreement, FinalDecision, RaterChainResult, ScoreSource
 
 ARTIFACT_SCHEMA_VERSION = 2
 
@@ -34,10 +36,23 @@ class PointFeedback(BaseModel):
 
     final_score: int
     source: ScoreSource
+    agreement: Agreement = Agreement.IDENTICAL
     implicit: bool = False
     unit_ids: list[int]
     feedback: str
     feedback_error: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_agreement_from_source(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "agreement" not in data:
+            source = data.get("source")
+            is_adj = source in (ScoreSource.ADJUDICATED, ScoreSource.ADJUDICATED.value)
+            return {
+                **data,
+                "agreement": Agreement.DISAGREED if is_adj else Agreement.IDENTICAL,
+            }
+        return data
 
 
 class FeedbackReport(BaseModel):

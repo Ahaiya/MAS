@@ -23,6 +23,7 @@
     "D1-1": {
       "final_score": 3,
       "source": "consensus",
+      "agreement": "identical",
       "implicit": false,
       "unit_ids": [
         2
@@ -33,6 +34,7 @@
     "D1-2": {
       "final_score": 3,
       "source": "adjudicated",
+      "agreement": "disagreed",
       "implicit": false,
       "unit_ids": [
         3
@@ -43,6 +45,7 @@
     "D1-3": {
       "final_score": 2,
       "source": "adjudicated",
+      "agreement": "disagreed",
       "implicit": false,
       "unit_ids": [
         2,
@@ -54,6 +57,7 @@
     "D1-4": {
       "final_score": 4,
       "source": "adjudicated",
+      "agreement": "disagreed",
       "implicit": false,
       "unit_ids": [
         4,

@@ -136,6 +136,7 @@ def _assemble_feedback_report(
             points_out[decision.point_id] = PointFeedback(
                 final_score=decision.final_score,
                 source=decision.source,
+                agreement=decision.agreement,
                 implicit=point.implicit,
                 unit_ids=list(decision.unit_ids),
                 feedback="",
@@ -145,6 +146,7 @@ def _assemble_feedback_report(
         points_out[decision.point_id] = PointFeedback(
             final_score=decision.final_score,
             source=decision.source,
+            agreement=decision.agreement,
             implicit=point.implicit,
             unit_ids=list(decision.unit_ids),
             feedback=str(outcome),
