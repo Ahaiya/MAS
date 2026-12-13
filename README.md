@@ -64,6 +64,7 @@ artifacts/{task}/{submission}/{dim_id}/
 
 作为进程级库接入服务时，使用 `Engine.from_configs("configs")` 构造常驻实例，通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
 
-出入参的正式 JSON Schema（`schema_version: 3`）位于：
-- 入参：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
-- 出参：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
+出入参的正式契约说明与 JSON Schema（`schema_version: 3`）位于：
+- 对接与数据打包规范：[docs/api-integration.md](docs/api-integration.md)
+- 入参 Schema：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
+- 出参 Schema：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
