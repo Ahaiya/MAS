@@ -299,6 +299,21 @@ class Engine:
             chains_b.append(item["rater_2"])
         return chains_a, chains_b, failed_points
 
+    @property
+    def meta(self) -> EvaluationMeta:
+        """返回当前进程的引擎元信息副本。"""
+        return self._evaluation_meta()
+
+    @property
+    def default_rubric_id(self) -> str | None:
+        """返回默认量规标识，未绑定时为空。"""
+        return self._default_rubric.id if self._default_rubric else None
+
+    @property
+    def default_dim_count(self) -> int:
+        """返回默认量规的二级指标数量，供未指定 dims 的请求显示总进度。"""
+        return len(self._default_rubric.dim_ids()) if self._default_rubric else 0
+
     def _evaluation_meta(self) -> EvaluationMeta:
         return EvaluationMeta(
             engine_version=self._engine_version,
@@ -690,6 +705,10 @@ class Engine:
         )
         rubric = self._resolve_rubric(request)
         return rubric, self._resolve_dims(request, rubric)
+
+    def validate_request(self, request: EvaluationRequest) -> None:
+        """按实际评价的准入条件校验请求，不触发模型调用。"""
+        self._admit_request(request)
 
     def run(
         self,

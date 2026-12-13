@@ -35,6 +35,7 @@ classifiers = [
 ]
 
 dependencies = [
+    "fastapi>=0.168.0",
     "jinja2>=3.1.6",
     "langchain-core>=1.9.4",
     "langchain-deepseek>=1.2.1",
@@ -45,6 +46,7 @@ dependencies = [
     "python-dotenv>=1.2.2",
     "pyyaml>=6.0.3",
     "typer>=0.27.0",
+    "uvicorn[standard]>=0.56.0",
 ]
 
 # 不装 console_scripts：CLI 是 `python scripts/cli.py`，文件头自注入 sys.path。
@@ -92,10 +94,10 @@ warn_unreachable = true
 root_packages = ["src", "scripts"]
 
 [[tool.importlinter.contracts]]
-name = "分层：contracts ← policies ← agents ← engine ← cli"
+name = "分层：contracts ← policies ← agents ← engine ← cli / api"
 type = "layers"
 layers = [
-    "scripts.cli",
+    "scripts.cli | src.api",
     "src.engine",
     "src.engine_config | src.artifacts",
     "src.agents | src.config",
@@ -116,6 +118,7 @@ forbidden_modules = [
     "src.engine",
     "src.engine_config",
     "src.artifacts",
+    "src.api",
 ]
 
 [tool.pytest.ini_options]
@@ -157,6 +160,7 @@ exclude_lines = [
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "import-linter>=2.17",
     "mypy>=2.3.0",
     "pytest>=9.1.1",

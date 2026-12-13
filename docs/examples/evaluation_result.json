@@ -1,0 +1,395 @@
+{
+  "schema_version": 3,
+  "request_id": "req-phylab-demo-001",
+  "subject_id": "student-test-001",
+  "package_id": "phylab/demo/snapshot-001",
+  "rubric_id": "experiment",
+  "status": "completed",
+  "scale": {
+    "min": 1,
+    "max": 4,
+    "levels": {
+      "4": "优秀",
+      "3": "良好",
+      "2": "合格",
+      "1": "待改进"
+    }
+  },
+  "dims": {
+    "D1": {
+      "dim_id": "D1",
+      "dim_name": "工具的评估、选择、运用和优化",
+      "domain_id": "D",
+      "domain_name": "技术使用与掌控能力",
+      "status": "completed",
+      "score": 3.0,
+      "points": {
+        "D1-1": {
+          "point_id": "D1-1",
+          "point_name": "工具评估与选择的合理性",
+          "weight": 0.3,
+          "implicit": false,
+          "score": 3,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            0
+          ],
+          "rationale": "ok",
+          "feedback": "反馈",
+          "feedback_error": null
+        },
+        "D1-2": {
+          "point_id": "D1-2",
+          "point_name": "工具运用的熟练度与优化能力",
+          "weight": 0.4,
+          "implicit": false,
+          "score": 3,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            0
+          ],
+          "rationale": "ok",
+          "feedback": "反馈",
+          "feedback_error": null
+        },
+        "D1-3": {
+          "point_id": "D1-3",
+          "point_name": "工具局限性说明与应对",
+          "weight": 0.3,
+          "implicit": false,
+          "score": 3,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            0
+          ],
+          "rationale": "ok",
+          "feedback": "反馈",
+          "feedback_error": null
+        }
+      },
+      "failed_points": [],
+      "fingerprints": {
+        "rubric": "e4cf1ab8c396b0ef",
+        "score": "55d869b1873bdea9",
+        "guidance": ""
+      },
+      "audit": {
+        "adjudicated_points": [],
+        "rater_chains": [
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-1",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-1",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-2",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-2",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-3",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-3",
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "score": {
+              "score": 3,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "ok",
+              "confidence": 0.7
+            }
+          }
+        ]
+      },
+      "trace": {
+        "run_id": "run-e1e9395df4e6",
+        "total_tokens": 0,
+        "total_ms": 1199.1284569958225,
+        "guidance": "",
+        "stage_traces": [
+          {
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 58.53725000633858
+          },
+          {
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 58.3264579763636
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 54.953332990407944
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.443040976068005
+          },
+          {
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 58.08483398868702
+          },
+          {
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.319290994200855
+          },
+          {
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.67579100211151
+          },
+          {
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.07812498440035
+          },
+          {
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.6140420162119
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.24504200043157
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.32908399659209
+          },
+          {
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 55.94245801330544
+          },
+          {
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 55.75387499993667
+          },
+          {
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.486958015942946
+          },
+          {
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 56.571708992123604
+          },
+          {
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.118707976769656
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 56.81733402889222
+          },
+          {
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 56.46195900044404
+          },
+          {
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 56.56416600686498
+          },
+          {
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 57.873166020726785
+          },
+          {
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 56.93183300900273
+          }
+        ]
+      }
+    }
+  },
+  "summary": {
+    "total_dims": 1,
+    "completed_dims": 1,
+    "partial_dims": 0,
+    "failed_dims": 0,
+    "total_tokens": 0,
+    "total_ms": 1199.1284569958225
+  },
+  "meta": {
+    "engine_version": "0.0.1",
+    "configs_fingerprint": "3349e9ebc8c23c99",
+    "models": {
+      "feedback": "scripted",
+      "rater_1": "scripted",
+      "rater_2": "scripted",
+      "rater_3": "scripted"
+    },
+    "prompt_fingerprints": {
+      "adjudication": "345ec096e84def7d",
+      "extraction": "a22c6eeb8c02cff9",
+      "feedback": "e54c4f1628b0e3b5",
+      "scoring": "97563c89cb1a01d7",
+      "select": "3914cce3dea5c701"
+    }
+  }
+}

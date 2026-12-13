@@ -1,6 +1,6 @@
 # AGENTS.md
 
-领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)，API 契约与对接规范见 [docs/api-integration.md](docs/api-integration.md)（下一阶段 HTTP 服务规格见 [docs/api-service-spec.md](docs/api-service-spec.md)）。
+领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)，API 契约与对接规范见 [docs/api-integration.md](docs/api-integration.md)（HTTP 服务规格见 [docs/api-service-spec.md](docs/api-service-spec.md)）。
 
 ## 项目
 
@@ -15,7 +15,8 @@ MAS 是一个量规化的评价引擎：输入「数据包（DataPackage）+（�
 | `src/config/`、`src/engine_config.py` | 配置加载与校验 |
 | `src/artifacts.py` | 离线三文件产物原子落盘（`ArtifactSink`） |
 | `src/engine.py` | 进程级引擎门面（`run` / `arun` 与兼容入口 `evaluate`） |
-| `scripts/cli.py` | 命令行入口 |
+| `src/api/` | FastAPI 协议适配、任务注册、调度与进度推送 |
+| `scripts/cli.py`、`scripts/serve.py` | 命令行与 HTTP 服务入口 |
 | `configs/` | 模型、仲裁策略、提示词、各任务的量规；只放程序会读的文件 |
 | `docs/schemas/` | 导出的 API JSON Schema（`schema_version: 3`），由单测钉死与模型同步 |
 
@@ -62,7 +63,7 @@ uv run python -m tests.bench.bench_engine              # 性能基准（验证�
 - **函数签名**：超过 3 个参数时，后面的参数改成仅限关键字（`*`）；超过 5 个参数就改用参数对象；不允许可变默认值。
 - **命名**：标识符用英文，并遵循 CONTEXT.md 里「术语 ↔ 标识符」的映射；除约定好的缩写外，不随意缩写。
 - **错误处理**：不静默降级，见 [ADR-0001](docs/adr/0001-no-silent-fallback.md)。所有异常继承统一基类并带错误码；`except Exception` 只允许出现在失败隔离的边界，并且要注明原因。配置错误统一包装成中文，说明「文件 + 字段 + 原因」。
-- **分层**：`contracts ← policies ← agents ← engine ← cli`；`providers` 不知道任何领域概念。由 import-linter 强制检查。
+- **分层**：`contracts ← policies ← agents ← engine ← cli / api`；`providers` 不知道任何领域概念。由 import-linter 强制检查。
 - **同步与异步**：流水线写成 Runnable，同一套代码同时提供同步和异步接口；CLI 用同步，API 用异步。
 - **日志**：用标准库 `logging`，日志上下文带 `run_id`、`dim`、`code`；库代码里不 `print`。
 - **测试**：优先在公共接缝（Engine）上测行为；LLM 一律用 fake 模型；覆盖率不低于 85%。

@@ -1,33 +1,146 @@
-# MAS 评价引擎 API 对接与数据打包规范
+# MAS HTTP API 接入指南
 
-本文档面向接入 MAS 评价引擎的业务方后端研发（如实验教学平台），约定标准入参、数据包打包规范、出参消费方式与错误码处理。
+面向 PhyLab 等业务平台的后端。平台把一次数据快照组装成 `DataPackage`，提交评价后保存任务链接。收到终态后，取回并持久化分数、反馈和证据编号。MAS 不连接平台的业务库。
 
-正式机器校验 Schema（Draft 2020-12，`schema_version: 3`）：
-- 入参：[evaluation_request.schema.json](schemas/evaluation_request.schema.json)
-- 出参：[evaluation_result.schema.json](schemas/evaluation_result.schema.json)
+- HTTP 路由版本是 `/api/v1`，请求与评价结果的数据契约是 `schema_version: 3`。服务启动方式见 [README](../README.md)。
+- [请求 Schema](schemas/evaluation_request.schema.json) 用于提交正文。[结果 Schema](schemas/evaluation_result.schema.json) 用于轮询响应中的 `result` 或同步接口的整个成功响应。两份文件均为 JSON Schema Draft 2020-12。
+- 运行实例的 `GET /openapi.json` 描述 HTTP 外层结构、参数和错误体，`/docs` 提供交互调试。以实际部署的地址和超时上限为准。
 
----
+## 1. 跑通一次评价
 
-## 1. 定位与对接方式
+使用业务后端持有的服务令牌，通过 `Authorization: Bearer <token>` 发送。所有 `/api/v1/` 接口（包括 SSE）都需要该请求头。请使用 HTTPS 或受信的本机连接。令牌可访问该服务的所有任务，平台须自行检查用户对被评对象的访问权限。不要把令牌放在 URL 或学生端代码中。
 
-MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量规 +（可选）评阅指引」，内部执行双评委独立取证评分（`select → extract → score`）、分歧仲裁（`adjudicate`）与反馈生成（`feedback`），返回结构化分数、证据编号 `unit_ids`、定分理由与反馈。
+| 方法 | 路径 | 成功响应 |
+|---|---|---|
+| GET | `/healthz` | `200`，无需鉴权。检查引擎版本、默认量规、模型标识、配置指纹和在途数，不探测上游模型可用性 |
+| GET | `/api/v1/schemas/request`、`/api/v1/schemas/response` | `200`，分别返回上述两份 Schema |
+| POST | `/api/v1/evaluations` | `202`，返回任务句柄，`Location` 等于 `poll_url` |
+| GET | `/api/v1/evaluations/{request_id}` | `200`，返回任务状态、进度、结果或错误 |
+| GET | `/api/v1/evaluations/{request_id}/events` | `200`，返回 `text/event-stream` |
+| POST | `/api/v1/evaluations/{request_id}/cancel` | `202` 已发出取消信号，`200` 已是终态 |
+| POST | `/api/v1/evaluations:sync` | `200`，直接返回 `EvaluationResult`，仅供调试 |
 
-- **不绑定业务库表**：MAS 不直接读取业务方数据库，也不接收平台原生表结构；调用方需将学生作品或过程记录组装为标准 `DataPackage`。
-- **三层主键标识**（入参传入，出参原样回传，避免同一学生多次评价撞车）：
+### 提交与重试
+
+以下命令在同一 Bash 会话运行，需要 `curl`、`jq` 和已设置的 `MAS_API_AUTH_TOKEN`。示例依赖默认量规 `experiment` 中的 `D1`。在真实服务提交有效评价会产生模型调用费用。
+
+```bash
+base="${MAS_BASE_URL:-http://127.0.0.1:8000}"
+auth="Authorization: Bearer ${MAS_API_AUTH_TOKEN:?请先设置服务令牌}"
+curl -fsS "$base/healthz" | jq '{status, default_rubric_id, active_jobs}'
+
+cat > request.json <<'JSON'
+{
+  "schema_version": 3,
+  "request_id": "req-phylab-demo-001",
+  "subject_id": "student-test-001",
+  "dims": ["D1"],
+  "package": {
+    "package_id": "phylab/demo/snapshot-001",
+    "units": [
+      {"id": 0, "type": "analysis_job", "source_ref": "analysis_job:demo",
+       "markdown": "选用非线性拟合，检查了残差分布，并对比不同初值下的结果。"}
+    ]
+  }
+}
+JSON
+
+handle=$(curl -fsS -H "$auth" -H 'Content-Type: application/json' \
+  --data-binary @request.json "$base/api/v1/evaluations?timeout_seconds=120") || exit 1
+echo "$handle" | jq .
+poll_url=$(jq -er .poll_url <<<"$handle")
+events_url=$(jq -er .events_url <<<"$handle")
+cancel_url=$(jq -er .cancel_url <<<"$handle")
+```
+
+首次提交的响应形如下面的句柄。三个链接是相对服务地址的路径，直接使用返回值，可避免自行拼接特殊字符产生的路径错误。
+
+```json
+{
+  "request_id": "req-phylab-demo-001",
+  "subject_id": "student-test-001",
+  "package_id": "phylab/demo/snapshot-001",
+  "status": "queued",
+  "created_at": "2026-12-13T08:30:00Z",
+  "poll_url": "/api/v1/evaluations/req-phylab-demo-001",
+  "events_url": "/api/v1/evaluations/req-phylab-demo-001/events",
+  "cancel_url": "/api/v1/evaluations/req-phylab-demo-001/cancel"
+}
+```
+
+- 建议提交前生成并保存全局唯一的 `request_id`（如 UUID）。网络中断后用原 ID 和原请求体重发。任务仍在时，规范化后相同的请求返回原句柄和当前状态，不重复计费。相同 ID 对应不同有效正文会返回 `409`。省略 ID 时每次生成新任务。
+- 两个提交端点都接受查询参数 `timeout_seconds`，单位秒，默认 `300`，必须大于零且不超过服务上限（默认 `600`）。它不属于请求体，重发时修改它不会延长已有任务的截止时间。
+- **任务只保存在服务进程中。** 默认最多保留最近完成的 500 个任务，完成后 3600 秒过期，重启即丢失。过期、淘汰或重启后，重发同一 ID 可能再次调用模型。平台需保存请求快照、任务状态和终态结果。
+
+### 订阅进度并取回结果
+
+可选的 SSE 订阅会在 `done` 后关闭。跳过订阅可直接轮询。中途断开连接不会取消评价。
+
+```bash
+curl -fsSN -H "$auth" -H 'Accept: text/event-stream' "$base$events_url"
+```
+
+| 事件 | JSON 数据 |
+|---|---|
+| `dim_start` | `dim_id` |
+| `stage_start`、`stage_end`、`stage_error` | `dim_id`、`stage`、`point_id`、`rater`、`tokens`、`ms`、`error`。不同观测点和评委可交错 |
+| `dim_end` | `dim_id`、`status`、`score`、`failed_points_count` |
+| `done` | `request_id`、`status`，以及 `summary` 或 `error`。完整结果从 `poll_url` 获取 |
+
+每帧由 `event:` 行、JSON 格式的 `data:` 行和空行组成。空闲 15 秒发送 `: keepalive` 注释。运行中订阅可回放最近 256 条事件，终态订阅只收到一条 `done`。慢连接可能丢失中间事件，重连也可能收到重复事件。请以轮询结果为准。
+
+```bash
+while true; do
+  state=$(curl -fsS -H "$auth" "$base$poll_url") || exit 1
+  status=$(jq -er .status <<<"$state") || exit 1
+  jq '{status, progress}' <<<"$state"
+  case "$status" in
+    queued|running) sleep 2 ;;
+    completed|partial|failed)
+      jq -e .result <<<"$state" > result.json
+      jq '{status, summary, score: .dims.D1.score, failures: .dims.D1.failed_points}' result.json
+      break ;;
+    cancelled|timeout|error) jq .error <<<"$state" >&2; break ;;
+    *) echo "无法识别的任务状态 $status" >&2; exit 1 ;;
+  esac
+done
+```
+
+轮询响应带三层标识和 UTC 时间 `created_at`、`started_at`、`finished_at`，尚未发生的时间为 `null`。`progress` 包含目标数 `total_dims`、已结束数 `completed_dims`、当前指标 `current_dim` 和已结束的模型调用数 `completed_stages`（含失败）。结果中 `summary.completed_dims` 只计完全成功的指标。
+
+| 任务状态 | `result` | `error` | 平台处理 |
+|---|---|---|---|
+| `queued`、`running` | `null` | `null` | 继续等待 |
+| `completed` | 完整评价结果 | `null` | 保存并按权限展示 |
+| `partial` | 含部分失败的结果 | `null` | 保存有效分数，标注失败点或缺失的反馈 |
+| `failed` | 全部指标失败的结果 | `null` | 检查 `failed_points`，不得将空分计作零分 |
+| `cancelled`、`timeout`、`error` | `null` | 错误对象 | 记录 `error.code`，按第 5 节处理 |
+
+### 主动取消和同步调试
+
+在任务仍运行时可单独执行取消命令。请求体及 `reason` 均可省略。取消在引擎检查点生效，已经发出的模型请求可能继续执行。响应只含三层标识、状态和创建时间，收到 `202` 后继续轮询到终态。再次取消终态任务不会改写结果。
+
+```bash
+curl -fsS -H "$auth" -H 'Content-Type: application/json' \
+  -d '{"reason":"用户停止本次评价"}' "$base$cancel_url"
+```
+
+同步调试与异步任务共用并发上限。**每次调用同步接口都会独立执行，不复用异步任务，也不生成可轮询的句柄。** 客户端和网关的等待时间须覆盖引擎截止时间。建议生产调用使用异步入口。
+
+```bash
+curl -fsS -H "$auth" -H 'Content-Type: application/json' \
+  --data-binary @request.json "$base/api/v1/evaluations:sync?timeout_seconds=120"
+```
+
+## 2. 入参契约（`EvaluationRequest`）
+
+两个入口都发送 `Content-Type: application/json`，顶层禁止未声明字段（`extra="forbid"`）。三层标识用于请求对账、被评对象关联和证据定位。
 
 | 字段 | 归属 | 是否必填 | 说明与示例 |
 |---|---|---|---|
 | `request_id` | 本次请求 | 可选（缺省自动生成） | 本次调用/异步任务的唯一追踪与幂等主键，如 `"req-20261213-001"` |
 | `subject_id` | 被评对象 | **必填** | 业务侧被评主体 ID（如学生 ID `"student-001"` 或小组 ID） |
 | `package.package_id` | 本次数据快照 | **必填** | 与本批 `unit_ids` 强绑定的快照 ID，如 `"phylab/student-001/2026-12-09"` |
-
-- **耗时与调用形态提示**：单个二级指标（3～4 个观测点）约需 4～6 轮串行 LLM 调用；若一次评价 7 个二级指标，端到端耗时通常在数十秒级，**接入 HTTP 网关时建议采用异步任务提交 + 轮询或 SSE 进度推送**，不要用短超时同步接口干等。
-
----
-
-## 2. 入参契约（`EvaluationRequest`）
-
-顶层禁止未声明字段（`extra="forbid"`）。
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
@@ -41,7 +154,8 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 
 ### 量规默认与覆盖规则
 - **日常对接（推荐）**：直接省略 `rubric`，使用引擎托管的默认量规；如需只评部分可观测指标（例如尚未提交实验报告的纯过程数据阶段），通过 `dims` 指定子集即可。
-- **自定义量规**：传入完整三层量规对象（`scale` + `domains → dims → points/descriptors`）；每个 `dim` 必须在 `points` 和 `descriptors` 之间二选一，观测点权重须为正且和为 `1.0`。
+- **自定义量规**：传入完整三层量规对象（`scale` + `domains → dims → points/descriptors`）；正式 Schema 使用显式 `points`，同一指标下权重须为正且和为 `1.0`。每个观测点的 `descriptors` 必须覆盖从 `scale.min` 到 `scale.max` 的所有整数档。引擎还支持直接在 `dim` 上写 `descriptors` 的简写，使用 JSON Schema 校验的客户端请使用显式写法。
+- `dims` 建议传非空、无重复的 ID 数组。省略或设为 `null` 时评全部，空数组会得到没有指标的结果。HTTP 的 `guidance` 默认为空，平台需要的指引应在请求中显式提供。
 
 ### 输入准入上限（超限零调用直接拒绝）
 引擎不做静默截断，进入模型调用前会校验数据包：
@@ -49,13 +163,13 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 - 单元数不得超过服务端 `runtime.max_units`（默认 `2000`）；
 - 整包估算 token 数不得超过服务端 `runtime.context_budget_tokens`（默认 `48000`）。
 
-超限时直接返回 `INPUT_REJECTED` 错误码，不消耗模型费用。
+超限时直接返回 `INPUT_REJECTED` 错误码，不消耗模型费用。HTTP 层另有请求体字节限制（默认 2 MiB），包括量规、指引和元数据。
 
 ---
 
-## 3. 数据包（`DataPackage`）打包规范与铁律
+## 3. 数据包（`DataPackage`）打包规范
 
-`DataPackage` 由 `package_id`、`units`（证据单元列表）与 `provenance`（调用方溯源信息，引擎透传不解读）组成。
+`DataPackage` 由 `package_id`、`units`（证据单元列表）与 `provenance`（可选溯源信息，默认空对象，不进入结果）组成。
 
 ### `Unit` 字段说明
 
@@ -69,10 +183,10 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 | `source_ref` | `string \| null` | 否 | 否 | 业务库原生记录定位键，如 `"analysis_job:job_dae65cdc94"` |
 | `metadata` | `object` | 否 | 否 | 任意定位、时间戳、表名等扩展信息，引擎不解读，供调用方反查 |
 
-### 打包铁律（直接决定评分质量）
+### 打包建议
 
 1. **必须隔离 AI 助教/对话助手的回复，防止污染评分**
-   - `score` 与 `adjudicate` 阶段只看证据单元原文，**看不到 `guidance`**。如果把 AI 助教的长篇物理分析原样放进 `chat_turn`，评委极易把 AI 的能力误判成学生本人的高分表现。
+   - `score` 使用所选证据全文，`adjudicate` 可看到完整数据包正文和评委的证据与理由，两个阶段都不接收 `guidance`。如果把 AI 助教的长篇物理分析原样放进 `chat_turn`，评委极易把 AI 的能力误判成学生本人的高分表现。
    - **要求**：对话打包时只把学生本人的提问/发言作为主体；AI 助教回复要么省略，要么压缩为一句话背景并明确标注 `【AI 助教回复摘要（仅作上下文，非学生本人作答，不可作为学生能力证据）】`。
 2. **重复操作记录必须去重或折叠，同时保留真实缺失项**
    - 同一份 CSV 多次重复上传、同一套参数多次重复点击拟合，应合并为一条 `Unit` 并标注重复次数（例如“重复运行 7 次”），不要把 7 份几乎相同的 JSON 原样塞入。
@@ -133,6 +247,8 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 
 ## 4. 出参契约（`EvaluationResult`）
 
+[下载完整结果示例](examples/evaluation_result.json)。这是第 1 节请求通过 HTTP 实际返回的 `result`，使用本地脚本化模型生成，仅供解析和字段映射测试。分数、理由、反馈和成本数据不代表真实模型表现。
+
 ### 顶层结构
 
 | 字段 | 类型 | 说明 |
@@ -156,12 +272,19 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 |---|---|---|
 | `point_id` / `point_name` / `weight` / `implicit` | 基础元数据 | `implicit=true` 表示该二级指标未拆观测点、直接整体评分 |
 | `score` | `int` | 量表整数档位分 |
-| `source` | `"consensus" \| "adjudicated"` | 分数来源：双评委一致或经 Rater3 仲裁 |
+| `source` | `"consensus" \| "adjudicated"` | 未触发仲裁或经第三评委仲裁 |
 | `agreement` | `"identical" \| "within_threshold" \| "disagreed"` | 细分一致性：完全同分 / 分差在阈值内未仲裁（取评委一）/ 分歧触发仲裁 |
 | `unit_ids` | `list[int]` | 证据锚点编号列表；**数据包确无相关证据时允许为空 `[]`**（见 ADR-0009） |
 | `rationale` | `string` | 最终定分理由（面向教师复核或下游汇总） |
 | `feedback` | `string` | 面向学生的改进建议；反馈生成失败时为空串 `""` |
-| `feedback_error` | `string \| null` | 反馈生成失败时的错因；此时 `score` 与 `unit_ids` 依然保留 |
+| `feedback_error` | `string \| null` | 反馈生成失败时的脱敏提示；此时 `score` 与 `unit_ids` 依然保留 |
+
+### 分数、审计与耗时
+
+- 部分观测点失败时，指标分按成功点的权重重新归一化。全部失败时 `points` 为空且 `score` 为 `null`。反馈生成失败的观测点仍参与计分。
+- `dims[dim_id].audit.rater_chains[*].score` 是嵌套的 `PointScore`，包含 `score`、`supporting_unit_ids`、`rationale`、`confidence`。观测点最终分取 `points[point_id].score`。离线文件中的评委链字段布局不同。
+- `summary.total_ms` 汇总阶段调用耗时，并发调用的时间会累加。任务实际历时用 `finished_at - started_at` 计算。
+- `source_ref`、`metadata`、`provenance` 和单元正文不会作为数据包随结果返回。请在平台保存 `package_id` 对应的原始快照。
 
 ### 消费与权限建议
 
@@ -170,70 +293,34 @@ MAS 是无状态的量规化评价引擎：接收「数据包 +（可选）量�
 - **学生端脱敏**：调用方后端应将完整 `EvaluationResult` 入库供教师复核与审计；**下发给学生前端时建议裁剪每个 dim 下的 `audit` 与 `trace` 字段**。
 - **缓存与人工改判失效判断**：
   - 比较 `fingerprints.rubric`：变化说明评分标准已改，建议重跑；
-  - 比较 `fingerprints.score`：重跑后不变说明分数和来源未变，教师此前挂的审核确认继续有效。
+  - `fingerprints.score` 只覆盖分数和来源。证据、理由或反馈仍可能变化，平台应按审核范围判断是否需要再次确认。
 
-### 精简响应样例
+## 5. 错误和重试策略
+
+提交时先校验输入。非 2xx 响应包含统一错误对象，无法识别请求时 `request_id` 可为 `null`。调用方按 `code` 分支，提示文字仅供排查。
 
 ```json
 {
-  "schema_version": 3,
-  "request_id": "req-20261213-001",
-  "subject_id": "student-test-001",
-  "package_id": "phylab/student-test-001/2026-12-09",
-  "rubric_id": "experiment",
-  "status": "completed",
-  "scale": { "min": 1, "max": 4, "levels": { "4": "优秀", "3": "良好", "2": "合格", "1": "待改进" } },
-  "dims": {
-    "D1": {
-      "dim_id": "D1",
-      "dim_name": "工具的评估、选择、运用和优化",
-      "domain_id": "D",
-      "domain_name": "技术使用与掌控能力",
-      "status": "completed",
-      "score": 2.1,
-      "points": {
-        "D1-2": {
-          "point_id": "D1-2",
-          "point_name": "工具运用的熟练度与优化能力",
-          "weight": 0.4,
-          "implicit": false,
-          "score": 3,
-          "source": "consensus",
-          "agreement": "identical",
-          "unit_ids": [2],
-          "rationale": "成功完成 tanh 拟合与 PySR 符号回归，但未展示参数优化策略。",
-          "feedback": "你已能熟练完成模型拟合与符号回归，建议进一步对比不同模型残差并记录参数调优思路。",
-          "feedback_error": null
-        }
-      },
-      "failed_points": [],
-      "fingerprints": { "rubric": "e4cf1ab8c396b0ef", "score": "a1b2c3d4e5f60718", "guidance": "87da7414f8f081d5" },
-      "audit": { "adjudicated_points": [], "rater_chains": [] },
-      "trace": { "run_id": "run-a1b2c3d4e5f6", "total_tokens": 2150, "total_ms": 4320.5, "guidance": "...", "stage_traces": [] }
-    }
-  },
-  "summary": { "total_dims": 1, "completed_dims": 1, "partial_dims": 0, "failed_dims": 0, "total_tokens": 2150, "total_ms": 4320.5 },
-  "meta": {
-    "engine_version": "0.0.1",
-    "configs_fingerprint": "2526b24da7493520",
-    "models": { "rater_1": "deepseek-chat", "rater_2": "qwen-plus", "rater_3": "deepseek-chat", "feedback": "deepseek-chat" },
-    "prompt_fingerprints": { "select": "...", "extraction": "...", "scoring": "...", "adjudication": "...", "feedback": "..." }
+  "error": {
+    "code": "INPUT_REJECTED",
+    "message": "数据包 'phylab/demo/snapshot-001' 没有任何证据单元（units 为空）。",
+    "request_id": "req-phylab-demo-001"
   }
 }
 ```
 
----
-
-## 5. 错误码表（`ErrorCode`）
-
-请求级异常均继承 `MasError` 并携带稳定 `code`（单个观测点的模型/校验错误会被隔离进 `failed_points` 或 `feedback_error`，不会抛顶层异常）：
-
-| 错误码 | 触发场景 | 建议调用方处理方式 |
+| HTTP | `error.code` | 含义和建议 |
 |---|---|---|
-| `INPUT_REJECTED` | `units` 为空、单元数超过 `max_units` 或估算 token 超过 `context_budget_tokens` | **勿重试**；检查去重折叠逻辑或提示用户先补充学习数据 |
-| `CONFIG_INVALID` | 传入的 `dims` 不在量规中，或自定义 `rubric` / `guidance` 校验失败 | **勿重试**；修正请求参数中的 `dims` 或量规结构 |
-| `ENGINE_CONFIG_INVALID` | 请求未传 `rubric` 且服务端未配置默认量规，或服务端模型/密钥配置错误 | 告警运维检查 MAS 服务端配置 |
-| `ADJUDICATION_ERROR` | 触发仲裁但服务端未配置 `rater_3` 模型或仲裁模板 | 告警运维补齐 `rater_3` 配置 |
-| `CANCELLED` | 调用方主动触发 `CancelToken` 取消本次评价 | 按业务取消态记录，不计为故障 |
-| `DEADLINE_EXCEEDED` | 超过调用方设置的整体截止时间 `timeout_seconds` | 可按需重试，或拆小单次请求的 `dims` 范围 |
-| `STRUCTURED_OUTPUT_INVALID` / `EVIDENCE_OUT_OF_BOUNDS` / `EVALUATION_ERROR` | 内部结构化输出解析或越界校验异常（通常在观测点层被隔离，极少直接冒泡） | 记录日志；单点失败见 `dims[*].failed_points` |
+| 400 | `INPUT_REJECTED` | 空包、单元超限或估算 token 超预算。整理数据包后重提 |
+| 400 | `CONFIG_INVALID` | 如 `dims` 引用了量规外的指标，修正 ID |
+| 401 | `UNAUTHORIZED` | 检查服务令牌和 Bearer 请求头 |
+| 404 | `JOB_NOT_FOUND` | 查无任务。核对链接、保留期及服务重启情况，先查平台已有结果 |
+| 409 | `REQUEST_ID_CONFLICT` | 同一 ID 绑定了不同正文。核对重试内容，新评价使用新 ID |
+| 413 | `PAYLOAD_TOO_LARGE` | 请求体超过字节上限，缩减数据或协调服务配置 |
+| 422 | `VALIDATION_ERROR` | JSON、必填字段、顶层多余字段、量规结构或超时参数不合法。检查提示中的字段位置 |
+| 429 | `TOO_MANY_REQUESTS` | 服务满载，按 `Retry-After` 秒数等待，再用相同请求重试 |
+| 409 / 504 | `CANCELLED` / `DEADLINE_EXCEEDED` | 同步执行取消或超时。确认是否需要重新执行 |
+| 500 | `ENGINE_CONFIG_INVALID` / `ADJUDICATION_ERROR` | 如服务未装载默认量规且请求未传量规，或分歧需要仲裁而缺少仲裁者。联系服务管理员 |
+| 500 | `STRUCTURED_OUTPUT_INVALID` / `EVIDENCE_OUT_OF_BOUNDS` / `EVALUATION_ERROR` / `INTERNAL_ERROR` | 请求级执行异常。保留请求标识和错误码，排查后再决定是否重试 |
+
+异步任务已受理后，轮询成功一律返回 `200`，包括任务超时、取消和执行异常。此时根据 `status` 与 `error.code` 判断。已进入终态的任务需要重新评价时，使用新的 `request_id`。单点异常通常体现在 `result.dims[*].failed_points` 或 `points[*].feedback_error`，不会变成 HTTP 错误。

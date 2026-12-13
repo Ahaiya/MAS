@@ -14,7 +14,37 @@ uv run scripts/cli.py config validate --task experiment
 
 `config validate` 会按树形输出量规结构，并检查仲裁策略、五套提示词、量规与评阅指引以及 `model_config.yaml`。它不读取密钥，所以在没有 `.env` 的 CI 环境里也能运行。
 
-## 使用
+## HTTP 服务
+
+业务平台请先读 [HTTP API 接入指南](docs/api-integration.md)，其中包含可执行的提交、轮询、SSE 和取消示例。
+
+在 `.env` 中填入模型厂商密钥，并单独设置 `MAS_API_AUTH_TOKEN`（可用 `openssl rand -hex 32` 生成）。未配置令牌时服务默认拒绝启动。只在隔离的本机开发环境中才考虑显式启用匿名访问。配置示例见 [.env.example](.env.example)。
+
+```bash
+# 在仓库根目录启动本机服务，端口默认 8000
+MAS_API_HOST=127.0.0.1 uv run scripts/serve.py
+
+# 在另一个终端检查就绪状态
+curl -fsS http://127.0.0.1:8000/healthz
+
+# 部署在受控网络或 HTTPS 反向代理之后，使用单进程
+uv run uvicorn scripts.serve:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+**只运行一个服务进程（`--workers 1`）和一个实例。** 任务、幂等索引和并发闸门在进程内，重启后丢失。业务平台需及时保存结果。反向代理应关闭 SSE 缓冲、转发 `Authorization`，并允许长连接。服务不会写入 CLI 产物目录。
+
+| 环境变量 | 默认值与作用 |
+|---|---|
+| `MAS_API_CONFIGS_ROOT`、`MAS_API_DEFAULT_TASK` | `configs`、`experiment`。任务设为空串时调用方必须传量规 |
+| `MAS_API_AUTH_TOKEN`、`MAS_API_ALLOW_ANONYMOUS` | 无、`false`。只要配置了令牌就要求鉴权 |
+| `MAS_API_HOST`、`MAS_API_PORT` | `0.0.0.0`、`8000`，仅直接运行 `scripts/serve.py` 时使用。Uvicorn 命令行使用自己的参数 |
+| `MAS_API_CORS_ORIGINS` | JSON 数组，默认 `[]`，关闭跨域 |
+| `MAS_API_DEFAULT_TIMEOUT_SECONDS`、`MAS_API_MAX_TIMEOUT_SECONDS` | 整次评价默认 `300` 秒，调用方最多指定 `600` 秒 |
+| `MAS_API_MAX_ACTIVE_JOBS` | 同步与异步合计最多 `50` 个在途评价，模型调用并发另受 `runtime.max_workers` 限制 |
+| `MAS_API_JOB_TTL_SECONDS`、`MAS_API_MAX_RETAINED_JOBS` | 终态保留 `3600` 秒，最多 `500` 个，按最早完成顺序淘汰 |
+| `MAS_API_MAX_REQUEST_BYTES` | 请求体最多 `2097152` 字节（2 MiB） |
+
+## CLI 使用
 
 ```bash
 # 评价一个二级指标（--dim 使用量规中的原文 id，区分大小写）
@@ -42,7 +72,7 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 
 
 | 文件 | 内容 |
 |---|---|
-| `.env` | 只放密钥的值，变量名按厂商命名，如 `DEEPSEEK_API_KEY` |
+| `.env` | 厂商密钥（如 `DEEPSEEK_API_KEY`）和 HTTP 进程配置（`MAS_API_*`） |
 | `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置全局并发上限、超时、重试、准入预算（`context_budget_tokens`、`max_units`） |
 | `configs/adjudication.yaml` | 仲裁触发阈值（`score_gap_threshold`、`drift_min_points`） |
 | `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback 五个阶段的提示词 |
@@ -64,7 +94,7 @@ artifacts/{task}/{submission}/{dim_id}/
 
 作为进程级库接入服务时，使用 `Engine.from_configs("configs", "experiment")` 构造常驻实例（传入任务 ID 以加载默认自带量规；省略则要求每次请求自带量规），通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
 
-出入参的正式契约说明、JSON Schema（`schema_version: 3`）与下一阶段 HTTP 服务规格位于：
+出入参的正式契约说明、JSON Schema（`schema_version: 3`）与 HTTP 服务规格位于：
 - 对接与数据打包规范：[docs/api-integration.md](docs/api-integration.md)
 - HTTP 服务实现规格：[docs/api-service-spec.md](docs/api-service-spec.md)
 - 入参 Schema：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
