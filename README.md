@@ -62,9 +62,10 @@ artifacts/{task}/{submission}/{dim_id}/
 
 ## API 契约
 
-作为进程级库接入服务时，使用 `Engine.from_configs("configs")` 构造常驻实例，通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
+作为进程级库接入服务时，使用 `Engine.from_configs("configs", "experiment")` 构造常驻实例（传入任务 ID 以加载默认自带量规；省略则要求每次请求自带量规），通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
 
-出入参的正式契约说明与 JSON Schema（`schema_version: 3`）位于：
+出入参的正式契约说明、JSON Schema（`schema_version: 3`）与下一阶段 HTTP 服务规格位于：
 - 对接与数据打包规范：[docs/api-integration.md](docs/api-integration.md)
+- HTTP 服务实现规格：[docs/api-service-spec.md](docs/api-service-spec.md)
 - 入参 Schema：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
 - 出参 Schema：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
