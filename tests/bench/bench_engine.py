@@ -5,8 +5,8 @@
     uv run python -m tests.bench.bench_engine            # 默认场景，每次调用延迟 0.1 秒
     uv run python -m tests.bench.bench_engine --delay 0.2 --timeline /tmp/timeline.json
 
-「等效轮数」= 墙钟时间 / 单次调用延迟，即关键路径上串行了多少轮 LLM 调用。
-结果对照 docs/plans/engine-refactor.md 里的基线表。
+「等效轮数」= 墙钟时间 / 单次调用延迟，即关键路径上串行了多少轮 LLM 调用，
+同时验证最大同时调用数不超过 `runtime.max_workers` 全局上限。
 """
 
 from __future__ import annotations

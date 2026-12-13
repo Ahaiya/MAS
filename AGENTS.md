@@ -1,23 +1,23 @@
 # AGENTS.md
 
-领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)。
-
-**当前进行中的工作**：分支 `engine-refactor` 上的引擎重构，计划与进度见 [docs/plans/engine-refactor.md](docs/plans/engine-refactor.md)。开始任何任务前先读它。
+领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)，API 契约与对接规范见 [docs/api-integration.md](docs/api-integration.md)（下一阶段 HTTP 服务规格见 [docs/api-service-spec.md](docs/api-service-spec.md)）。
 
 ## 项目
 
-MAS 是一个量规化的评价引擎：输入「量规 + 数据包（DataPackage）」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。数据包由外部的文档解析服务产出，不在本仓库范围内。
+MAS 是一个量规化的评价引擎：输入「数据包（DataPackage）+（可选）量规」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。数据包由外部文档解析服务或业务平台产出，不在本仓库范围内。
 
 | 路径 | 内容 |
 |---|---|
-| `src/contracts/` | 跨阶段传递的数据结构 |
-| `src/policies/` | 纯领域规则：仲裁触发、加权聚合 |
-| `src/agents/` | 各阶段的 LLM 调用：select / extract / score / adjudicate / feedback |
+| `src/contracts/` | 跨阶段与 API 边界数据结构（`EvaluationRequest` / `EvaluationResult` / `Rubric` / `DataPackage` / `MasError`） |
+| `src/policies/` | 纯领域规则：仲裁触发、加权聚合、输入准入检查 |
+| `src/agents/` | 各阶段的 LLM 调用与并发编排：select / extract / score / adjudicate / feedback |
 | `src/providers/` | 模型接入：按 provider 条目建 LangChain ChatModel、加载提示词；不含领域概念 |
 | `src/config/`、`src/engine_config.py` | 配置加载与校验 |
-| `src/engine.py` | 引擎门面 |
+| `src/artifacts.py` | 离线三文件产物原子落盘（`ArtifactSink`） |
+| `src/engine.py` | 进程级引擎门面（`run` / `arun` 与兼容入口 `evaluate`） |
 | `scripts/cli.py` | 命令行入口 |
 | `configs/` | 模型、仲裁策略、提示词、各任务的量规；只放程序会读的文件 |
+| `docs/schemas/` | 导出的 API JSON Schema（`schema_version: 3`），由单测钉死与模型同步 |
 
 ## 常用命令
 
@@ -28,7 +28,7 @@ uv run ruff check . && uv run ruff format --check .    # lint 与格式
 uv run mypy src                                        # 类型检查（strict）
 uv run lint-imports                                    # 分层约束
 uv run scripts/cli.py config validate --task experiment
-uv run python -m tests.bench.bench_engine              # 性能基准，对照重构计划里的基线表
+uv run python -m tests.bench.bench_engine              # 性能基准（验证并发轮数与同时调用上限）
 ```
 
 提交前，前五项检查必须全部通过。快照需要有意更新时运行 `uv run pytest tests/snapshot --snapshot-update`，并在提交说明里写明影响。
@@ -44,7 +44,7 @@ uv run python -m tests.bench.bench_engine              # 性能基准，对照�
 | LLM 调用、重试、超时、结构化输出 | `langchain-core`；DeepSeek 用 `langchain-deepseek`；Qwen（及百炼上的其他模型）用 `langchain-openai` 的 `ChatOpenAI` 走 DashScope 兼容模式；结构化输出统一 `method="function_calling"`，见 [ADR-0007](docs/adr/0007-langchain-lightweight.md) |
 | 流水线编排、并发、进度事件、调用追踪 | LCEL（`Runnable`、`RunnableParallel`、`.batch` 配合 `max_concurrency`）、回调、`astream_events` |
 | 提示词模板 | `ChatPromptTemplate`（`template_format="jinja2"`） |
-| 测试用的假模型 | `langchain_core` 自带的 fake chat model |
+| 测试用的假模型 | `tests/support/fake_llm.py` 的 `ScriptedChatModel`（薄继承 `langchain_core` `BaseChatModel`，支持 `bind_tools` 与同步/异步） |
 | 数据模型、配置校验、序列化 | pydantic v2；环境变量用 `pydantic-settings` |
 | CLI | typer |
 | 快照测试 / 分层约束 | syrupy / import-linter |

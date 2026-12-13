@@ -8,7 +8,7 @@
 
 | 层级 | 英文名 | 节点字段 | 引用写法 | id 示例 | 定义 |
 |---|---|---|---|---|---|
-| 量规 | `rubric` | `id`、`name`、`scale`、`domains` | `rubric_id` | `engineering-competency` | 一个任务的完整评分标准 |
+| 量规 | `rubric` | `id`、`name`、`scale`、`domains` | `rubric_id` | `experiment` | 一个任务的完整评分标准 |
 | 一级指标 | `domain` | `id`、`name`、`dims` | `domain_id` | `A` | 能力域，只用于分组，不直接评分 |
 | 二级指标 | `dim` | `id`、`name`、`description`，以及 `points` 或 `descriptors` 二选一 | `dim_id` | `A1` | 评价和产物的组织单位；引擎汇总分数只算到这一层 |
 | 观测点 | `point` | `id`、`name`、`weight`、`descriptors` | `point_id` | `A1-1` | 最小评价粒度，每个观测点有唯一的最终分 |
@@ -27,17 +27,20 @@
 | dim 说明 | `description` | 二级指标的完整解释，只在 select 和 extract 阶段使用，见 [ADR-0004](docs/adr/0004-guidance-scope.md) |
 | dim 分 | `dim_score` | 该 dim 下各观测点最终分按权重算出的加权平均；domain 分和总分由显示端自行计算 |
 | 任务 | `task` | 一个评价场景，绑定一份量规和一份可选的评阅指引，在调用时指定 |
-| 提交 | `submission` | 一名学生交上来的一批材料，以学号标识 |
-| 单元 | `Unit` | 最小可引用片段，对应解析服务切出的一个版面块，带全局连续编号、来源文件和页码 |
-| 数据包 | `DataPackage` | 引擎的输入：一次提交的全部单元，加上溯源信息 `provenance` |
+| 请求标识 | `request_id` | 单次 API 评价请求/异步任务的唯一追踪与幂等主键，入参可选、出参原样回传 |
+| 被评对象 | `subject_id` | 业务侧被评价的主体标识（如学生 ID 或小组 ID），入参必填、出参原样回传 |
+| 提交 | `submission` | 离线 CLI 场景下一次提交的落盘目录标识（如学号） |
+| 单元 | `Unit` | 最小可引用片段：支持文档版面块（可选 `source_file` / `page`）与多源过程记录（可选 `source_ref` / `metadata`），带包内唯一整数编号 `id` |
+| 数据包 | `DataPackage` | 引擎的输入：一次数据快照的全部单元（`package_id` 与 `unit_ids` 绑定），加上透传溯源信息 `provenance` |
 | 编号锚点 | `unit_ids` | 证据的唯一表达方式，见 [ADR-0002](docs/adr/0002-unit-id-evidence.md) |
 | 评委 | `rater_1` / `rater_2` | 独立完成「选段 → 取证 → 评分」的评价链路 |
 | 评委链 | `RaterChainResult` | 一位评委对一个观测点的完整结果：选中的单元、证据、分数和理由 |
-| 仲裁者 | `rater_3` | 双链分歧时介入，看不到双方的分数，见 [ADR-0003](docs/adr/0003-independent-raters.md) |
+| 仲裁者 | `rater_3` | 双链分歧时介入，看不到双方的分数（[ADR-0003](docs/adr/0003-independent-raters.md)）；数据包确无相关证据时允许返回空证据列表（[ADR-0009](docs/adr/0009-adjudication-empty-evidence.md)） |
+| 一致性 | `agreement` | 双评委一致性细分类：`identical`（同分）、`within_threshold`（阈值内未仲裁）、`disagreed`（分歧触发仲裁） |
 | 最终决策 | `FinalDecision` | 一个观测点的最终分；`source` 为 `consensus`（未触发仲裁）或 `adjudicated`（经过仲裁） |
 | 评阅指引 | `guidance` | 教师写给评委的本轮提示，见 [ADR-0004](docs/adr/0004-guidance-scope.md) |
 | 角色 | `rater_1` / `rater_2` / `rater_3` / `feedback` | 引擎中需要调用模型的岗位 |
 | provider | `providers.<角色>`（代码里是 `ProviderEntry`） | 一个角色到一个模型端点的绑定（LangChain 集成 `client`、模型名、接口地址、参数） |
 | 凭证 | `api_key_env` | 属于厂商账号，按厂商命名，多个角色可以共用 |
-| 运行期参数 | `runtime` | 并发上限、超时、重试 |
-| 指纹 | `*_fingerprint` | 用于判断量规、分数、指引是否发生变化，见 [ADR-0005](docs/adr/0005-fingerprints.md) |
+| 运行期参数 | `runtime` | 全局同时调用上限（`max_workers`）、超时、重试与输入准入上限（`context_budget_tokens`、`max_units`） |
+| 指纹 | `*_fingerprint` | 用于判断量规、分数、指引、提示词与运行配置是否发生变化，见 [ADR-0005](docs/adr/0005-fingerprints.md) |
