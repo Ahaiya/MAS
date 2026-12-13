@@ -18,15 +18,22 @@ prompt_template: |
   {{ rationale }}
 
   ## Supporting Evidence (full text)
+  {%- if units %}
   {% for unit in units %}
   [{{ unit.id }}]({{ unit.type }}) {{ unit.markdown }}
 
   {% endfor %}
+  {%- else %}
+  (No supporting evidence units were extracted.)
+
+  {%- endif %}
 
   ## Instructions
   1. Write feedback the student can act on: what they did well, what to improve.
   2. Ground the feedback in the supporting evidence and the reasoning above — do not invent details.
   3. Do not contradict the reasoning above, and do not quote it verbatim — rewrite it for the student.
-  4. Write the feedback in Simplified Chinese, no more than 200 words.
-  5. Return plain text only, no JSON, no markdown code fences.
+  4. Do not mention internal unit IDs (such as "单元3" or "[3]") in the feedback; refer directly to the student's actual work.
+  5. Do not state the numeric score or level number directly in the feedback text; use constructive, developmental language.
+  6. Write the feedback in Simplified Chinese, no more than 200 words.
+  7. Return plain text only, no JSON, no markdown code fences.
 

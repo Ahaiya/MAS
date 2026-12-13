@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "run_id": "<run_id>",
-  "configs_ref": "2526b24da7493520",
+  "configs_ref": "3349e9ebc8c23c99",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
@@ -12,7 +12,7 @@
   "prompt_fingerprints": {
     "adjudication": "345ec096e84def7d",
     "extraction": "a22c6eeb8c02cff9",
-    "feedback": "3067b4bd5f83361a",
+    "feedback": "e54c4f1628b0e3b5",
     "scoring": "97563c89cb1a01d7",
     "select": "3914cce3dea5c701"
   },
