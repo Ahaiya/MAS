@@ -1489,3 +1489,43 @@ def test_engine_rejects_package_exceeding_budget_before_any_llm_call(
         )
     assert exc_units.value.code == ErrorCode.INPUT_REJECTED
     assert log.records == []
+
+
+# ── 默认量规与调用方覆盖 ──────────────────────────────────────────────────────
+
+
+def test_default_rubric_used_when_omitted_and_overridden_when_provided(
+    configs_root: Path,
+) -> None:
+    """请求省略 rubric 时使用引擎自带默认量规；传入 rubric 时以调用方量规为准；两者皆无报错。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+
+    task_b = configs_root / "tasks" / "custom_task"
+    task_b.mkdir(parents=True)
+    _write_rubric_yaml(task_b, [("Z1", ["Z1-1"], None)])
+    custom_rubric = load_rubric(configs_root, "custom_task")
+
+    models: dict[str, BaseChatModel] = {
+        "rater_1": _stage_aware_model(score=3, name="r1"),
+        "rater_2": _stage_aware_model(score=3, name="r2"),
+        "feedback": ScriptedChatModel(responder=lambda _c: "反馈"),
+    }
+
+    # 1. 带默认量规的引擎：省略 rubric 用默认量规，传入 rubric 则覆盖
+    with_default = Engine.from_configs(configs_root, "testtask", models=models)
+    res_default = with_default.run(
+        EvaluationRequest(subject_id="stu-1", package=_package(), dims=["D1"])
+    )
+    assert res_default.rubric_id == "test-rubric"
+    assert list(res_default.dims) == ["D1"]
+
+    res_override = with_default.run(
+        EvaluationRequest(subject_id="stu-1", package=_package(), rubric=custom_rubric)
+    )
+    assert list(res_override.dims) == ["Z1"]
+
+    # 2. 无默认量规的引擎：省略 rubric 立即报错
+    without_default = Engine.from_configs(configs_root, models=models)
+    with pytest.raises(EngineConfigError, match="未提供量规"):
+        without_default.run(EvaluationRequest(subject_id="stu-1", package=_package()))

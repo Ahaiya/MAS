@@ -57,7 +57,10 @@ class EvaluationStatus(StrEnum):
 
 
 class EvaluationRequest(BaseModel):
-    """一次评价请求的完整 API 输入。"""
+    """一次评价请求的完整 API 输入。
+
+    `rubric` 可省略：省略时使用引擎启动时加载的默认自带量规；传入时以调用方量规为准。
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -65,7 +68,7 @@ class EvaluationRequest(BaseModel):
     request_id: str = Field(default_factory=_default_request_id)
     subject_id: str
     package: DataPackage
-    rubric: Rubric
+    rubric: Rubric | None = None
     guidance: Guidance = Field(default_factory=Guidance)
     dims: list[str] | None = None
 

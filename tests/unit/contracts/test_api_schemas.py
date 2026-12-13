@@ -70,6 +70,8 @@ def test_checked_in_json_schemas_match_live_models() -> None:
     assert "schema_version" in req_on_disk["properties"]
     assert "schema_version" in res_on_disk["properties"]
     assert "subject_id" in req_on_disk["required"]
+    assert "rubric" not in req_on_disk["required"]
+    assert "rubric" in req_on_disk["properties"]
     assert "request_id" in res_on_disk["required"]
     assert "subject_id" in res_on_disk["required"]
 

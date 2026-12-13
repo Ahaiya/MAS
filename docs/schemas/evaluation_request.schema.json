@@ -279,7 +279,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "一次评价请求的完整 API 输入。",
+  "description": "一次评价请求的完整 API 输入。\n\n`rubric` 可省略：省略时使用引擎启动时加载的默认自带量规；传入时以调用方量规为准。",
   "properties": {
     "schema_version": {
       "default": 3,
@@ -299,7 +299,15 @@
       "$ref": "#/$defs/DataPackage"
     },
     "rubric": {
-      "$ref": "#/$defs/Rubric"
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Rubric"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "guidance": {
       "$ref": "#/$defs/Guidance"
@@ -322,8 +330,7 @@
   },
   "required": [
     "subject_id",
-    "package",
-    "rubric"
+    "package"
   ],
   "title": "EvaluationRequest",
   "type": "object"

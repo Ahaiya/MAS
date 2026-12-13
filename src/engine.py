@@ -133,7 +133,7 @@ class Engine:
         templates: dict[str, ChatPromptTemplate],
         models: dict[str, BaseChatModel],
         runtime: RuntimeConfig = DEFAULT_RUNTIME,
-        configs_ref: str = "",
+        default_rubric: Rubric | None = None,
     ) -> None:
         missing_models = _REQUIRED_MODELS - models.keys()
         if missing_models:
@@ -148,6 +148,7 @@ class Engine:
         self._runtime = runtime
         self._max_workers = runtime.max_workers
         self._gate = ConcurrencyGate(runtime.max_workers)
+        self._default_rubric = default_rubric
         self._default_task: _TaskBinding | None = None
         self._engine_version = engine_version()
         self._model_ids = {
@@ -157,14 +158,10 @@ class Engine:
             stage: prompt_fingerprint(template)
             for stage, template in sorted(self._templates.items())
         }
-        self._configs_ref = (
-            configs_ref
-            if configs_ref
-            else configs_fingerprint(
-                policy=self._policy,
-                prompt_fingerprints=self._prompt_fingerprints,
-                models=self._model_ids,
-            )
+        self._configs_ref = configs_fingerprint(
+            policy=self._policy,
+            prompt_fingerprints=self._prompt_fingerprints,
+            models=self._model_ids,
         )
 
         rater_templates = RaterTemplates(
@@ -220,14 +217,15 @@ class Engine:
             else build_chat_models(load_model_config(resolved_model_config_path))
         )
 
+        rubric = load_rubric(configs_root, task_id) if task_id is not None else None
         engine = cls(
             policy=policy,
             templates=templates,
             models=resolved_models,
             runtime=effective_runtime,
+            default_rubric=rubric,
         )
-        if task_id is not None:
-            rubric = load_rubric(configs_root, task_id)
+        if task_id is not None and rubric is not None:
             # 指引可缺省：没有 guidance.yaml 时是一份空指引，注入的就是空串。
             guidance = load_task_guidance(configs_root, task_id, rubric=rubric)
             engine._default_task = _TaskBinding(
@@ -267,14 +265,14 @@ class Engine:
 
     @staticmethod
     def _build_point_inputs(
-        request: EvaluationRequest, dim: Dim, guidance_text: str
+        request: EvaluationRequest, rubric: Rubric, dim: Dim, guidance_text: str
     ) -> list[RaterInput]:
         return [
             RaterInput(
                 package=request.package,
                 point_id=point.id,
                 dim=dim,
-                scale=request.rubric.scale,
+                scale=rubric.scale,
                 guidance=guidance_text,
             )
             for point in dim.points
@@ -333,6 +331,7 @@ class Engine:
     def _empty_dim_result(
         self,
         request: EvaluationRequest,
+        rubric: Rubric,
         domain: Domain,
         dim: Dim,
         *,
@@ -360,7 +359,7 @@ class Engine:
             points={},
             failed_points=failed_points,
             fingerprints=DimFingerprints(
-                rubric=rubric_fingerprint(dim, request.rubric.scale),
+                rubric=rubric_fingerprint(dim, rubric.scale),
                 score="",
                 guidance=request.guidance.fingerprint(dim.id),
             ),
@@ -377,6 +376,7 @@ class Engine:
     def _assemble_dim_result(
         self,
         request: EvaluationRequest,
+        rubric: Rubric,
         domain: Domain,
         dim: Dim,
         *,
@@ -422,7 +422,7 @@ class Engine:
             points=points_out,
             failed_points=failed_points,
             fingerprints=DimFingerprints(
-                rubric=rubric_fingerprint(dim, request.rubric.scale),
+                rubric=rubric_fingerprint(dim, rubric.scale),
                 score=score_fingerprint(
                     {d.point_id: (d.final_score, d.source.value) for d in decisions}
                 ),
@@ -442,7 +442,7 @@ class Engine:
         )
 
     def _assemble_evaluation_result(
-        self, request: EvaluationRequest, dims: dict[str, DimResult]
+        self, request: EvaluationRequest, rubric: Rubric, dims: dict[str, DimResult]
     ) -> EvaluationResult:
         completed = sum(1 for d in dims.values() if d.status == EvaluationStatus.COMPLETED)
         partial = sum(1 for d in dims.values() if d.status == EvaluationStatus.PARTIAL)
@@ -451,9 +451,9 @@ class Engine:
             request_id=request.request_id,
             subject_id=request.subject_id,
             package_id=request.package.package_id,
-            rubric_id=request.rubric.id,
+            rubric_id=rubric.id,
             status=self._overall_status(dims),
-            scale=request.rubric.scale,
+            scale=rubric.scale,
             dims=dims,
             summary=EvaluationSummary(
                 total_dims=len(dims),
@@ -466,16 +466,22 @@ class Engine:
             meta=self._evaluation_meta(),
         )
 
-    def _resolve_dims(self, request: EvaluationRequest) -> list[tuple[Domain, Dim]]:
-        target_ids = list(request.dims) if request.dims is not None else request.rubric.dim_ids()
+    def _resolve_rubric(self, request: EvaluationRequest) -> Rubric:
+        if request.rubric is not None:
+            return request.rubric
+        if self._default_rubric is not None:
+            return self._default_rubric
+        raise EngineConfigError("请求未提供量规（rubric），且当前 Engine 未配置默认自带量规。")
+
+    def _resolve_dims(self, request: EvaluationRequest, rubric: Rubric) -> list[tuple[Domain, Dim]]:
+        target_ids = list(request.dims) if request.dims is not None else rubric.dim_ids()
         resolved: list[tuple[Domain, Dim]] = []
         for dim_id in target_ids:
-            dim = request.rubric.get_dim(dim_id)
-            domain = request.rubric.get_domain_for_dim(dim_id)
+            dim = rubric.get_dim(dim_id)
+            domain = rubric.get_domain_for_dim(dim_id)
             if dim is None or domain is None:
                 raise ConfigCompileError(
-                    f"二级指标 '{dim_id}' 不在量规 '{request.rubric.id}' 里，"
-                    f"可选：{request.rubric.dim_ids()}"
+                    f"二级指标 '{dim_id}' 不在量规 '{rubric.id}' 里，可选：{rubric.dim_ids()}"
                 )
             resolved.append((domain, dim))
         return resolved
@@ -483,6 +489,7 @@ class Engine:
     def _evaluate_dim(
         self,
         request: EvaluationRequest,
+        rubric: Rubric,
         domain: Domain,
         dim: Dim,
         *,
@@ -495,11 +502,11 @@ class Engine:
             hooks.on_dim_start(dim.id)
 
         guidance_text = request.guidance.for_dim(dim.id)
-        scale = request.rubric.scale
+        scale = rubric.scale
 
         collector = CallTraceCollector()
         run_config = self._run_config(collector, dim_id=dim.id, hooks=hooks, control=control)
-        point_inputs = self._build_point_inputs(request, dim, guidance_text)
+        point_inputs = self._build_point_inputs(request, rubric, dim, guidance_text)
 
         batch_results = self._dual_rater.batch(
             point_inputs, config=run_config, return_exceptions=True
@@ -508,6 +515,7 @@ class Engine:
         if not chains_a:
             dim_result = self._empty_dim_result(
                 request,
+                rubric,
                 domain,
                 dim,
                 stage_traces=collector.stage_traces(),
@@ -536,6 +544,7 @@ class Engine:
         if not outcome.decisions:
             dim_result = self._empty_dim_result(
                 request,
+                rubric,
                 domain,
                 dim,
                 stage_traces=collector.stage_traces(),
@@ -560,6 +569,7 @@ class Engine:
         )
         dim_result = self._assemble_dim_result(
             request,
+            rubric,
             domain,
             dim,
             chains_a=chains_a,
@@ -577,6 +587,7 @@ class Engine:
     async def _aevaluate_dim(
         self,
         request: EvaluationRequest,
+        rubric: Rubric,
         domain: Domain,
         dim: Dim,
         *,
@@ -589,11 +600,11 @@ class Engine:
             hooks.on_dim_start(dim.id)
 
         guidance_text = request.guidance.for_dim(dim.id)
-        scale = request.rubric.scale
+        scale = rubric.scale
 
         collector = CallTraceCollector()
         run_config = self._run_config(collector, dim_id=dim.id, hooks=hooks, control=control)
-        point_inputs = self._build_point_inputs(request, dim, guidance_text)
+        point_inputs = self._build_point_inputs(request, rubric, dim, guidance_text)
 
         batch_results = await self._dual_rater.abatch(
             point_inputs, config=run_config, return_exceptions=True
@@ -602,6 +613,7 @@ class Engine:
         if not chains_a:
             dim_result = self._empty_dim_result(
                 request,
+                rubric,
                 domain,
                 dim,
                 stage_traces=collector.stage_traces(),
@@ -630,6 +642,7 @@ class Engine:
         if not outcome.decisions:
             dim_result = self._empty_dim_result(
                 request,
+                rubric,
                 domain,
                 dim,
                 stage_traces=collector.stage_traces(),
@@ -654,6 +667,7 @@ class Engine:
         )
         dim_result = self._assemble_dim_result(
             request,
+            rubric,
             domain,
             dim,
             chains_a=chains_a,
@@ -668,13 +682,14 @@ class Engine:
             hooks.on_dim_end(dim_result)
         return dim_result
 
-    def _admit_request(self, request: EvaluationRequest) -> list[tuple[Domain, Dim]]:
+    def _admit_request(self, request: EvaluationRequest) -> tuple[Rubric, list[tuple[Domain, Dim]]]:
         validate_package_admission(
             request.package,
             max_units=self._runtime.max_units,
             context_budget_tokens=self._runtime.context_budget_tokens,
         )
-        return self._resolve_dims(request)
+        rubric = self._resolve_rubric(request)
+        return rubric, self._resolve_dims(request, rubric)
 
     def run(
         self,
@@ -687,7 +702,7 @@ class Engine:
         """同步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。
 
         Args:
-            request: 包含三层标识、数据包、量规、可选指引与目标二级指标的请求对象。
+            request: 包含三层标识、数据包、可选量规/指引与目标二级指标的请求对象。
             hooks: 可选进度钩子，接收二级指标与各阶段模型调用事件。
             cancel_token: 可选取消令牌，触发后在下次模型调用前中止并抛 `EvaluationCancelledError`。
             timeout_seconds: 可选整体截止时间（秒），超时抛 `DeadlineExceededError`。
@@ -700,12 +715,12 @@ class Engine:
         )
         if control is not None:
             control.check()
-        targets = self._admit_request(request)
+        rubric, targets = self._admit_request(request)
         results = {
-            dim.id: self._evaluate_dim(request, domain, dim, hooks=hooks, control=control)
+            dim.id: self._evaluate_dim(request, rubric, domain, dim, hooks=hooks, control=control)
             for domain, dim in targets
         }
-        return self._assemble_evaluation_result(request, results)
+        return self._assemble_evaluation_result(request, rubric, results)
 
     async def arun(
         self,
@@ -721,13 +736,13 @@ class Engine:
         )
         if control is not None:
             control.check()
-        targets = self._admit_request(request)
+        rubric, targets = self._admit_request(request)
         results: dict[str, DimResult] = {}
         for domain, dim in targets:
             results[dim.id] = await self._aevaluate_dim(
-                request, domain, dim, hooks=hooks, control=control
+                request, rubric, domain, dim, hooks=hooks, control=control
             )
-        return self._assemble_evaluation_result(request, results)
+        return self._assemble_evaluation_result(request, rubric, results)
 
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         """兼容入口：用构造时绑定的默认任务执行评价并落盘到 `output_dir`。
