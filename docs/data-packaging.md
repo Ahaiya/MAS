@@ -1,6 +1,6 @@
 # PhyLab → MAS v4 数据打包规范
 
-[升级方案](README.md) · [字段定义与 HTTP 契约](contracts.md) · [单篇文本](examples/text.request.json) · [过程包](examples/process.request.json) · [混合包](examples/mixed.request.json)
+[HTTP API 接入指南](api-integration.md) · [核心决策](adr/0011-evidence-based-assessment.md) · [单篇文本](examples/text.request.json) · [过程包](examples/process.request.json) · [混合包](examples/mixed.request.json)
 
 面向 PhyLab 后端与其他材料生产方。MAS 负责依据量规评价材料。平台负责确定评价范围、保留原始记录、核验贡献者、构造可引用单元、提交任务和持久化结果。本文中的类型名是建议映射，业务表名可以不同。
 

@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from src.agents.prompt_builders import (
@@ -8,6 +10,7 @@ from src.agents.prompt_builders import (
     build_rater_scoring_prompt,
     build_rater_select_prompt,
 )
+from src.contracts.errors import EvidenceOutOfBoundsError
 from src.contracts.package import DataPackage, Unit
 from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import FinalDecision, PointScore, RaterChainResult, ScoreSource
@@ -283,3 +286,66 @@ def test_every_stage_descriptor_line_carries_the_level_label() -> None:
         assert (
             '"rank": 1, "label": "待改进", "descriptor": "只提到笼统群体"' in prompt.to_string()
         ), stage
+
+
+def _attributed_target() -> PromptTarget:
+    return PromptTarget(
+        package=DataPackage.model_validate(
+            {
+                "package_id": "private-package",
+                "context": {"target": "artifact", "artifact_scope": "complete"},
+                "provenance": {"secret": "private-provenance"},
+                "units": [
+                    {
+                        "id": 20,
+                        "type": "text",
+                        "markdown": "学生原文 {{ secret }}",
+                        "actor": "student",
+                        "event_id": "e",
+                        "occurred_at": "2026-12-17T10:00:00+08:00",
+                        "source_ref": "private-source",
+                        "metadata": {"secret": "private-metadata"},
+                    },
+                    {"id": 3, "type": "text", "markdown": "AI 建议", "actor": "ai"},
+                ],
+            }
+        ),
+        point=Point(id="p", name="表达", weight=1, descriptors={1: "初步", 2: "充分"}),
+        scale=Scale(min=1, max=2, levels={1: "初步", 2: "充分"}),
+    )
+
+
+def test_model_projection_keeps_attribution_order_and_excludes_private_metadata() -> None:
+    template = load_prompt("configs/prompts/scoring.yaml")
+    rendered = build_rater_scoring_prompt(_attributed_target(), [3, 20], template)
+    result = json.loads(rendered.messages[-1].content)
+    assert result["context"]["whole_artifact_visible"] is True
+    assert [u["id"] for u in result["units"]] == [20, 3]
+    assert result["units"][0]["actor"] == "student"
+    assert result["units"][1]["actor"] == "ai"
+    assert result["units"][0]["event_id"] == "e"
+    assert result["units"][0]["markdown"] == "学生原文 {{ secret }}"
+    assert "private-" not in rendered.to_string()
+
+
+def test_subset_and_preview_boundaries() -> None:
+    template = load_prompt("configs/prompts/scoring.yaml")
+    subset = json.loads(
+        build_rater_scoring_prompt(_attributed_target(), [20], template).messages[-1].content
+    )
+    assert subset["context"]["whole_artifact_visible"] is False
+
+    with pytest.raises(EvidenceOutOfBoundsError):
+        build_rater_scoring_prompt(_attributed_target(), [99], template)
+
+    preview = json.loads(
+        build_rater_select_prompt(
+            _attributed_target(), template, dim_description="", guidance="", preview_bytes=4
+        )
+        .messages[-1]
+        .content
+    )
+    assert preview["context"]["whole_artifact_visible"] is False
+    assert preview["previews"][0]["truncated"] is True
+    assert preview["previews"][0]["preview"] == "学"
+    assert "markdown" not in preview["previews"][0]

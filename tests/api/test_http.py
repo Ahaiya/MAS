@@ -458,7 +458,7 @@ async def test_unimplemented_version_is_rejected_before_model_calls(suffix: str)
 
 @pytest.mark.parametrize("sample", ["text", "process", "mixed"])
 async def test_v4_packaging_examples_through_authenticated_service(sample: str) -> None:
-    body = json.loads(Path(f"docs/v4/examples/{sample}.request.json").read_text())
+    body = json.loads(Path(f"docs/examples/{sample}.request.json").read_text())
 
     def respond_sample(call: LLMCall):
         data = json.loads(call.prompt)

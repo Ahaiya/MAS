@@ -1,6 +1,6 @@
 # MAS HTTP API 接入指南
 
-本文描述当前 v4 接口。评价边界和六阶段提示词见 [v4 设计](v4/README.md)，业务材料打包见 [PhyLab 规范](v4/phylab.md)。
+本文描述当前 v4 接口（`schema_version: 4`）。核心评价决策见 [ADR-0011](adr/0011-evidence-based-assessment.md) 与 [ADR-0012](adr/0012-v4-contract-boundary.md)，业务材料打包见 [数据打包规范](data-packaging.md)。
 
 面向 PhyLab 等业务平台的后端。平台把一次数据快照组装成 `DataPackage`，提交评价后保存任务链接。收到终态后，取回并持久化分数、反馈和证据编号。MAS 不连接平台的业务库。
 
@@ -63,7 +63,6 @@ cancel_url=$(jq -er .cancel_url <<<"$handle")
   "request_id": "req-phylab-demo-001",
   "subject_id": "student-test-001",
   "package_id": "phylab/demo/snapshot-001",
-    "context": {"target": "performance", "stage": "数据分析"},
   "status": "queued",
   "created_at": "2026-12-13T08:30:00Z",
   "poll_url": "/api/v1/evaluations/req-phylab-demo-001",
@@ -194,7 +193,7 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 ### 打包建议
 
-按[数据打包规范](v4/phylab.md)拆分原始贡献与过程事件。学生发言、系统结果和 AI 回复分别标明角色。纯技术副本可以去重，独立操作的失败、改参和修订保留。来源未采集时不得断言学生没有相应表现。
+按[数据打包规范](data-packaging.md)拆分原始贡献与过程事件。学生发言、系统结果和 AI 回复分别标明角色。纯技术副本可以去重，独立操作的失败、改参和修订保留。来源未采集时不得断言学生没有相应表现。
 
 短包直接进入 Extract；长包的 Select 仅排除预览完整且明确无关的单元。截断预览不能成为排除依据。缺证结果使用 `insufficient_evidence` 与空分，不自动补最低分。
 
@@ -202,10 +201,10 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 | 输入 | 说明 |
 |---|---|
-| [单篇文本](v4/examples/text.request.json) → [完整结果](v4/examples/text.result.json) | 无事件、时间和角色也可评价作品；包含自定义二档量规 |
-| [仅过程记录](v4/examples/process.request.json) | 学生操作与平台结果拆分，使用默认 `experiment` 量规 |
-| [操作、对话和报告](v4/examples/mixed.request.json) | 按贡献者、事件与提交版本保留后续修订 |
-| [HTTP 错误示例](v4/examples/http-errors.json) | 未鉴权、旧版本和空材料请求 |
+| [单篇文本](examples/text.request.json) → [完整结果](examples/text.result.json) | 无事件、时间和角色也可评价作品；包含自定义二档量规 |
+| [仅过程记录](examples/process.request.json) | 学生操作与平台结果拆分，使用默认 `experiment` 量规 |
+| [操作、对话和报告](examples/mixed.request.json) | 按贡献者、事件与提交版本保留后续修订 |
+| [HTTP 错误示例](examples/http-errors.json) | 未鉴权、旧版本和空材料请求 |
 
 以上均为合成数据。旧版将多次运行、不同贡献者和推断性评价压成一个摘要的包，应按原始资料重新打包，不能直接升级版本号后沿用。
 

@@ -20,7 +20,7 @@ from src.providers.prompt_loader import load_prompt
 
 
 def test_documented_six_stage_inputs_and_outputs_match_implementation() -> None:
-    root = Path("docs/v4/examples")
+    root = Path("docs/examples")
     request = EvaluationRequest.model_validate_json((root / "text.request.json").read_text())
     result = EvaluationResult.model_validate_json((root / "text.result.json").read_text())
     cases = {c["stage"]: c for c in json.loads((root / "agent-io.json").read_text())["cases"]}

@@ -138,7 +138,7 @@ def test_v4_example_packages_round_trip(name: str) -> None:
     import json
     from pathlib import Path
 
-    payload = json.loads(Path(f"docs/v4/examples/{name}.request.json").read_text())
+    payload = json.loads(Path(f"docs/examples/{name}.request.json").read_text())
     package = DataPackage.model_validate(payload["package"])
     restored = DataPackage.model_validate_json(package.model_dump_json())
     assert restored == package

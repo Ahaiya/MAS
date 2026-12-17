@@ -664,7 +664,7 @@ def test_run_request_accepts_text_with_custom_rubric(
         [
             "run-request",
             "--request",
-            "docs/v4/examples/text.request.json",
+            "docs/examples/text.request.json",
             "--output-dir",
             str(tmp_path),
         ],
@@ -681,7 +681,7 @@ def test_run_request_accepts_text_with_custom_rubric(
 def test_run_request_rejects_old_version_before_loading_models(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    body = json.loads(Path("docs/v4/examples/text.request.json").read_text())
+    body = json.loads(Path("docs/examples/text.request.json").read_text())
     body["schema_version"] = 3
     path = tmp_path / "old.json"
     path.write_text(json.dumps(body))

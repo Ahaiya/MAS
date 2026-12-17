@@ -6,7 +6,7 @@
 - 仓库规范：[AGENTS.md](../AGENTS.md)
 - 领域术语：[CONTEXT.md](../CONTEXT.md)
 - 对接与数据打包规范：[api-integration.md](api-integration.md)
-- 正式入参/出参 Schema（`schema_version: 3`）：[evaluation_request.schema.json](schemas/evaluation_request.schema.json)、[evaluation_result.schema.json](schemas/evaluation_result.schema.json)
+- 正式入参/出参 Schema（`schema_version: 4`）：[evaluation_request.schema.json](schemas/evaluation_request.schema.json)、[evaluation_result.schema.json](schemas/evaluation_result.schema.json)
 - 轻量 LangChain 与框架选型决策：[ADR-0007](adr/0007-langchain-lightweight.md)
 
 ---
@@ -19,10 +19,10 @@
 - 开箱即可被调用方通过 HTTP + JSON + Bearer Token 正式联调，并通过仓库全部五项提交前检查。
 
 ### 非目标
-- **不改评价逻辑与提示词**：不修改 `src/agents/`、`src/policies/`、`configs/prompts/` 与离线产物快照。
-- **不改核心契约**：直接复用 `EvaluationRequest` 与 `EvaluationResult`（`schema_version: 3`），不破坏 `docs/schemas/*.schema.json` 一致性测试。
-- **不做业务方数据打包**：业务平台自行按 [api-integration.md](api-integration.md) 组装标准 `DataPackage`。
-- **不引入重框架与外部存储**：不使用 LangServe 或 LangGraph；首版任务状态采用进程内可替换的 `JobStore` 协议，不强制引入 Redis/数据库。
+- **不在 HTTP 层写评价规则**：评分、仲裁、准入与提示词编排全部留在引擎层，HTTP 层只做协议适配。
+- **不维护多版本契约兼容**：直接复用 `EvaluationRequest` 与 `EvaluationResult`（`schema_version: 4`），与 `docs/schemas/*.schema.json` 严格同步，见 [ADR-0012](adr/0012-v4-contract-boundary.md)。
+- **不做业务方数据打包**：业务平台自行按 [api-integration.md](api-integration.md) 与 [data-packaging.md](data-packaging.md) 组装标准 `DataPackage`。
+- **不引入重框架与外部存储**：不使用 LangServe 或 LangGraph；任务状态采用进程内可替换的 `JobStore` 协议，不强制引入 Redis/数据库。
 
 ---
 

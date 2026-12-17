@@ -12,7 +12,7 @@ cp .env.example .env      # 填入各厂商的密钥
 uv run scripts/cli.py config validate --task experiment
 ```
 
-`config validate` 会按树形输出量规结构，并检查仲裁策略、五套提示词、量规与评阅指引以及 `model_config.yaml`。它不读取密钥，所以在没有 `.env` 的 CI 环境里也能运行。
+`config validate` 会按树形输出量规结构，并检查仲裁策略、六套提示词、量规与评阅指引以及 `model_config.yaml`。它不读取密钥，所以在没有 `.env` 的 CI 环境里也能运行。
 
 ## HTTP 服务
 
@@ -54,7 +54,7 @@ uv run scripts/cli.py eval --task experiment --submission 2025213223 --dim A1
 uv run scripts/cli.py eval --task experiment --submission 2025213223
 
 # 使用完整 v4 请求（含自定义量规），结果写入指定目录
-uv run scripts/cli.py run-request --request docs/v4/examples/text.request.json --output-dir artifacts
+uv run scripts/cli.py run-request --request docs/examples/text.request.json --output-dir artifacts
 
 # 查看某次运行时发给模型的 prompt（不调用 LLM）
 uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 --point D1-1 --stage score
@@ -100,11 +100,13 @@ artifacts/{task}/{submission}/
 作为进程级库接入服务时，使用 `Engine.from_configs("configs", "experiment")` 构造常驻实例（传入任务 ID 以加载默认自带量规；省略则要求每次请求自带量规），通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
 
 出入参的正式契约说明、JSON Schema（`schema_version: 4`）与 HTTP 服务规格位于：
-- 对接与数据打包规范：[docs/api-integration.md](docs/api-integration.md)
+- HTTP API 接入指南：[docs/api-integration.md](docs/api-integration.md)
+- 业务数据打包规范：[docs/data-packaging.md](docs/data-packaging.md)
 - HTTP 服务实现规格：[docs/api-service-spec.md](docs/api-service-spec.md)
 - 入参 Schema：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
 - 出参 Schema：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
+- 请求与结果样例：[docs/examples/](docs/examples/)
 
-当前正文契约为 `schema_version: 4`，HTTP 路由仍为 `/api/v1`。缺证评分、两级反馈、数据打包和样例见 [v4 文档](docs/v4/README.md)。`runtime.select_preview_bytes`（默认 400）控制预览长度，`output_reserve_tokens`（默认 4096）用于消息、工具 Schema 与输出空间的预算检查，并作为模型默认 `max_tokens` 上限；显式模型上限不得超过预留。
+当前正文契约为 `schema_version: 4`，HTTP 路由仍为 `/api/v1`。缺证评分与两级反馈决策见 [ADR-0011](docs/adr/0011-evidence-based-assessment.md) 和 [ADR-0012](docs/adr/0012-v4-contract-boundary.md)。`runtime.select_preview_bytes`（默认 400）控制预览长度，`output_reserve_tokens`（默认 4096）用于消息、工具 Schema 与输出空间的预算检查，并作为模型默认 `max_tokens` 上限；显式模型上限不得超过预留。
 
 模型配置必须包含 `rater_1`、`rater_2`、`rater_3`、`feedback`、`overall_feedback` 五个角色；密钥不进入结果或指纹。

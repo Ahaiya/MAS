@@ -348,15 +348,6 @@ def test_missing_required_provider_raises_at_construction(configs_root: Path) ->
         )
 
 
-def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path) -> None:
-    """没有 rater_3 时构造 Engine 不该报错——只有真正触发仲裁才需要它。"""
-    engine = _engine(configs_root)  # 没有传 rater_3
-
-    results = engine.evaluate(_package(), dim="D1")  # 一致场景，用不到 rater_3
-
-    assert results["D1"].feedback_report.points["D1-1"].source == "consensus"
-
-
 def test_missing_rater_3_rejected_before_execution(configs_root: Path) -> None:
     from src.contracts.errors import EngineConfigError
 

@@ -17,7 +17,7 @@ from tests.support.responses import overall_response
 
 def request() -> EvaluationRequest:
     return EvaluationRequest.model_validate_json(
-        Path("docs/v4/examples/text.request.json").read_text()
+        Path("docs/examples/text.request.json").read_text()
     )
 
 

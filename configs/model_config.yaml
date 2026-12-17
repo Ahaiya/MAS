@@ -30,8 +30,7 @@ providers:
       extra_body:
           enable_thinking: false
 
-  # 仲裁评委：只在双链分歧时被调用。缺省整个条目也能启动，
-  # 但真触发仲裁时会报错——不静默兜底。
+  # 仲裁评委：启动时必须配置，只在双链分歧时调用。
   rater_3:
     client: deepseek
     model: "deepseek-chat"
