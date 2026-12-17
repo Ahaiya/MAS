@@ -10,9 +10,9 @@ configuration schema：评阅指引与仲裁策略。
 from __future__ import annotations
 
 import hashlib
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class Guidance(BaseModel):
@@ -66,16 +66,7 @@ class Guidance(BaseModel):
 
 
 class AdjudicationPolicy(BaseModel):
-    """从 `configs/adjudication.yaml` 读出的仲裁策略。
-
-    两条触发规则各由一个整数决定，没有通用规则引擎——加规则一定要改代码。
-
-    Attributes:
-        score_gap_threshold: 任意观测点上两位评委分差 > 此值即触发仲裁。
-        drift_min_points: 分差恰为 1 且同向的观测点数 ≥ 此值时，
-            这些观测点全部触发仲裁（≤ 0 表示关闭该规则）。"""
+    """v4 任意分数或证据状态分歧均仲裁。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-
-    score_gap_threshold: StrictInt
-    drift_min_points: StrictInt
+    mode: Literal["any_disagreement"] = "any_disagreement"

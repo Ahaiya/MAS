@@ -1,0 +1,35 @@
+[
+  {
+    "case": "unauthorized",
+    "http_status": 401,
+    "body": {
+      "error": {
+        "code": "UNAUTHORIZED",
+        "message": "请提供有效的 Bearer Token。",
+        "request_id": null
+      }
+    }
+  },
+  {
+    "case": "wrong_version",
+    "http_status": 422,
+    "body": {
+      "error": {
+        "code": "VALIDATION_ERROR",
+        "message": "参数 body.schema_version 校验失败（value_error）。",
+        "request_id": "req-text-01"
+      }
+    }
+  },
+  {
+    "case": "empty_material",
+    "http_status": 400,
+    "body": {
+      "error": {
+        "code": "INPUT_REJECTED",
+        "message": "数据包 'empty' 没有任何证据单元（units 为空）。",
+        "request_id": "req-text-01"
+      }
+    }
+  }
+]

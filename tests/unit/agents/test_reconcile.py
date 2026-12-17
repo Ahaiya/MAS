@@ -28,7 +28,7 @@ def _dim() -> Dim:
 
 
 def _policy() -> AdjudicationPolicy:
-    return AdjudicationPolicy(score_gap_threshold=1, drift_min_points=2)
+    return AdjudicationPolicy()
 
 
 def _package() -> DataPackage:
@@ -40,15 +40,18 @@ def _package() -> DataPackage:
 
 def _chain(rater_id: str, point_id: str, score_val: int) -> RaterChainResult:
     return RaterChainResult(
+        selection_mode="exclude",
+        excluded_unit_ids=[],
         rater_id=rater_id,
         point_id=point_id,
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=PointScore(
-            score=score_val,
+        decision=PointScore(
+            assessment_status="scored",
+            evidence_gap=None,
+            proposed_score=score_val,
             supporting_unit_ids=[0],
             rationale="r",
-            confidence=0.8,
         ),
     )
 
@@ -98,7 +101,7 @@ def test_all_consensus_does_not_call_rater_3() -> None:
     assert {d.point_id: d.final_score for d in decisions} == {"A4-1": 3, "A4-2": 4, "A4-3": 5}
 
 
-def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministically() -> None:
+def test_isolated_diff_of_one_triggers_adjudication() -> None:
     chains_a = [
         _chain("rater_1", "A4-1", 3),
         _chain("rater_1", "A4-2", 4),
@@ -110,11 +113,27 @@ def test_isolated_diff_of_one_is_consensus_and_picks_first_chain_deterministical
         _chain("rater_2", "A4-3", 5),
     ]
 
-    decisions = reconcile.reconcile(_request(chains_a, chains_b))
+    decisions = reconcile.reconcile(
+        _request(chains_a, chains_b),
+        adjudicator_runtime=AdjudicatorRuntime(
+            model=fake_model(
+                [
+                    {
+                        "assessment_status": "scored",
+                        "proposed_score": 3,
+                        "supporting_unit_ids": [0],
+                        "rationale": "依据",
+                        "evidence_gap": None,
+                    }
+                ]
+            ),
+            template=_adjudication_template(),
+        ),
+    )
     by_point = {d.point_id: d for d in decisions}
 
-    assert by_point["A4-1"].source == ScoreSource.CONSENSUS
-    assert by_point["A4-1"].agreement == Agreement.WITHIN_THRESHOLD
+    assert by_point["A4-1"].source == ScoreSource.ADJUDICATED
+    assert by_point["A4-1"].agreement == Agreement.DISAGREED
     assert by_point["A4-1"].final_score == 3
     assert by_point["A4-2"].agreement == Agreement.IDENTICAL
     assert by_point["A4-3"].agreement == Agreement.IDENTICAL
@@ -134,9 +153,10 @@ def test_score_distance_over_one_triggers_adjudication() -> None:
     rater_3_provider = fake_model(
         [
             {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 3,
                 "supporting_unit_ids": [0],
-                "confidence": 0.9,
                 "rationale": "仲裁",
             }
         ]
@@ -173,8 +193,20 @@ def test_adjacent_drift_across_two_points_triggers_adjudication() -> None:
     ]
     rater_3_provider = fake_model(
         [
-            {"proposed_score": 3, "supporting_unit_ids": [0]},
-            {"proposed_score": 4, "supporting_unit_ids": [0]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+            },
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+            },
         ]
     )
 
@@ -212,7 +244,17 @@ def test_missing_rater_3_provider_is_fine_when_no_conflict() -> None:
 def test_adjudicated_decision_unit_ids_resolve_back_to_source_text() -> None:
     chains_a = [_chain("rater_1", "A4-1", 2)]
     chains_b = [_chain("rater_2", "A4-1", 4)]
-    rater_3_provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [2, 3]}])
+    rater_3_provider = fake_model(
+        [
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [2, 3],
+            }
+        ]
+    )
     package = _package()
 
     decisions = reconcile.reconcile(

@@ -13,7 +13,7 @@ from src.contracts.scoring import FinalDecision
 
 def aggregate_final_decisions(
     decisions: list[FinalDecision], weights: Mapping[str, float]
-) -> float:
+) -> float | None:
     """二级指标分 = 各观测点 final_score 按 `weight` 的加权平均。
 
     权重来自量规（`dimensions[].weight`），由 `rubric_validation` 保证必填且
@@ -31,9 +31,8 @@ def aggregate_final_decisions(
     Raises:
         ValueError: decisions 为空。
         KeyError:   某个观测点 code 不在 weights 中（量规与决策对不上）。"""
-    if not decisions:
-        raise ValueError("aggregate_final_decisions: decisions 不能为空")
-    return aggregate_scores({d.point_id: d.final_score for d in decisions}, weights)
+    scores = {d.point_id: d.final_score for d in decisions if d.final_score is not None}
+    return aggregate_scores(scores, weights) if scores else None
 
 
 def aggregate_scores(scores: Mapping[str, float], weights: Mapping[str, float]) -> float:

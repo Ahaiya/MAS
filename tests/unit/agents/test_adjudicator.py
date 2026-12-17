@@ -40,15 +40,18 @@ def _chain(
     rater_id: str, score_val: int, evidence_unit_ids, rationale: str = "r"
 ) -> RaterChainResult:
     return RaterChainResult(
+        selection_mode="exclude",
+        excluded_unit_ids=[],
         rater_id=rater_id,
         point_id="A4-1",
         selected_unit_ids=list(evidence_unit_ids),
         evidence_unit_ids=list(evidence_unit_ids),
-        score=PointScore(
-            score=score_val,
+        decision=PointScore(
+            assessment_status="scored",
+            evidence_gap=None,
+            proposed_score=score_val,
             supporting_unit_ids=list(evidence_unit_ids),
             rationale=rationale,
-            confidence=0.8,
         ),
     )
 
@@ -71,9 +74,10 @@ def test_adjudicate_produces_point_score_from_scripted_response() -> None:
     provider = fake_model(
         [
             {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 4,
                 "supporting_unit_ids": [2],
-                "confidence": 0.9,
                 "rationale": "仲裁理由",
             }
         ]
@@ -83,13 +87,23 @@ def test_adjudicate_produces_point_score_from_scripted_response() -> None:
 
     result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
-    assert result.score == 4
+    assert result.proposed_score == 4
     assert result.supporting_unit_ids == [2]
     assert result.rationale == "仲裁理由"
 
 
 def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
-    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [2]}])
+    provider = fake_model(
+        [
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [2],
+            }
+        ]
+    )
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
@@ -99,7 +113,17 @@ def test_adjudicate_can_cite_unit_not_seen_by_either_rater() -> None:
 
 
 def test_adjudicate_rejects_unit_id_outside_package() -> None:
-    provider = fake_model([{"proposed_score": 3, "supporting_unit_ids": [999]}])
+    provider = fake_model(
+        [
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [999],
+            }
+        ]
+    )
     chain_a = _chain("rater_1", 2, [0])
     chain_b = _chain("rater_2", 4, [1])
 
@@ -107,29 +131,40 @@ def test_adjudicate_rejects_unit_id_outside_package() -> None:
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
-def test_adjudicate_allows_empty_supporting_unit_ids_when_no_evidence() -> None:
-    """ADR-0009：数据包确无相关证据时，允许仲裁返回空 supporting_unit_ids。"""
+def test_adjudicate_allows_empty_evidence_only_for_insufficient_status() -> None:
     provider = fake_model(
-        [{"proposed_score": 1, "supporting_unit_ids": [], "rationale": "全包缺乏相关证据"}]
+        [
+            {
+                "assessment_status": "insufficient_evidence",
+                "proposed_score": None,
+                "supporting_unit_ids": [],
+                "rationale": "材料不足",
+                "evidence_gap": "缺少学生解释",
+            }
+        ]
     )
-    chain_a = _chain("rater_1", 1, [])
-    chain_b = _chain("rater_2", 3, [1])
-
-    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
-
-    assert result.score == 1
+    result = adjudicator.adjudicate(
+        _request(_chain("a", 2, [0]), _chain("b", 4, [1])), provider, _template()
+    )
+    assert result.proposed_score is None
     assert result.supporting_unit_ids == []
 
 
-def test_adjudicate_allows_omitted_supporting_unit_ids_as_empty() -> None:
-    provider = fake_model([{"proposed_score": 1}])
-    chain_a = _chain("rater_1", 1, [])
-    chain_b = _chain("rater_2", 3, [1])
-
-    result = adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
-
-    assert result.score == 1
-    assert result.supporting_unit_ids == []
+def test_adjudicate_rejects_missing_citations_field() -> None:
+    provider = fake_model(
+        [
+            {
+                "assessment_status": "insufficient_evidence",
+                "proposed_score": None,
+                "rationale": "材料不足",
+                "evidence_gap": "缺少学生解释",
+            }
+        ]
+    )
+    with pytest.raises(StructuredOutputError):
+        adjudicator.adjudicate(
+            _request(_chain("a", 2, [0]), _chain("b", 4, [1])), provider, _template()
+        )
 
 
 def test_adjudicate_rejects_a_response_without_a_score() -> None:
@@ -141,15 +176,17 @@ def test_adjudicate_rejects_a_response_without_a_score() -> None:
         adjudicator.adjudicate(_request(chain_a, chain_b), provider, _template())
 
 
-def test_adjudicate_prompt_shows_both_rationales_but_not_scores() -> None:
-    chain_a = _chain("rater_1", 2, [0], rationale="只覆盖了一类用户")
-    chain_b = _chain("rater_2", 4, [1], rationale="识别了多类用户及其差异")
-    target = PromptTarget(package=_package(), point=_POINT, scale=_SCALE)
+def test_adjudicate_prompt_hides_raters_and_uses_final_citations() -> None:
+    import json
 
-    prompt = build_adjudication_prompt(target, chain_a, chain_b, template=_template())
-
-    assert "只覆盖了一类用户" in prompt
-    assert "识别了多类用户及其差异" in prompt
-    cited_lines = [line.strip() for line in prompt.splitlines() if "cited units" in line]
-    assert cited_lines == ["cited units: [0]", "cited units: [1]"]
-    assert "0.8" not in prompt
+    a = _chain("private-a", 2, [0], "PRIVATE REASON A")
+    b = _chain("private-b", 4, [1], "PRIVATE REASON B")
+    a = a.model_copy(update={"evidence_unit_ids": [0, 2]})
+    prompt = build_adjudication_prompt(
+        PromptTarget(_package(), _POINT, _SCALE), a, b, template=_template()
+    )
+    data = json.loads(prompt.messages[-1].content)
+    assert data["cited_unit_ids"] == [0, 1]
+    assert [u["id"] for u in data["units"]] == [0, 1, 2]
+    assert "PRIVATE" not in prompt.to_string()
+    assert "private-a" not in prompt.to_string()

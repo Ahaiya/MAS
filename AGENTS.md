@@ -10,15 +10,15 @@ MAS 是一个量规化的评价引擎：输入「数据包（DataPackage）+（�
 |---|---|
 | `src/contracts/` | 跨阶段与 API 边界数据结构（`EvaluationRequest` / `EvaluationResult` / `Rubric` / `DataPackage` / `MasError`） |
 | `src/policies/` | 纯领域规则：仲裁触发、加权聚合、输入准入检查 |
-| `src/agents/` | 各阶段的 LLM 调用与并发编排：select / extract / score / adjudicate / feedback |
+| `src/agents/` | 各阶段的 LLM 调用与并发编排：select / extract / score / adjudicate / feedback / overall_feedback |
 | `src/providers/` | 模型接入：按 provider 条目建 LangChain ChatModel、加载提示词；不含领域概念 |
 | `src/config/`、`src/engine_config.py` | 配置加载与校验 |
-| `src/artifacts.py` | 离线三文件产物原子落盘（`ArtifactSink`） |
+| `src/artifacts.py` | 逐指标三文件与请求级结果原子落盘（`ArtifactSink`） |
 | `src/engine.py` | 进程级引擎门面（`run` / `arun` 与兼容入口 `evaluate`） |
 | `src/api/` | FastAPI 协议适配、任务注册、调度与进度推送 |
 | `scripts/cli.py`、`scripts/serve.py` | 命令行与 HTTP 服务入口 |
 | `configs/` | 模型、仲裁策略、提示词、各任务的量规；只放程序会读的文件 |
-| `docs/schemas/` | 导出的 API JSON Schema（`schema_version: 3`），由单测钉死与模型同步 |
+| `docs/schemas/` | 导出的 API JSON Schema（`schema_version: 4`），由单测钉死与模型同步 |
 
 ## 常用命令
 

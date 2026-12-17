@@ -5,7 +5,7 @@
     providers:            # 角色 → 模型端点绑定，键名即 Engine 消费的角色名
       rater_1: {client, model, api_base, api_key_env, params}
       rater_2: ...
-      rater_3: ...        # 可选，只在真正触发仲裁时才需要
+      rater_3: ...        # 启动时必需
       feedback: ...
     runtime:              # 运行期参数，整段或逐字段都可省略
       max_workers, timeout_seconds, max_retries, context_budget_tokens
@@ -29,7 +29,7 @@ from src.providers.chat_models import (
     read_api_keys,
 )
 
-REQUIRED_PROVIDERS = ("rater_1", "rater_2", "feedback")
+REQUIRED_PROVIDERS = ("rater_1", "rater_2", "rater_3", "feedback", "overall_feedback")
 
 
 class RuntimeConfig(BaseModel):
@@ -45,6 +45,9 @@ class RuntimeConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
+    select_skip_tokens: int = Field(default=8000, ge=0)
+    select_preview_bytes: int = Field(default=400, ge=1)
+    output_reserve_tokens: int = Field(default=4096, ge=1)
     max_workers: int = Field(default=8, ge=1)
     timeout_seconds: float = Field(default=60.0, gt=0)
     max_retries: int = Field(default=3, ge=0)
@@ -69,8 +72,18 @@ class ModelConfig(BaseModel):
         if missing:
             raise ValueError(
                 f"providers 缺少必需角色：{missing}。"
-                "rater_1/rater_2 是独立双链路评价所必需，feedback 每次评价都要用"
+                "v4 启动必须配置双评委、仲裁、逐点反馈和整体反馈全部角色"
             )
+        for role, entry in self.providers.items():
+            output_limit = entry.params.get("max_tokens", self.runtime.output_reserve_tokens)
+            if (
+                type(output_limit) is not int
+                or not 1 <= output_limit <= self.runtime.output_reserve_tokens
+            ):
+                raise ValueError(
+                    f"providers.{role}.params.max_tokens 必须为正整数且不超过 "
+                    "runtime.output_reserve_tokens"
+                )
         return self
 
 
@@ -140,7 +153,7 @@ def load_runtime_config(path: Path) -> RuntimeConfig:
 def build_chat_models(config: ModelConfig) -> dict[str, BaseChatModel]:
     """按 model_config 为每个角色建一个 ChatModel。
 
-    rater_3 允许缺失——它只在真正触发仲裁时才需要，报错时机在 reconcile。
+    启动时绑定双评委、仲裁、逐点反馈和整体反馈全部五个角色。
 
     Raises:
         EngineConfigError: 某个 api_key_env 在环境里没有值。
@@ -152,7 +165,9 @@ def build_chat_models(config: ModelConfig) -> dict[str, BaseChatModel]:
     runtime = config.runtime
     return {
         role: build_chat_model(
-            entry,
+            entry.model_copy(
+                update={"params": {"max_tokens": runtime.output_reserve_tokens, **entry.params}}
+            ),
             api_key=keys[entry.api_key_env],
             timeout_seconds=runtime.timeout_seconds,
             max_retries=runtime.max_retries,

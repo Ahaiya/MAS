@@ -1,12 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "mas://schemas/v3/evaluation_request.schema.json",
-  "x-schema-version": 3,
+  "$id": "mas://schemas/v4/evaluation_request.schema.json",
+  "x-schema-version": 4,
   "$defs": {
     "DataPackage": {
-      "description": "引擎的最小输入单元：量规 + DataPackage → 评价。\n\nAttributes:\n    package_id: 本次数据快照的唯一标识（与 `unit_ids` 绑定，避免重打包后编号漂移）。\n    units: 全局唯一编号的 Unit 列表。\n    provenance: 溯源信息（由产出方填写，引擎不解读）。",
+      "additionalProperties": false,
+      "description": "绑定不可变快照标识、阅读顺序和包内唯一编号的数据包。",
       "properties": {
         "package_id": {
+          "minLength": 1,
           "title": "Package Id",
           "type": "string"
         },
@@ -16,6 +18,9 @@
           },
           "title": "Units",
           "type": "array"
+        },
+        "context": {
+          "$ref": "#/$defs/PackageContext"
         },
         "provenance": {
           "additionalProperties": true,
@@ -111,6 +116,46 @@
         }
       },
       "title": "Guidance",
+      "type": "object"
+    },
+    "PackageContext": {
+      "additionalProperties": false,
+      "description": "说明评价对象、任务阶段与作品完整范围。",
+      "properties": {
+        "target": {
+          "default": "artifact",
+          "enum": [
+            "artifact",
+            "performance"
+          ],
+          "title": "Target",
+          "type": "string"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stage"
+        },
+        "artifact_scope": {
+          "default": "unknown",
+          "enum": [
+            "complete",
+            "excerpt",
+            "unknown"
+          ],
+          "title": "Artifact Scope",
+          "type": "string"
+        }
+      },
+      "title": "PackageContext",
       "type": "object"
     },
     "Point": {
@@ -213,7 +258,8 @@
       "type": "object"
     },
     "Unit": {
-      "description": "一个最小可引用证据片段。\n\nAttributes:\n    id: 包内唯一整数编号，跨多来源共享同一编号空间。\n    markdown: 单元正文（Markdown 文本），引擎喂给评委的唯一内容字段。\n    type: 片段类型，产出方原值，不做枚举限制。\n    source_file: 可选，文档类来源的文件名（兼容文档解析器）。\n    page: 可选，文档类来源的页码，0 起（兼容文档解析器）。\n    source_ref: 可选，调用方原生记录定位键（如 `\"analysis_job:job_dae65cdc94\"`）。\n    metadata: 可选，调用方附加定位/时间/角色等元数据，引擎透传不解读。",
+      "additionalProperties": false,
+      "description": "保留原意、可独立定位的材料片段，支持作品和多方过程记录。",
       "properties": {
         "id": {
           "title": "Id",
@@ -224,12 +270,52 @@
           "type": "string"
         },
         "type": {
+          "minLength": 1,
           "title": "Type",
           "type": "string"
+        },
+        "actor": {
+          "default": "unknown",
+          "enum": [
+            "student",
+            "system",
+            "ai",
+            "teacher",
+            "unknown"
+          ],
+          "title": "Actor",
+          "type": "string"
+        },
+        "event_id": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Event Id"
+        },
+        "occurred_at": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Occurred At"
         },
         "source_file": {
           "anyOf": [
             {
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -242,6 +328,7 @@
         "page": {
           "anyOf": [
             {
+              "minimum": 0,
               "type": "integer"
             },
             {
@@ -254,6 +341,7 @@
         "source_ref": {
           "anyOf": [
             {
+              "minLength": 1,
               "type": "string"
             },
             {
@@ -282,8 +370,8 @@
   "description": "一次评价请求的完整 API 输入。\n\n`rubric` 可省略：省略时使用引擎启动时加载的默认自带量规；传入时以调用方量规为准。",
   "properties": {
     "schema_version": {
-      "default": 3,
-      "minimum": 1,
+      "const": 4,
+      "default": 4,
       "title": "Schema Version",
       "type": "integer"
     },

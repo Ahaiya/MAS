@@ -1,20 +1,22 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "run_id": "<run_id>",
-  "configs_ref": "3349e9ebc8c23c99",
+  "configs_ref": "fbb99d8f4bb98fc9",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
+    "overall_feedback": "scripted",
     "rater_1": "scripted",
     "rater_2": "scripted",
     "rater_3": "scripted"
   },
   "prompt_fingerprints": {
-    "adjudication": "345ec096e84def7d",
-    "extraction": "a22c6eeb8c02cff9",
-    "feedback": "e54c4f1628b0e3b5",
-    "scoring": "97563c89cb1a01d7",
-    "select": "3914cce3dea5c701"
+    "adjudication": "5686923ba27dbd73",
+    "extraction": "4fa0f937aa7bb1b8",
+    "feedback": "9326daa90562b24b",
+    "overall_feedback": "486dfc5d0070d74b",
+    "scoring": "790db134729bbbdc",
+    "select": "9e4215d66b208edc"
   },
   "dim_id": "D2",
   "total_tokens": 480,
@@ -22,6 +24,7 @@
   "adjudicated_points": [],
   "stage_traces": [
     {
+      "status": "completed",
       "stage": "select",
       "rater": "rater_1",
       "point_id": "D2-1",
@@ -30,6 +33,7 @@
       "ms": "<ms>"
     },
     {
+      "status": "completed",
       "stage": "select",
       "rater": "rater_2",
       "point_id": "D2-1",
@@ -38,6 +42,7 @@
       "ms": "<ms>"
     },
     {
+      "status": "completed",
       "stage": "extract",
       "rater": "rater_1",
       "point_id": "D2-1",
@@ -46,6 +51,7 @@
       "ms": "<ms>"
     },
     {
+      "status": "completed",
       "stage": "extract",
       "rater": "rater_2",
       "point_id": "D2-1",
@@ -54,6 +60,7 @@
       "ms": "<ms>"
     },
     {
+      "status": "failed",
       "stage": "score",
       "rater": "rater_1",
       "point_id": "D2-1",
@@ -62,6 +69,7 @@
       "ms": "<ms>"
     },
     {
+      "status": "completed",
       "stage": "score",
       "rater": "rater_2",
       "point_id": "D2-1",
@@ -73,11 +81,12 @@
   "failed_points": [
     {
       "point_id": "D2-1",
+      "code": "EVIDENCE_OUT_OF_BOUNDS",
       "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
     }
   ],
   "guidance": "本轮实验是单摆测重力加速度。",
   "guidance_fingerprint": "7b75e49007807aa2",
   "rubric_fingerprint": "99a9e55b5d2aa2bc",
-  "score_fingerprint": ""
+  "score_fingerprint": "v4:b5295d2432d7aef4"
 }

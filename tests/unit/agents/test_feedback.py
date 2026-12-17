@@ -36,9 +36,12 @@ def _decision(
     point_id: str, score_val: int, source: ScoreSource, unit_ids, rationale: str = "定分理由"
 ) -> FinalDecision:
     return FinalDecision(
+        assessment_status="scored",
+        evidence_gap=None,
         point_id=point_id,
         final_score=score_val,
         source=source,
+        agreement="disagreed" if source == ScoreSource.ADJUDICATED else "identical",
         unit_ids=list(unit_ids),
         rationale=rationale,
     )
@@ -46,15 +49,18 @@ def _decision(
 
 def _chain(rater_id: str, point_id: str, score_val: int) -> RaterChainResult:
     return RaterChainResult(
+        selection_mode="exclude",
+        excluded_unit_ids=[],
         rater_id=rater_id,
         point_id=point_id,
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=PointScore(
-            score=score_val,
+        decision=PointScore(
+            assessment_status="scored",
+            evidence_gap=None,
+            proposed_score=score_val,
             supporting_unit_ids=[0],
             rationale="r",
-            confidence=0.8,
         ),
     )
 
@@ -76,7 +82,7 @@ def test_build_radar_data_returns_score_per_point_sorted() -> None:
 
 def test_generate_feedback_text_returns_llm_content() -> None:
     decision = _decision("A4-1", 3, ScoreSource.CONSENSUS, [0])
-    provider = fake_model(["做得不错，继续加油。"])
+    provider = fake_model([{"feedback": "做得不错，继续加油。"}])
 
     target = PromptTarget(package=_package(), point=_POINTS[0], scale=_SCALE)
     text = feedback.generate_feedback_text(
@@ -92,7 +98,9 @@ def test_build_feedback_report_has_dim_score_radar_and_per_point_fields() -> Non
         _decision("A4-2", 5, ScoreSource.ADJUDICATED, [2]),
     ]
     feedback_by_point = {"A4-1": "反馈1", "A4-2": "反馈2"}
-    provider = ScriptedChatModel(responder=lambda call: feedback_by_point[str(call.point_id)])
+    provider = ScriptedChatModel(
+        responder=lambda call: {"feedback": feedback_by_point[str(call.point_id)]}
+    )
 
     result = feedback.build_feedback_report(
         FeedbackInput(package=_package(), decisions=decisions, dim=_dim(), scale=_SCALE),
@@ -106,6 +114,8 @@ def test_build_feedback_report_has_dim_score_radar_and_per_point_fields() -> Non
         RadarPoint(point_id="A4-2", score=5),
     ]
     assert result.points["A4-1"] == PointFeedback(
+        assessment_status="scored",
+        evidence_gap=None,
         final_score=3,
         source=ScoreSource.CONSENSUS,
         implicit=False,
@@ -113,8 +123,11 @@ def test_build_feedback_report_has_dim_score_radar_and_per_point_fields() -> Non
         feedback="反馈1",
     )
     assert result.points["A4-2"] == PointFeedback(
+        assessment_status="scored",
+        evidence_gap=None,
         final_score=5,
         source=ScoreSource.ADJUDICATED,
+        agreement="disagreed",
         implicit=False,
         unit_ids=[2],
         feedback="反馈2",
@@ -123,7 +136,7 @@ def test_build_feedback_report_has_dim_score_radar_and_per_point_fields() -> Non
 
 def test_feedback_report_unit_ids_resolve_back_to_package_text() -> None:
     decisions = [_decision("A4-1", 3, ScoreSource.CONSENSUS, [3, 4])]
-    provider = fake_model(["反馈"])
+    provider = fake_model([{"feedback": "反馈"}])
     package = _package()
 
     result = feedback.build_feedback_report(

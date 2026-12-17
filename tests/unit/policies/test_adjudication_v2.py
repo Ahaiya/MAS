@@ -1,118 +1,50 @@
+"""v4 对状态和分数的全部分歧触发仲裁。"""
+
+import pytest
+
 from src.contracts.configuration import AdjudicationPolicy
 from src.contracts.scoring import PointScore, RaterChainResult
 from src.policies.adjudication import needs_adjudication
 
-_SCALE_REF = "ordinal_1_5"
 
-
-def _chain(rater_id: str, point_id: str, score_val: int) -> RaterChainResult:
+def _chain(rater: str, point: str, score: int | None) -> RaterChainResult:
     return RaterChainResult(
-        rater_id=rater_id,
-        point_id=point_id,
+        rater_id=rater,
+        point_id=point,
+        selection_mode="all",
+        excluded_unit_ids=[],
         selected_unit_ids=[0],
         evidence_unit_ids=[0],
-        score=PointScore(
-            score=score_val,
+        decision=PointScore(
+            assessment_status="scored" if score is not None else "insufficient_evidence",
+            proposed_score=score,
             supporting_unit_ids=[0],
-            rationale="r",
-            confidence=0.8,
+            rationale="已核实的事实",
+            evidence_gap=None if score is not None else "缺少直接证据",
         ),
     )
 
 
-def _policy(score_gap_threshold: int = 1, drift_min_points: int = 2) -> AdjudicationPolicy:
-    return AdjudicationPolicy(
-        score_gap_threshold=score_gap_threshold,
-        drift_min_points=drift_min_points,
-    )
+@pytest.mark.parametrize(
+    ("a", "b", "trigger"),
+    [
+        (2, 2, False),
+        (2, 3, True),
+        (1, 4, True),
+        (None, 2, True),
+        (2, None, True),
+        (None, None, False),
+    ],
+)
+def test_every_disagreement_triggers(a: int | None, b: int | None, trigger: bool) -> None:
+    assert needs_adjudication(
+        [_chain("a", "p", a)], [_chain("b", "p", b)], AdjudicationPolicy()
+    ) == ({"p"} if trigger else set())
 
 
-def test_identical_scores_never_trigger() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 4)]
-    chains_b = [_chain("rater_2", "A4-1", 3), _chain("rater_2", "A4-2", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == set()
-
-
-def test_isolated_diff_of_one_does_not_trigger() -> None:
-    """分差恰好为 1、且不构成 ≥2 维同向漂移组时，不触发（属于一致范畴）。"""
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 4)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == set()
-
-
-def test_score_distance_greater_than_one_triggers() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 2), _chain("rater_1", "A4-2", 4)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == {"A4-1"}
-
-
-def test_adjacent_drift_same_direction_across_two_dims_triggers() -> None:
-    chains_a = [
-        _chain("rater_1", "A4-1", 3),
-        _chain("rater_1", "A4-2", 3),
-        _chain("rater_1", "A4-3", 4),
-    ]
-    chains_b = [
-        _chain("rater_2", "A4-1", 4),
-        _chain("rater_2", "A4-2", 4),
-        _chain("rater_2", "A4-3", 4),
-    ]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == {"A4-1", "A4-2"}
-
-
-def test_adjacent_drift_opposite_directions_does_not_trigger() -> None:
-    """两维分歧方向相反时不构成"同向"漂移，不触发。"""
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 4)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 3)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == set()
-
-
-def test_gap_exactly_at_threshold_does_not_trigger() -> None:
-    """规则一是严格大于：分差恰等于阈值不触发。"""
-    chains_a = [_chain("rater_1", "A4-1", 2)]
-    chains_b = [_chain("rater_2", "A4-1", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy(score_gap_threshold=2)) == set()
-
-
-def test_gap_above_threshold_triggers() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 1)]
-    chains_b = [_chain("rater_2", "A4-1", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy(score_gap_threshold=2)) == {"A4-1"}
-
-
-def test_drift_min_dimensions_zero_never_triggers() -> None:
-    """阈值为 0 时同向漂移规则整体关闭，不会把所有相邻分歧都拉进来。"""
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 3)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_points=0)) == set()
-
-
-def test_drift_min_dimensions_negative_never_triggers() -> None:
-    chains_a = [_chain("rater_1", "A4-1", 3), _chain("rater_1", "A4-2", 3)]
-    chains_b = [_chain("rater_2", "A4-1", 4), _chain("rater_2", "A4-2", 4)]
-
-    assert needs_adjudication(chains_a, chains_b, _policy(drift_min_points=-1)) == set()
-
-
-def test_gap_and_drift_results_are_unioned() -> None:
-    """规则一命中的观测点与规则二命中的观测点取并集。"""
-    chains_a = [
-        _chain("rater_1", "A4-1", 1),
-        _chain("rater_1", "A4-2", 3),
-        _chain("rater_1", "A4-3", 3),
-    ]
-    chains_b = [
-        _chain("rater_2", "A4-1", 4),
-        _chain("rater_2", "A4-2", 4),
-        _chain("rater_2", "A4-3", 4),
-    ]
-
-    assert needs_adjudication(chains_a, chains_b, _policy()) == {"A4-1", "A4-2", "A4-3"}
+def test_opposing_directions_trigger_independently() -> None:
+    assert needs_adjudication(
+        [_chain("a", "p1", 2), _chain("a", "p2", 4)],
+        [_chain("b", "p1", 3), _chain("b", "p2", 3)],
+        AdjudicationPolicy(),
+    ) == {"p1", "p2"}

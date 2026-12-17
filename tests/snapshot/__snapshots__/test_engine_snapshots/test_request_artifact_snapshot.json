@@ -1,0 +1,903 @@
+{
+  "schema_version": 4,
+  "request_id": "<request_id>",
+  "subject_id": "20250001",
+  "package_id": "snap/20250001",
+  "rubric_id": "snap-rubric",
+  "status": "partial",
+  "scale": {
+    "min": 1,
+    "max": 4,
+    "levels": {
+      "4": "优秀",
+      "3": "良好",
+      "2": "合格",
+      "1": "待改进"
+    }
+  },
+  "dims": {
+    "D1": {
+      "dim_id": "D1",
+      "dim_name": "实验方案设计",
+      "domain_id": "D",
+      "domain_name": "实验能力",
+      "status": "partial",
+      "score": 3.0,
+      "evidence_coverage": 0.9,
+      "scored_points": 4,
+      "insufficient_evidence_points": 0,
+      "points": {
+        "D1-1": {
+          "point_id": "D1-1",
+          "point_name": "实验目的的明确性",
+          "weight": 0.2,
+          "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
+          "score": 3,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            2
+          ],
+          "rationale": "rater_1 认为 D1-1 得 3 分",
+          "feedback": "D1-1 的反馈：证据扎实，继续保持。",
+          "feedback_error": null
+        },
+        "D1-2": {
+          "point_id": "D1-2",
+          "point_name": "关键变量的识别",
+          "weight": 0.3,
+          "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
+          "score": 3,
+          "source": "adjudicated",
+          "agreement": "disagreed",
+          "unit_ids": [
+            3
+          ],
+          "rationale": "仲裁认为 D1-2 应得 3 分",
+          "feedback": "D1-2 的反馈：证据扎实，继续保持。",
+          "feedback_error": null
+        },
+        "D1-3": {
+          "point_id": "D1-3",
+          "point_name": "控制变量的方法",
+          "weight": 0.2,
+          "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
+          "score": 2,
+          "source": "adjudicated",
+          "agreement": "disagreed",
+          "unit_ids": [
+            2,
+            3
+          ],
+          "rationale": "仲裁认为 D1-3 应得 2 分",
+          "feedback": "D1-3 的反馈：证据扎实，继续保持。",
+          "feedback_error": null
+        },
+        "D1-4": {
+          "point_id": "D1-4",
+          "point_name": "测量方案的可行性",
+          "weight": 0.2,
+          "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
+          "score": 4,
+          "source": "adjudicated",
+          "agreement": "disagreed",
+          "unit_ids": [
+            4,
+            6
+          ],
+          "rationale": "仲裁认为 D1-4 应得 4 分",
+          "feedback": "D1-4 的反馈：证据扎实，继续保持。",
+          "feedback_error": null
+        }
+      },
+      "failed_points": [
+        {
+          "point_id": "D1-5",
+          "code": "EVIDENCE_OUT_OF_BOUNDS",
+          "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+        }
+      ],
+      "fingerprints": {
+        "rubric": "670562567bfb31b9",
+        "score": "v4:52658b781d92d60b",
+        "guidance": "87da7414f8f081d5"
+      },
+      "audit": {
+        "adjudicated_points": [
+          "D1-2",
+          "D1-3",
+          "D1-4"
+        ],
+        "rater_chains": [
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-1",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              4,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ],
+            "evidence_unit_ids": [
+              2,
+              3
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
+              "supporting_unit_ids": [
+                2
+              ],
+              "rationale": "rater_1 认为 D1-1 得 3 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-1",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D1-1 得 3 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-2",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              4,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ],
+            "evidence_unit_ids": [
+              2,
+              3
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 1,
+              "supporting_unit_ids": [
+                2
+              ],
+              "rationale": "rater_1 认为 D1-2 得 1 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-2",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 4,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D1-2 得 4 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-3",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              4,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ],
+            "evidence_unit_ids": [
+              2,
+              3
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 2,
+              "supporting_unit_ids": [
+                2
+              ],
+              "rationale": "rater_1 认为 D1-3 得 2 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-3",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D1-3 得 3 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "D1-4",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              4,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              1,
+              2,
+              3,
+              5
+            ],
+            "evidence_unit_ids": [
+              2,
+              3
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
+              "supporting_unit_ids": [
+                2
+              ],
+              "rationale": "rater_1 认为 D1-4 得 3 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-4",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 4,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D1-4 得 4 分",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "D1-5",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 2,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D1-5 得 2 分",
+              "evidence_gap": null
+            }
+          }
+        ]
+      },
+      "trace": {
+        "run_id": "<run_id>",
+        "total_tokens": 2900,
+        "total_ms": "<ms>",
+        "guidance": "本轮实验是单摆测重力加速度。\n\n重点看变量控制是否落到操作层面。",
+        "stage_traces": [
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-1",
+            "llm_calls": 1,
+            "tokens": 50,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "adjudicate",
+            "rater": "rater_3",
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 120,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-2",
+            "llm_calls": 1,
+            "tokens": 50,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "adjudicate",
+            "rater": "rater_3",
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 120,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-3",
+            "llm_calls": 1,
+            "tokens": 50,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "adjudicate",
+            "rater": "rater_3",
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 120,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "D1-4",
+            "llm_calls": 1,
+            "tokens": 50,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "failed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          }
+        ]
+      }
+    },
+    "D2": {
+      "dim_id": "D2",
+      "dim_name": "数据分析",
+      "domain_id": "D",
+      "domain_name": "实验能力",
+      "status": "failed",
+      "score": null,
+      "evidence_coverage": 0.0,
+      "scored_points": 0,
+      "insufficient_evidence_points": 0,
+      "points": {},
+      "failed_points": [
+        {
+          "point_id": "D2-1",
+          "code": "EVIDENCE_OUT_OF_BOUNDS",
+          "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+        }
+      ],
+      "fingerprints": {
+        "rubric": "99a9e55b5d2aa2bc",
+        "score": "v4:b5295d2432d7aef4",
+        "guidance": "7b75e49007807aa2"
+      },
+      "audit": {
+        "adjudicated_points": [],
+        "rater_chains": [
+          {
+            "rater_id": "rater_2",
+            "point_id": "D2-1",
+            "selection_mode": "exclude",
+            "excluded_unit_ids": [
+              1,
+              5,
+              6
+            ],
+            "selected_unit_ids": [
+              0,
+              2,
+              3,
+              4
+            ],
+            "evidence_unit_ids": [
+              3,
+              4
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
+              "supporting_unit_ids": [
+                3,
+                4
+              ],
+              "rationale": "rater_2 认为 D2-1 得 3 分",
+              "evidence_gap": null
+            }
+          }
+        ]
+      },
+      "trace": {
+        "run_id": "<run_id>",
+        "total_tokens": 480,
+        "total_ms": "<ms>",
+        "guidance": "本轮实验是单摆测重力加速度。",
+        "stage_traces": [
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 100,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 80,
+            "ms": "<ms>"
+          },
+          {
+            "status": "failed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 60,
+            "ms": "<ms>"
+          }
+        ]
+      }
+    }
+  },
+  "overall_feedback": {
+    "observed_activities": [],
+    "demonstrated_strengths": [],
+    "areas_for_improvement": [],
+    "evidence_gaps": [],
+    "next_steps": [
+      {
+        "text": "补充操作记录并解释理由。",
+        "related_points": [
+          {
+            "dim_id": "D1",
+            "point_id": "D1-1"
+          }
+        ]
+      }
+    ]
+  },
+  "overall_feedback_error": null,
+  "stage_traces": [
+    {
+      "status": "completed",
+      "stage": "overall_feedback",
+      "rater": "overall_feedback",
+      "point_id": null,
+      "llm_calls": 1,
+      "tokens": 0,
+      "ms": "<ms>"
+    }
+  ],
+  "summary": {
+    "total_points": 6,
+    "scored_points": 4,
+    "insufficient_evidence_points": 0,
+    "failed_points": 2,
+    "total_dims": 2,
+    "completed_dims": 0,
+    "partial_dims": 1,
+    "failed_dims": 1,
+    "total_tokens": 3380,
+    "total_ms": "<ms>"
+  },
+  "meta": {
+    "engine_version": "0.0.1",
+    "configs_fingerprint": "fbb99d8f4bb98fc9",
+    "models": {
+      "feedback": "scripted",
+      "overall_feedback": "scripted",
+      "rater_1": "scripted",
+      "rater_2": "scripted",
+      "rater_3": "scripted"
+    },
+    "prompt_fingerprints": {
+      "adjudication": "5686923ba27dbd73",
+      "extraction": "4fa0f937aa7bb1b8",
+      "feedback": "9326daa90562b24b",
+      "overall_feedback": "486dfc5d0070d74b",
+      "scoring": "790db134729bbbdc",
+      "select": "9e4215d66b208edc"
+    }
+  }
+}

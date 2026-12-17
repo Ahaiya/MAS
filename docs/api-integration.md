@@ -1,8 +1,10 @@
 # MAS HTTP API 接入指南
 
+本文描述当前 v4 接口。评价边界和六阶段提示词见 [v4 设计](v4/README.md)，业务材料打包见 [PhyLab 规范](v4/phylab.md)。
+
 面向 PhyLab 等业务平台的后端。平台把一次数据快照组装成 `DataPackage`，提交评价后保存任务链接。收到终态后，取回并持久化分数、反馈和证据编号。MAS 不连接平台的业务库。
 
-- HTTP 路由版本是 `/api/v1`，请求与评价结果的数据契约是 `schema_version: 3`。服务启动方式见 [README](../README.md)。
+- HTTP 路由版本是 `/api/v1`，请求与评价结果的数据契约是 `schema_version: 4`。服务启动方式见 [README](../README.md)。
 - [请求 Schema](schemas/evaluation_request.schema.json) 用于提交正文。[结果 Schema](schemas/evaluation_result.schema.json) 用于轮询响应中的 `result` 或同步接口的整个成功响应。两份文件均为 JSON Schema Draft 2020-12。
 - 运行实例的 `GET /openapi.json` 描述 HTTP 外层结构、参数和错误体，`/docs` 提供交互调试。以实际部署的地址和超时上限为准。
 
@@ -31,14 +33,15 @@ curl -fsS "$base/healthz" | jq '{status, default_rubric_id, active_jobs}'
 
 cat > request.json <<'JSON'
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "request_id": "req-phylab-demo-001",
   "subject_id": "student-test-001",
   "dims": ["D1"],
   "package": {
     "package_id": "phylab/demo/snapshot-001",
+    "context": {"target": "performance", "stage": "数据分析"},
     "units": [
-      {"id": 0, "type": "analysis_job", "source_ref": "analysis_job:demo",
+      {"id": 0, "type": "analysis_job", "actor": "student", "source_ref": "analysis_job:demo",
        "markdown": "选用非线性拟合，检查了残差分布，并对比不同初值下的结果。"}
     ]
   }
@@ -60,6 +63,7 @@ cancel_url=$(jq -er .cancel_url <<<"$handle")
   "request_id": "req-phylab-demo-001",
   "subject_id": "student-test-001",
   "package_id": "phylab/demo/snapshot-001",
+    "context": {"target": "performance", "stage": "数据分析"},
   "status": "queued",
   "created_at": "2026-12-13T08:30:00Z",
   "poll_url": "/api/v1/evaluations/req-phylab-demo-001",
@@ -83,7 +87,7 @@ curl -fsSN -H "$auth" -H 'Accept: text/event-stream' "$base$events_url"
 | 事件 | JSON 数据 |
 |---|---|
 | `dim_start` | `dim_id` |
-| `stage_start`、`stage_end`、`stage_error` | `dim_id`、`stage`、`point_id`、`rater`、`tokens`、`ms`、`error`。不同观测点和评委可交错 |
+| `stage_start`、`stage_end`、`stage_error` | `dim_id`、`stage`、`point_id`、`rater`、`tokens`、`ms`、`error`。整体反馈的 `dim_id`、`point_id` 为 `null`；不同观测点和评委可交错 |
 | `dim_end` | `dim_id`、`status`、`score`、`failed_points_count` |
 | `done` | `request_id`、`status`，以及 `summary` 或 `error`。完整结果从 `poll_url` 获取 |
 
@@ -144,7 +148,7 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `schema_version` | `int` | 否（默认 `3`） | 契约版本号 |
+| `schema_version` | `int` | 否（默认 `4`） | 契约版本号 |
 | `request_id` | `string` | 否（自动生成） | 非空字符串，用于链路追踪与回参对账 |
 | `subject_id` | `string` | **是** | 非空字符串，被评对象标识（例如学生 ID） |
 | `package` | `DataPackage` | **是** | 标准化证据数据包，见第 3 节 |
@@ -169,7 +173,9 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 ## 3. 数据包（`DataPackage`）打包规范
 
-`DataPackage` 由 `package_id`、`units`（证据单元列表）与 `provenance`（可选溯源信息，默认空对象，不进入结果）组成。
+`DataPackage` 包含 `package_id`、`units`、可选 `context` 和 `provenance`。未知字段会报错，编号要求严格整数，正文不可为空白。
+
+`context.target` 默认为 `artifact`，评价学生行为时显式设置为 `performance`。`stage` 可说明任务阶段。`artifact_scope` 取 `complete/excerpt/unknown`，默认未知，只有作品模式允许声明完整作品。上下文会进入模型，定位信息不会。
 
 ### `Unit` 字段说明
 
@@ -178,6 +184,9 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 | `id` | `int` | **是** | 是 | 包内全局唯一整数编号；回参的 `unit_ids` 唯一锚定于此 |
 | `type` | `string` | **是** | 是 | 片段类型原值，如 `"knowledge_progress"`、`"dataset_record"`、`"analysis_job"`、`"chat_turn"`、`"report_text"` |
 | `markdown` | `string` | **是** | 是 | 给评委阅读的 Markdown 正文 |
+| `actor` | `string` | 否 | 是 | `student/system/ai/teacher/unknown`，默认 `unknown` |
+| `event_id` | `string \| null` | 否 | 是 | 同事件的匿名关联键 |
+| `occurred_at` | `string \| null` | 否 | 是 | 带时区的时间，未知时为空 |
 | `source_file` | `string \| null` | 否 | 否 | 文档类来源的文件名（PDF/Word 解析场景使用） |
 | `page` | `int \| null` | 否 | 否 | 文档类来源的页码，0 起 |
 | `source_ref` | `string \| null` | 否 | 否 | 业务库原生记录定位键，如 `"analysis_job:job_dae65cdc94"` |
@@ -185,75 +194,32 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 ### 打包建议
 
-1. **必须隔离 AI 助教/对话助手的回复，防止污染评分**
-   - `score` 使用所选证据全文，`adjudicate` 可看到完整数据包正文和评委的证据与理由，两个阶段都不接收 `guidance`。如果把 AI 助教的长篇物理分析原样放进 `chat_turn`，评委极易把 AI 的能力误判成学生本人的高分表现。
-   - **要求**：对话打包时只把学生本人的提问/发言作为主体；AI 助教回复要么省略，要么压缩为一句话背景并明确标注 `【AI 助教回复摘要（仅作上下文，非学生本人作答，不可作为学生能力证据）】`。
-2. **重复操作记录必须去重或折叠，同时保留真实缺失项**
-   - 同一份 CSV 多次重复上传、同一套参数多次重复点击拟合，应合并为一条 `Unit` 并标注重复次数（例如“重复运行 7 次”），不要把 7 份几乎相同的 JSON 原样塞入。
-   - 缺失项（如 `description` 为空、未勾选课内方程比对、`experiment_reports=0`）请如实写明，不要替学生补全或省略。
-3. **正文用高密度短 Markdown，首行必须亮出核心摘要**
-   - `select` 阶段只读取每个 `Unit` 的**前 400 UTF-8 字节**（约 130 个汉字）做初筛。**切忌直接 `json.dumps` 原始对象**，否则前 400 字节全是 ID 和键名，核心结论被截断会导致漏选。
-   - 建议每条 `Unit` 的第一行写 `### [类别] 核心事实与关键指标`，再在下面用简明条目展开细节。
-4. **不要把学生真实姓名、学号等 PII 写入 `markdown`**
-   - 身份关联通过顶层 `subject_id` 与 `package_id` 完成，避免姓名偏差与隐私外泄。
+按[数据打包规范](v4/phylab.md)拆分原始贡献与过程事件。学生发言、系统结果和 AI 回复分别标明角色。纯技术副本可以去重，独立操作的失败、改参和修订保留。来源未采集时不得断言学生没有相应表现。
 
-### 标准打包样例（多源实验平台过程数据）
+短包直接进入 Extract；长包的 Select 仅排除预览完整且明确无关的单元。截断预览不能成为排除依据。缺证结果使用 `insufficient_evidence` 与空分，不自动补最低分。
 
-```json
-{
-  "schema_version": 3,
-  "request_id": "req-20261213-001",
-  "subject_id": "student-test-001",
-  "dims": ["A3", "C3", "D1", "F2"],
-  "guidance": {
-    "overall": "本批次数据来自磁学物理实验平台过程记录，学生尚未提交实验报告。"
-  },
-  "package": {
-    "package_id": "phylab/student-test-001/2026-12-09",
-    "units": [
-      {
-        "id": 0,
-        "type": "knowledge_progress",
-        "source_ref": "missions:summary",
-        "markdown": "### [磁学知识图谱进度] 已点亮 10/37 个知识节点（覆盖磁场、自旋散射、GMR 完整链路及 TMR 入门）\n\n- 已完成（100%）：root、magnetic_field、spin_scattering、spin_valve、gmr_effect、gmr_disk、gmr 等 9 个节点。\n- 进度较低：tmr（8%）；其余 27 个节点（霍尔、AMR、MRAM 等）暂未触发。"
-      },
-      {
-        "id": 1,
-        "type": "dataset_record",
-        "source_ref": "dataset:data_068df91cc6",
-        "markdown": "### [实验数据集] 上传 TMR 数据 `tmr1012.csv`（21 行，列：Im、Uout_inc、Uout_dec；重复上传 5 次，未填写数据说明）\n\n- 全部 5 次上传均无 `description` 说明，当前未提交实验报告（`experiment_reports=0`）。",
-        "metadata": { "dataset_id": "data_068df91cc6", "collapsed_count": 5 }
-      },
-      {
-        "id": 2,
-        "type": "analysis_job",
-        "source_ref": "analysis_job:job_dae65cdc94",
-        "markdown": "### [TMR 拟合与符号回归 #1] 使用 `tmr_tanh_response` 拟合（R²=0.999992）并运行 PySR（同类配置运行 7 次，未选课内方程比对）\n\n- 拟合方程：`Uout_inc = 66.76 + 1485.33 * tanh((Im - 20.98) / 578.29)`，RMSE=1.270，MAE=1.071。\n- PySR 候选：多次得到 `coth(x)-1/x` 类方程，1 次得到三次/二次多项式；未见学生对模型差异或过拟合的讨论。",
-        "metadata": { "latest_job_id": "job_dae65cdc94", "collapsed_count": 7 }
-      },
-      {
-        "id": 3,
-        "type": "chat_turn",
-        "source_ref": "chat_history:turn_1",
-        "markdown": "### [平台 Agent 交互记录（共 1 轮）] 学生发起 1 次笼统分析请求，无追问或自主分析\n\n- **【学生提问】**：“这是 TMR 实验。请根据本次数据和拟合方程，分析变化趋势、拟合质量及方程反映的物理含义。”\n- **【AI 助教回复摘要（仅作上下文，非学生本人作答，不可作为学生能力证据）】**：AI 助教解释了饱和响应、弱磁滞与参数物理含义；学生未作进一步评价或追问。"
-      }
-    ],
-    "provenance": { "source_system": "phylab", "exported_at": "2026-12-09T06:40:45Z" }
-  }
-}
-```
+### 固定联调样例
+
+| 输入 | 说明 |
+|---|---|
+| [单篇文本](v4/examples/text.request.json) → [完整结果](v4/examples/text.result.json) | 无事件、时间和角色也可评价作品；包含自定义二档量规 |
+| [仅过程记录](v4/examples/process.request.json) | 学生操作与平台结果拆分，使用默认 `experiment` 量规 |
+| [操作、对话和报告](v4/examples/mixed.request.json) | 按贡献者、事件与提交版本保留后续修订 |
+| [HTTP 错误示例](v4/examples/http-errors.json) | 未鉴权、旧版本和空材料请求 |
+
+以上均为合成数据。旧版将多次运行、不同贡献者和推断性评价压成一个摘要的包，应按原始资料重新打包，不能直接升级版本号后沿用。
 
 ---
 
 ## 4. 出参契约（`EvaluationResult`）
 
-[下载完整结果示例](examples/evaluation_result.json)。这是第 1 节请求通过 HTTP 实际返回的 `result`，使用本地脚本化模型生成，仅供解析和字段映射测试。分数、理由、反馈和成本数据不代表真实模型表现。
+[下载完整结果示例](examples/evaluation_result.json)。这是第 1 节请求的完整 `result`，使用本地脚本化模型生成，仅供解析和字段映射测试。分数、理由、反馈和成本数据不代表真实模型表现。
 
 ### 顶层结构
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
-| `schema_version` | `int` | 固定为 `3` |
+| `schema_version` | `int` | 固定为 `4` |
 | `request_id` / `subject_id` / `package_id` | `string` | 与入参一一对应的三层标识 |
 | `rubric_id` | `string` | 实际生效的量规 ID（省略入参 `rubric` 时为默认量规 ID） |
 | `status` | `"completed" \| "partial" \| "failed"` | 整次请求状态；出现任意失败观测点或反馈错误时为 `partial`，全部失败为 `failed` |
@@ -264,26 +230,30 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 
 ### 二级指标与观测点（`DimResult` & `PointResult`）
 
-每个 `dims[dim_id]` 自带 `dim_name`、`domain_id`、`domain_name`、`status`、`score`（二级指标加权分；全部观测点失败时为 `null`，与「得 0 分」严格区分）、`failed_points`、`fingerprints`（`rubric` / `score` / `guidance`）、`audit` 与 `trace`。
+每个 `dims[dim_id]` 自带 `dim_name`、`domain_id`、`domain_name`、`status`、`score`（二级指标加权分；无可评分观测点时为 `null`，与「得 0 分」严格区分）、`failed_points`、`fingerprints`（`rubric` / `score` / `guidance`）、`audit` 与 `trace`。
 
 `dims[dim_id].points[point_id]` 一站汇总单个观测点的全部决策数据：
 
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `point_id` / `point_name` / `weight` / `implicit` | 基础元数据 | `implicit=true` 表示该二级指标未拆观测点、直接整体评分 |
-| `score` | `int` | 量表整数档位分 |
+| `assessment_status` | `"scored" \| "insufficient_evidence"` | 当前材料可评分，或暂缺证据 |
+| `score` | `int \| null` | 可评分时为量表整数档位；缺证时为 `null` |
+| `evidence_gap` | `string \| null` | 缺证时必须说明缺口；可评分时为空 |
 | `source` | `"consensus" \| "adjudicated"` | 未触发仲裁或经第三评委仲裁 |
-| `agreement` | `"identical" \| "within_threshold" \| "disagreed"` | 细分一致性：完全同分 / 分差在阈值内未仲裁（取评委一）/ 分歧触发仲裁 |
-| `unit_ids` | `list[int]` | 证据锚点编号列表；**数据包确无相关证据时允许为空 `[]`**（见 ADR-0009） |
+| `agreement` | `"identical" \| "disagreed"` | 双链状态及分数一致 / 任意分差或状态分歧触发仲裁 |
+| `unit_ids` | `list[int]` | 证据锚点编号列表；可评分必须非空，缺证可为空；编号不得重复 |
 | `rationale` | `string` | 最终定分理由（面向教师复核或下游汇总） |
-| `feedback` | `string` | 面向学生的改进建议；反馈生成失败时为空串 `""` |
+| `feedback` | `string \| null` | 面向学生的建议；生成失败时为 `null` |
 | `feedback_error` | `string \| null` | 反馈生成失败时的脱敏提示；此时 `score` 与 `unit_ids` 依然保留 |
 
 ### 分数、审计与耗时
 
-- 部分观测点失败时，指标分按成功点的权重重新归一化。全部失败时 `points` 为空且 `score` 为 `null`。反馈生成失败的观测点仍参与计分。
-- `dims[dim_id].audit.rater_chains[*].score` 是嵌套的 `PointScore`，包含 `score`、`supporting_unit_ids`、`rationale`、`confidence`。观测点最终分取 `points[point_id].score`。离线文件中的评委链字段布局不同。
-- `summary.total_ms` 汇总阶段调用耗时，并发调用的时间会累加。任务实际历时用 `finished_at - started_at` 计算。
+- 指标分仅对 `scored` 点按其权重归一化。缺证与技术失败均不当作低分；无可评分点时为 `null`。`evidence_coverage` 为可评分点权重 / 全指标权重；`scored_points`、`insufficient_evidence_points` 和失败点数互斥并覆盖全部点。逐点反馈失败不影响已定分与覆盖率。
+- `audit.rater_chains[*].decision` 采用统一嵌套结构：`assessment_status`、`proposed_score`、`supporting_unit_ids`、`rationale`、`evidence_gap`。不再返回 `confidence`。`selection_mode`、排除集、候选集、证据集保留本链过程。
+- `summary` 除指标计数外还返回总观测点、可评分、缺证、失败计数。`summary.total_ms` 与指标 `trace.total_ms` 均为墙钟耗时，阶段耗时可并发重叠。请求级 `stage_traces` 记录整体反馈；指标追踪对短路阶段记录 `status=skipped`、零调用。
+- `overall_feedback` 为五类可回查条目：`observed_activities`、`demonstrated_strengths`、`areas_for_improvement`、`evidence_gaps`、`next_steps`。每条有 `text` 和 `{dim_id, point_id}` 的 `related_points`，下一步限 1–3 项。缺证不能被写成能力不足，缺口列表覆盖所有缺证点。
+- 全部缺证仍可 `completed` 并生成反馈。全部技术失败不生成整体反馈。整体反馈失败返回 `overall_feedback=null` 和 `overall_feedback_error`，请求状态 `partial`，保留逐点结果。HTTP 对厂商错误统一脱敏。
 - `source_ref`、`metadata`、`provenance` 和单元正文不会作为数据包随结果返回。请在平台保存 `package_id` 对应的原始快照。
 
 ### 消费与权限建议
@@ -293,7 +263,7 @@ curl -fsS -H "$auth" -H 'Content-Type: application/json' \
 - **学生端脱敏**：调用方后端应将完整 `EvaluationResult` 入库供教师复核与审计；**下发给学生前端时建议裁剪每个 dim 下的 `audit` 与 `trace` 字段**。
 - **缓存与人工改判失效判断**：
   - 比较 `fingerprints.rubric`：变化说明评分标准已改，建议重跑；
-  - `fingerprints.score` 只覆盖分数和来源。证据、理由或反馈仍可能变化，平台应按审核范围判断是否需要再次确认。
+  - `fingerprints.score` 覆盖状态、分数、来源和失败点集合。证据、理由或反馈仍可能变化，平台应按审核范围判断是否需要再次确认。
 
 ## 5. 错误和重试策略
 

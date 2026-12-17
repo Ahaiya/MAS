@@ -1,0 +1,384 @@
+{
+  "schema_version": 4,
+  "request_id": "req-text-01",
+  "subject_id": "work-01",
+  "package_id": "text-01-v1",
+  "rubric_id": "writing-demo",
+  "status": "completed",
+  "scale": {
+    "min": 1,
+    "max": 2,
+    "levels": {
+      "1": "初步",
+      "2": "充分"
+    }
+  },
+  "dims": {
+    "W1": {
+      "dim_id": "W1",
+      "dim_name": "论证",
+      "domain_id": "W",
+      "domain_name": "写作",
+      "status": "completed",
+      "score": 2.0,
+      "evidence_coverage": 0.6,
+      "scored_points": 1,
+      "insufficient_evidence_points": 1,
+      "points": {
+        "W1-1": {
+          "point_id": "W1-1",
+          "point_name": "观点与依据的关联",
+          "weight": 0.6,
+          "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
+          "score": 2,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            0
+          ],
+          "rationale": "短文提出延长开放的建议，用闭馆时排队人数说明阅读需求，并解释了延时与需求的联系。",
+          "feedback": "你提出了周五延长开放一小时的建议，用闭馆时仍有12人排队的细节说明需求，又解释了延时能让排队者入馆阅读。可以再补一句为什么选择一小时，例如结合排队者预计需要的阅读时间来说明。",
+          "feedback_error": null
+        },
+        "W1-2": {
+          "point_id": "W1-2",
+          "point_name": "信息来源的交叉核验",
+          "weight": 0.4,
+          "implicit": false,
+          "assessment_status": "insufficient_evidence",
+          "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。",
+          "score": null,
+          "source": "consensus",
+          "agreement": "identical",
+          "unit_ids": [
+            0
+          ],
+          "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+          "feedback": "文中提到了上周五的排队人数。目前还看不出这一数字是否与其他来源核对过。可以找一份同一时段由另一位观察者独立记录的排队人数，核对统计时间和排队范围，再写出两份记录相符或不同的地方。",
+          "feedback_error": null
+        }
+      },
+      "failed_points": [],
+      "fingerprints": {
+        "rubric": "2b671b2918614624",
+        "score": "v4:e55807b040209f40",
+        "guidance": ""
+      },
+      "audit": {
+        "adjudicated_points": [],
+        "rater_chains": [
+          {
+            "rater_id": "rater_1",
+            "point_id": "W1-1",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 2,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "短文提出延长开放的建议，用闭馆时排队人数说明阅读需求，并解释了延时与需求的联系。",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "W1-1",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 2,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "短文提出延长开放的建议，用闭馆时排队人数说明阅读需求，并解释了延时与需求的联系。",
+              "evidence_gap": null
+            }
+          },
+          {
+            "rater_id": "rater_1",
+            "point_id": "W1-2",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "decision": {
+              "assessment_status": "insufficient_evidence",
+              "proposed_score": null,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+              "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。"
+            }
+          },
+          {
+            "rater_id": "rater_2",
+            "point_id": "W1-2",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
+            "selected_unit_ids": [
+              0
+            ],
+            "evidence_unit_ids": [
+              0
+            ],
+            "decision": {
+              "assessment_status": "insufficient_evidence",
+              "proposed_score": null,
+              "supporting_unit_ids": [
+                0
+              ],
+              "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+              "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。"
+            }
+          }
+        ]
+      },
+      "trace": {
+        "run_id": "run-4bf00afaf061",
+        "total_tokens": 0,
+        "total_ms": 22.57195900892839,
+        "guidance": "",
+        "stage_traces": [
+          {
+            "status": "skipped",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "W1-1",
+            "llm_calls": 0,
+            "tokens": 0,
+            "ms": 0.0
+          },
+          {
+            "status": "skipped",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "W1-1",
+            "llm_calls": 0,
+            "tokens": 0,
+            "ms": 0.0
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "W1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 1.7697919975034893
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "W1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.429290987085551
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "W1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.0672080204822123
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "W1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.0582499778829515
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "W1-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.049749971367418766
+          },
+          {
+            "status": "skipped",
+            "stage": "select",
+            "rater": "rater_1",
+            "point_id": "W1-2",
+            "llm_calls": 0,
+            "tokens": 0,
+            "ms": 0.0
+          },
+          {
+            "status": "skipped",
+            "stage": "select",
+            "rater": "rater_2",
+            "point_id": "W1-2",
+            "llm_calls": 0,
+            "tokens": 0,
+            "ms": 0.0
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_1",
+            "point_id": "W1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.3801250131800771
+          },
+          {
+            "status": "completed",
+            "stage": "extract",
+            "rater": "rater_2",
+            "point_id": "W1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.8287910022772849
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_1",
+            "point_id": "W1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.05383294774219394
+          },
+          {
+            "status": "completed",
+            "stage": "score",
+            "rater": "rater_2",
+            "point_id": "W1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.060166988987475634
+          },
+          {
+            "status": "completed",
+            "stage": "feedback",
+            "rater": null,
+            "point_id": "W1-2",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": 0.0540419714525342
+          }
+        ]
+      }
+    }
+  },
+  "overall_feedback": {
+    "observed_activities": [
+      {
+        "text": "短文提出延长开放的建议，并给出闭馆时的排队人数。",
+        "related_points": [
+          {
+            "dim_id": "W1",
+            "point_id": "W1-1"
+          }
+        ]
+      }
+    ],
+    "demonstrated_strengths": [
+      {
+        "text": "能用具体的需求说明延长开放的理由。",
+        "related_points": [
+          {
+            "dim_id": "W1",
+            "point_id": "W1-1"
+          }
+        ]
+      }
+    ],
+    "areas_for_improvement": [],
+    "evidence_gaps": [
+      {
+        "text": "暂时看不出排队人数是否经过独立来源核验。",
+        "related_points": [
+          {
+            "dim_id": "W1",
+            "point_id": "W1-2"
+          }
+        ]
+      }
+    ],
+    "next_steps": [
+      {
+        "text": "找一份同一时段的独立记录，做一张对照表，写明两边统计的对象、时间和差异。",
+        "related_points": [
+          {
+            "dim_id": "W1",
+            "point_id": "W1-2"
+          }
+        ]
+      }
+    ]
+  },
+  "overall_feedback_error": null,
+  "stage_traces": [
+    {
+      "status": "completed",
+      "stage": "overall_feedback",
+      "rater": "overall_feedback",
+      "point_id": null,
+      "llm_calls": 1,
+      "tokens": 0,
+      "ms": 0.05625002086162567
+    }
+  ],
+  "summary": {
+    "total_points": 2,
+    "scored_points": 1,
+    "insufficient_evidence_points": 1,
+    "failed_points": 0,
+    "total_dims": 1,
+    "completed_dims": 1,
+    "partial_dims": 0,
+    "failed_dims": 0,
+    "total_tokens": 0,
+    "total_ms": 31.435708981007338
+  },
+  "meta": {
+    "engine_version": "0.0.1",
+    "configs_fingerprint": "246a87d0ee46105f",
+    "models": {
+      "feedback": "scripted",
+      "overall_feedback": "scripted",
+      "rater_1": "scripted",
+      "rater_2": "scripted",
+      "rater_3": "scripted"
+    },
+    "prompt_fingerprints": {
+      "adjudication": "5686923ba27dbd73",
+      "extraction": "4fa0f937aa7bb1b8",
+      "feedback": "9326daa90562b24b",
+      "overall_feedback": "486dfc5d0070d74b",
+      "scoring": "790db134729bbbdc",
+      "select": "9e4215d66b208edc"
+    }
+  }
+}

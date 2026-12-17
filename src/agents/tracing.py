@@ -23,7 +23,9 @@ from src.contracts.trace import StageTrace
 _STAGE_ORDER = {"select": 0, "extract": 1, "score": 2, "adjudicate": 3, "feedback": 4}
 
 
-def call_metadata(*, stage: str, point_id: str, rater: str | None = None) -> dict[str, str]:
+def call_metadata(
+    *, stage: str, point_id: str | None, rater: str | None = None
+) -> dict[str, str | None]:
     """组装一次调用的追踪 metadata。"""
     metadata = {"stage": stage, "point_id": point_id}
     if rater is not None:
@@ -73,12 +75,13 @@ class CallTraceCollector(BaseCallbackHandler):
 
     def on_llm_error(self, error: BaseException, *, run_id: UUID, **kwargs: Any) -> None:
         # 失败的调用同样占用了时间和配额，照记一条（token 记 0）；失败原因在 failed_codes 里。
-        self._record(run_id, tokens=0)
+        self._record(run_id, tokens=0, failed=True)
 
-    def _record(self, run_id: UUID, *, tokens: int) -> None:
+    def _record(self, run_id: UUID, *, tokens: int, failed: bool = False) -> None:
         with self._lock:
             metadata, started = self._started.pop(run_id)
         trace = StageTrace(
+            status="failed" if failed else "completed",
             stage=str(metadata.get("stage") or "unknown"),
             rater=_optional_str(metadata.get("rater")),
             point_id=_optional_str(metadata.get("point_id")),
@@ -88,6 +91,32 @@ class CallTraceCollector(BaseCallbackHandler):
         )
         with self._lock:
             self._traces.append(trace)
+
+    def record_skip(self, *, stage: str, point_id: str, rater: str) -> None:
+        """记录确定性的阶段短路，无模型调用。"""
+        with self._lock:
+            self._traces.append(
+                StageTrace(
+                    stage=stage,
+                    point_id=point_id,
+                    rater=rater,
+                    status="skipped",
+                    llm_calls=0,
+                    tokens=0,
+                    ms=0,
+                )
+            )
+
+    def record_validation_failure(
+        self, *, stage: str, point_id: str | None, rater: str | None
+    ) -> None:
+        """保留已计费调用的统计，将结构和领域校验失败记为阶段失败。"""
+        with self._lock:
+            for index in range(len(self._traces) - 1, -1, -1):
+                trace = self._traces[index]
+                if (trace.stage, trace.point_id, trace.rater) == (stage, point_id, rater):
+                    self._traces[index] = trace.model_copy(update={"status": "failed"})
+                    return
 
     def stage_traces(self) -> list[StageTrace]:
         """按 观测点 → 阶段 → rater 排序的记录，让 run_trace.json 在同样的输入下逐行可比。"""
@@ -104,7 +133,7 @@ class HooksCallbackHandler(BaseCallbackHandler):
 
     raise_error = True
 
-    def __init__(self, *, dim_id: str, hooks: EvaluationHooks) -> None:
+    def __init__(self, *, dim_id: str | None, hooks: EvaluationHooks) -> None:
         self._dim_id = dim_id
         self._hooks = hooks
         self._lock = threading.Lock()

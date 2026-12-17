@@ -39,6 +39,7 @@ class LLMCall:
     rater: str | None
     point_id: str | None
     prompt: str
+    messages: tuple[tuple[str, str], ...] = ()
 
 
 # 结构化阶段返回 dict，feedback 返回 str，返回异常实例表示这次调用失败。
@@ -61,6 +62,7 @@ class CallLog:
 
     origin: float = field(default_factory=time.perf_counter)
     records: list[CallRecord] = field(default_factory=list)
+    tool_schemas: dict[str, dict[str, Any]] = field(default_factory=dict)
     max_in_flight: int = 0
     _in_flight: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock)
@@ -115,7 +117,10 @@ class ScriptedChatModel(BaseChatModel):
         tool_choice: Any = None,
         **kwargs: Any,
     ) -> Runnable[Any, AIMessage]:
-        name = convert_to_openai_tool(tools[0])["function"]["name"]
+        schema = convert_to_openai_tool(tools[0])
+        name = schema["function"]["name"]
+        with self.log._lock:
+            self.log.tool_schemas[name] = schema
         return self.bind(tool_name=name)
 
     def _build_call(
@@ -130,6 +135,7 @@ class ScriptedChatModel(BaseChatModel):
             rater=metadata.get("rater"),
             point_id=metadata.get("point_id"),
             prompt=prompt if isinstance(prompt, str) else str(prompt),
+            messages=tuple((m.type, str(m.content)) for m in messages),
         )
 
     def _build_result(self, call: LLMCall, result: Any, **kwargs: Any) -> ChatResult:
@@ -204,7 +210,7 @@ def fake_model(
     return ScriptedChatModel(responder=respond, role=role)
 
 
-ROLES = ("rater_1", "rater_2", "rater_3", "feedback")
+ROLES = ("rater_1", "rater_2", "rater_3", "feedback", "overall_feedback")
 
 
 def scripted_models(

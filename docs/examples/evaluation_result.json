@@ -1,5 +1,5 @@
 {
-  "schema_version": 3,
+  "schema_version": 4,
   "request_id": "req-phylab-demo-001",
   "subject_id": "student-test-001",
   "package_id": "phylab/demo/snapshot-001",
@@ -23,12 +23,17 @@
       "domain_name": "技术使用与掌控能力",
       "status": "completed",
       "score": 3.0,
+      "evidence_coverage": 1.0,
+      "scored_points": 3,
+      "insufficient_evidence_points": 0,
       "points": {
         "D1-1": {
           "point_id": "D1-1",
           "point_name": "工具评估与选择的合理性",
           "weight": 0.3,
           "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
           "score": 3,
           "source": "consensus",
           "agreement": "identical",
@@ -44,6 +49,8 @@
           "point_name": "工具运用的熟练度与优化能力",
           "weight": 0.4,
           "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
           "score": 3,
           "source": "consensus",
           "agreement": "identical",
@@ -59,6 +66,8 @@
           "point_name": "工具局限性说明与应对",
           "weight": 0.3,
           "implicit": false,
+          "assessment_status": "scored",
+          "evidence_gap": null,
           "score": 3,
           "source": "consensus",
           "agreement": "identical",
@@ -72,8 +81,8 @@
       },
       "failed_points": [],
       "fingerprints": {
-        "rubric": "e4cf1ab8c396b0ef",
-        "score": "55d869b1873bdea9",
+        "rubric": "abc0fbb9b390a6cb",
+        "score": "v4:1270b701462e1921",
         "guidance": ""
       },
       "audit": {
@@ -82,314 +91,388 @@
           {
             "rater_id": "rater_1",
             "point_id": "D1-1",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           },
           {
             "rater_id": "rater_2",
             "point_id": "D1-1",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           },
           {
             "rater_id": "rater_1",
             "point_id": "D1-2",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           },
           {
             "rater_id": "rater_2",
             "point_id": "D1-2",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           },
           {
             "rater_id": "rater_1",
             "point_id": "D1-3",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           },
           {
             "rater_id": "rater_2",
             "point_id": "D1-3",
+            "selection_mode": "all",
+            "excluded_unit_ids": [],
             "selected_unit_ids": [
               0
             ],
             "evidence_unit_ids": [
               0
             ],
-            "score": {
-              "score": 3,
+            "decision": {
+              "assessment_status": "scored",
+              "proposed_score": 3,
               "supporting_unit_ids": [
                 0
               ],
               "rationale": "ok",
-              "confidence": 0.7
+              "evidence_gap": null
             }
           }
         ]
       },
       "trace": {
-        "run_id": "run-e1e9395df4e6",
+        "run_id": "run-e90f6d5f2040",
         "total_tokens": 0,
-        "total_ms": 1199.1284569958225,
+        "total_ms": 20.88291698601097,
         "guidance": "",
         "stage_traces": [
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_1",
             "point_id": "D1-1",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 58.53725000633858
+            "ms": 0.0
           },
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_2",
             "point_id": "D1-1",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 58.3264579763636
+            "ms": 0.0
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_1",
             "point_id": "D1-1",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 54.953332990407944
+            "ms": 5.253750015981495
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_2",
             "point_id": "D1-1",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.443040976068005
+            "ms": 0.048915972001850605
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_1",
             "point_id": "D1-1",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 58.08483398868702
+            "ms": 0.06658298661932349
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_2",
             "point_id": "D1-1",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.319290994200855
+            "ms": 0.04695903044193983
           },
           {
+            "status": "completed",
             "stage": "feedback",
             "rater": null,
             "point_id": "D1-1",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.67579100211151
+            "ms": 0.041457999031990767
           },
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_1",
             "point_id": "D1-2",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 57.07812498440035
+            "ms": 0.0
           },
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_2",
             "point_id": "D1-2",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 57.6140420162119
+            "ms": 0.0
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_1",
             "point_id": "D1-2",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.24504200043157
+            "ms": 7.309375039767474
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_2",
             "point_id": "D1-2",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.32908399659209
+            "ms": 0.0724170240573585
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_1",
             "point_id": "D1-2",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 55.94245801330544
+            "ms": 0.040207989513874054
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_2",
             "point_id": "D1-2",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 55.75387499993667
+            "ms": 0.043124950025230646
           },
           {
+            "status": "completed",
             "stage": "feedback",
             "rater": null,
             "point_id": "D1-2",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.486958015942946
+            "ms": 0.0677499920129776
           },
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_1",
             "point_id": "D1-3",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 56.571708992123604
+            "ms": 0.0
           },
           {
+            "status": "skipped",
             "stage": "select",
             "rater": "rater_2",
             "point_id": "D1-3",
-            "llm_calls": 1,
+            "llm_calls": 0,
             "tokens": 0,
-            "ms": 57.118707976769656
+            "ms": 0.0
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_1",
             "point_id": "D1-3",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 56.81733402889222
+            "ms": 0.05279103061184287
           },
           {
+            "status": "completed",
             "stage": "extract",
             "rater": "rater_2",
             "point_id": "D1-3",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 56.46195900044404
+            "ms": 0.04479201743379235
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_1",
             "point_id": "D1-3",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 56.56416600686498
+            "ms": 0.04749995423480868
           },
           {
+            "status": "completed",
             "stage": "score",
             "rater": "rater_2",
             "point_id": "D1-3",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 57.873166020726785
+            "ms": 0.042665982618927956
           },
           {
+            "status": "completed",
             "stage": "feedback",
             "rater": null,
             "point_id": "D1-3",
             "llm_calls": 1,
             "tokens": 0,
-            "ms": 56.93183300900273
+            "ms": 0.05154201062396169
           }
         ]
       }
     }
   },
+  "overall_feedback": {
+    "observed_activities": [],
+    "demonstrated_strengths": [],
+    "areas_for_improvement": [],
+    "evidence_gaps": [],
+    "next_steps": [
+      {
+        "text": "补充操作记录并解释理由。",
+        "related_points": [
+          {
+            "dim_id": "D1",
+            "point_id": "D1-1"
+          }
+        ]
+      }
+    ]
+  },
+  "overall_feedback_error": null,
+  "stage_traces": [
+    {
+      "status": "completed",
+      "stage": "overall_feedback",
+      "rater": "overall_feedback",
+      "point_id": null,
+      "llm_calls": 1,
+      "tokens": 0,
+      "ms": 0.05766702815890312
+    }
+  ],
   "summary": {
+    "total_points": 3,
+    "scored_points": 3,
+    "insufficient_evidence_points": 0,
+    "failed_points": 0,
     "total_dims": 1,
     "completed_dims": 1,
     "partial_dims": 0,
     "failed_dims": 0,
     "total_tokens": 0,
-    "total_ms": 1199.1284569958225
+    "total_ms": 31.893249950371683
   },
   "meta": {
     "engine_version": "0.0.1",
-    "configs_fingerprint": "3349e9ebc8c23c99",
+    "configs_fingerprint": "1fd8f9c98671af54",
     "models": {
       "feedback": "scripted",
+      "overall_feedback": "scripted",
       "rater_1": "scripted",
       "rater_2": "scripted",
       "rater_3": "scripted"
     },
     "prompt_fingerprints": {
-      "adjudication": "345ec096e84def7d",
-      "extraction": "a22c6eeb8c02cff9",
-      "feedback": "e54c4f1628b0e3b5",
-      "scoring": "97563c89cb1a01d7",
-      "select": "3914cce3dea5c701"
+      "adjudication": "049e346f5c66ea20",
+      "extraction": "bb5f6937308d17c8",
+      "feedback": "d492578ca260311f",
+      "overall_feedback": "44767da8dcb0b156",
+      "scoring": "5372068771667d1e",
+      "select": "2c7fcecb39660f87"
     }
   }
 }

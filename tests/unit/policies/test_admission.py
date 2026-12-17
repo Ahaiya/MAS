@@ -31,12 +31,12 @@ def test_estimate_text_tokens_counts_cjk_and_ascii() -> None:
 def test_validate_package_admission_accepts_within_limits() -> None:
     pkg = _pkg(["单摆实验数据记录", "hello world"])
     assert estimate_package_tokens(pkg) > 0
-    validate_package_admission(pkg, max_units=10, context_budget_tokens=100)
+    validate_package_admission(pkg, max_units=10, context_budget_tokens=1000)
 
 
 def test_validate_package_admission_rejects_empty_units() -> None:
     with pytest.raises(InputRejectedError, match="units 为空") as exc_info:
-        validate_package_admission(_pkg([]), max_units=10, context_budget_tokens=100)
+        validate_package_admission(_pkg([]), max_units=10, context_budget_tokens=1000)
     assert exc_info.value.code == ErrorCode.INPUT_REJECTED
 
 
@@ -50,3 +50,15 @@ def test_validate_package_admission_rejects_token_budget_exceeded() -> None:
     with pytest.raises(InputRejectedError, match="超过上下文预算上限 50") as exc_info:
         validate_package_admission(_pkg(["字" * 60]), max_units=10, context_budget_tokens=50)
     assert exc_info.value.code == ErrorCode.INPUT_REJECTED
+
+
+def test_budget_includes_model_visible_context_but_excludes_private_metadata() -> None:
+    plain = _pkg(["正文"])
+    contextual = DataPackage.model_validate(
+        {**plain.model_dump(), "context": {"stage": "分析" * 100}}
+    )
+    private = DataPackage.model_validate(
+        {**plain.model_dump(), "provenance": {"note": "定位" * 100}}
+    )
+    assert estimate_package_tokens(contextual) > estimate_package_tokens(plain)
+    assert estimate_package_tokens(private) == estimate_package_tokens(plain)

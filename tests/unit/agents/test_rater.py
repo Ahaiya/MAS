@@ -66,31 +66,23 @@ def _request(
         dim=_dim(),
         scale=_SCALE,
         guidance=guidance,
+        select_skip_tokens=0,
     )
 
 
 # ── select / extract / score 规则 ─────────────────────────────────────────────
 
 
-def test_select_silently_filters_hallucinated_ids() -> None:
-    model = fake_model(
-        [
-            {"selected_unit_ids": [0, 999]},
-            {"evidence_unit_ids": [0]},
-            {"proposed_score": 4, "supporting_unit_ids": [0]},
-        ]
-    )
-    chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
-
-    result = chain.invoke(_request())
-
-    assert result.selected_unit_ids == [0]
+def test_select_rejects_hallucinated_exclusions() -> None:
+    model = fake_model([{"excluded_unit_ids": [999]}])
+    with pytest.raises(EvidenceOutOfBoundsError):
+        rater.build_rater_chain(model, _templates(), rater_id="r1").invoke(_request())
 
 
 def test_extract_rejects_out_of_bounds_unit_id() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1]},
+            {"excluded_unit_ids": [2]},
             {"evidence_unit_ids": [2]},
         ]
     )
@@ -100,28 +92,36 @@ def test_extract_rejects_out_of_bounds_unit_id() -> None:
         chain.invoke(_request())
 
 
-def test_score_clamps_out_of_range_score_to_scale() -> None:
+def test_score_rejects_out_of_range_score() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
-            {"proposed_score": 99, "supporting_unit_ids": [0]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 99,
+                "supporting_unit_ids": [0],
+            },
         ]
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
 
-    result = chain.invoke(_request())
-
-    assert result.score.score == 5
+    with pytest.raises(StructuredOutputError, match="量表"):
+        chain.invoke(_request())
 
 
 def test_score_rejects_a_response_without_a_score() -> None:
     """模型漏给分数时直接报错，不再按最低分兜底——由 Engine 把该观测点记为失败（ADR-0001）。"""
     model = fake_model(
         [
-            {"selected_unit_ids": [0]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
-            {"supporting_unit_ids": [0], "rationale": "忘了给分"},
+            {
+                "supporting_unit_ids": [0],
+                "rationale": "忘了给分",
+            },
         ]
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
@@ -133,9 +133,15 @@ def test_score_rejects_a_response_without_a_score() -> None:
 def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
-            {"proposed_score": 3, "supporting_unit_ids": [1]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [1],
+            },
         ]
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
@@ -144,34 +150,24 @@ def test_score_rejects_out_of_bounds_supporting_unit_id() -> None:
         chain.invoke(_request())
 
 
-def test_score_passes_through_empty_supporting_ids_when_model_omits_them() -> None:
-    """未额外合成默认值——模型没引用支持编号就原样留空，不代它决定。"""
+def test_score_requires_all_fields() -> None:
     model = fake_model(
-        [
-            {"selected_unit_ids": [0, 1]},
-            {"evidence_unit_ids": [0, 1]},
-            {"proposed_score": 3},
-        ]
+        [{"excluded_unit_ids": []}, {"evidence_unit_ids": [0]}, {"proposed_score": 2}]
     )
-    chain = rater.build_rater_chain(model, _templates(), rater_id="rater_1")
-
-    result = chain.invoke(_request())
-
-    assert result.score.supporting_unit_ids == []
-
-
-# ── 完整链（同步与异步） + prompt 回放 ────────────────────────────────────────
+    with pytest.raises(StructuredOutputError):
+        rater.build_rater_chain(model, _templates(), rater_id="r1").invoke(_request())
 
 
 def test_build_rater_chain_produces_result_end_to_end() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
             {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 4,
                 "supporting_unit_ids": [0],
-                "confidence": 0.85,
                 "rationale": "有清晰证据",
             },
         ]
@@ -182,21 +178,26 @@ def test_build_rater_chain_produces_result_end_to_end() -> None:
 
     assert result.rater_id == "rater_1"
     assert result.point_id == "A4-1"
-    assert result.selected_unit_ids == [0, 1]
+    assert result.selected_unit_ids == [0, 1, 2]
     assert result.evidence_unit_ids == [0]
-    assert result.score.score == 4
-    assert result.score.supporting_unit_ids == [0]
-    assert result.score.confidence == 0.85
-    assert result.score.rationale == "有清晰证据"
+    assert result.decision.proposed_score == 4
+    assert result.decision.supporting_unit_ids == [0]
+    assert result.decision.rationale == "有清晰证据"
     assert [c.stage for c in model.calls] == ["select", "extract", "score"]
 
 
 def test_build_rater_chain_supports_ainvoke() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
-            {"proposed_score": 4, "supporting_unit_ids": [0]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+            },
         ]
     )
     chain = rater.build_rater_chain(model, _templates(), rater_id="rater_2")
@@ -204,16 +205,22 @@ def test_build_rater_chain_supports_ainvoke() -> None:
     result = asyncio.run(chain.ainvoke(_request()))
 
     assert result.rater_id == "rater_2"
-    assert result.score.score == 4
+    assert result.decision.proposed_score == 4
     assert [c.stage for c in model.calls] == ["select", "extract", "score"]
 
 
 def test_rater_chain_evidence_unit_ids_resolve_back_to_source_text() -> None:
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1, 2]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0, 2]},
-            {"proposed_score": 3, "supporting_unit_ids": [0]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+            },
         ]
     )
     package = _package()
@@ -237,9 +244,15 @@ def test_render_rater_prompts_matches_actual_prompts_sent_by_chain() -> None:
     """回放出的三段 prompt 必须与跑链时真正发给模型的文本逐字一致。"""
     model = fake_model(
         [
-            {"selected_unit_ids": [0, 1]},
+            {"excluded_unit_ids": []},
             {"evidence_unit_ids": [0]},
-            {"proposed_score": 4, "supporting_unit_ids": [0]},
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+            },
         ]
     )
     templates = _templates()
@@ -249,4 +262,4 @@ def test_render_rater_prompts_matches_actual_prompts_sent_by_chain() -> None:
     replayed = rater.render_rater_prompts(request, templates, result)
 
     sent = {call.stage: call.prompt for call in model.calls}
-    assert replayed == sent
+    assert {key: value.messages[-1].content for key, value in replayed.items()} == sent

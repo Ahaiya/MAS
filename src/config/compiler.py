@@ -23,7 +23,7 @@ from src.contracts.rubric import Rubric
 from src.providers.prompt_loader import load_prompt
 
 # 提示词阶段名 = 文件名（`{configs_root}/prompts/{stage}.yaml`）。
-PROMPT_STAGES = ("select", "extraction", "scoring", "adjudication", "feedback")
+PROMPT_STAGES = ("select", "extraction", "scoring", "adjudication", "feedback", "overall_feedback")
 
 
 def _read_yaml(path: Path) -> Any:

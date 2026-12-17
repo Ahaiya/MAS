@@ -56,10 +56,10 @@ def test_select_prompt_shows_unit_id_and_truncated_preview() -> None:
         _target(), template, dim_description="", guidance="", preview_bytes=15
     )
 
-    assert "用户群体识别的全面性" in prompt
-    assert "[0](text)" in prompt
-    assert "[1](text)" in prompt
-    assert _UNITS[0].markdown not in prompt
+    assert "用户群体识别的全面性" in prompt.to_string()
+    assert '"id": 0' in prompt.to_string()
+    assert '"id": 1' in prompt.to_string()
+    assert _UNITS[0].markdown not in prompt.to_string()
 
 
 def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
@@ -68,15 +68,15 @@ def test_select_prompt_preview_truncates_by_utf8_bytes_not_chars() -> None:
         _target(), template, dim_description="", guidance="", preview_bytes=6
     )
 
-    assert "老年" in prompt
-    assert "老年用" not in prompt
+    assert "老年" in prompt.to_string()
+    assert "老年用" not in prompt.to_string()
 
 
 def test_select_prompt_includes_point_descriptors() -> None:
     template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(_target(), template, dim_description="", guidance="")
 
-    assert "能识别多类用户" in prompt
+    assert "能识别多类用户" in prompt.to_string()
 
 
 def test_extraction_prompt_shows_full_text_of_selected_units_only() -> None:
@@ -85,17 +85,17 @@ def test_extraction_prompt_shows_full_text_of_selected_units_only() -> None:
         _target(), [0], template, dim_description="", guidance=""
     )
 
-    assert _UNITS[0].markdown in prompt
-    assert _UNITS[1].markdown not in prompt
+    assert _UNITS[0].markdown in prompt.to_string()
+    assert _UNITS[1].markdown not in prompt.to_string()
 
 
 def test_scoring_prompt_shows_full_text_of_evidence_units_and_descriptors() -> None:
     template = load_prompt("configs/prompts/scoring.yaml")
     prompt = build_rater_scoring_prompt(_target(), [1], template)
 
-    assert _UNITS[1].markdown in prompt
-    assert _UNITS[0].markdown not in prompt
-    assert "能识别多类用户" in prompt
+    assert _UNITS[1].markdown in prompt.to_string()
+    assert _UNITS[0].markdown not in prompt.to_string()
+    assert "能识别多类用户" in prompt.to_string()
 
 
 # ── dim_description 的注入边界 ────────────────────────────────────────────────
@@ -110,7 +110,7 @@ def test_select_prompt_includes_dim_description() -> None:
         guidance="",
     )
 
-    assert _DIM_DESCRIPTION in prompt
+    assert _DIM_DESCRIPTION in prompt.to_string()
 
 
 def test_extraction_prompt_includes_dim_description() -> None:
@@ -123,14 +123,14 @@ def test_extraction_prompt_includes_dim_description() -> None:
         guidance="",
     )
 
-    assert _DIM_DESCRIPTION in prompt
+    assert _DIM_DESCRIPTION in prompt.to_string()
 
 
 def test_scoring_prompt_excludes_dim_description() -> None:
     template = load_prompt("configs/prompts/scoring.yaml")
     prompt = build_rater_scoring_prompt(_target(), [1], template)
 
-    assert _DIM_DESCRIPTION not in prompt
+    assert _DIM_DESCRIPTION not in prompt.to_string()
 
 
 def test_adjudication_prompt_excludes_dim_description() -> None:
@@ -139,14 +139,14 @@ def test_adjudication_prompt_excludes_dim_description() -> None:
         _target(), _chain("rater_1"), _chain("rater_2"), template=template
     )
 
-    assert _DIM_DESCRIPTION not in prompt
+    assert _DIM_DESCRIPTION not in prompt.to_string()
 
 
 def test_feedback_prompt_excludes_dim_description() -> None:
     template = load_prompt("configs/prompts/feedback.yaml")
     prompt = build_feedback_prompt(_target(), _decision(), template)
 
-    assert _DIM_DESCRIPTION not in prompt
+    assert _DIM_DESCRIPTION not in prompt.to_string()
 
 
 # ── guidance（评阅指引）的注入边界 ────────────────────────────────────────────
@@ -156,7 +156,7 @@ def test_select_prompt_includes_guidance() -> None:
     template = load_prompt("configs/prompts/select.yaml")
     prompt = build_rater_select_prompt(_target(), template, dim_description="", guidance=_GUIDANCE)
 
-    assert _GUIDANCE in prompt
+    assert _GUIDANCE in prompt.to_string()
 
 
 def test_extraction_prompt_includes_guidance() -> None:
@@ -165,7 +165,7 @@ def test_extraction_prompt_includes_guidance() -> None:
         _target(), [0], template, dim_description="", guidance=_GUIDANCE
     )
 
-    assert _GUIDANCE in prompt
+    assert _GUIDANCE in prompt.to_string()
 
 
 def test_scoring_prompt_has_no_guidance_variable_at_all() -> None:
@@ -187,14 +187,14 @@ def test_empty_guidance_leaves_no_dangling_heading(stage: str) -> None:
         )
     )
 
-    assert "Teacher Guidance" not in prompt
+    assert "Teacher Guidance" not in prompt.to_string()
 
 
 @pytest.mark.parametrize("stage", ["select", "extraction"])
 def test_missing_guidance_key_raises_rather_than_rendering_silently(stage: str) -> None:
     template = load_prompt(f"configs/prompts/{stage}.yaml")
 
-    with pytest.raises(KeyError, match="guidance"):
+    with pytest.raises(KeyError, match="payload_json"):
         render_prompt(
             template,
             {
@@ -211,7 +211,7 @@ def test_feedback_prompt_includes_the_rationale_behind_the_score() -> None:
 
     prompt = build_feedback_prompt(_target(), _decision(), template)
 
-    assert "定分理由" in prompt
+    assert "定分理由" in prompt.to_string()
 
 
 # ── 档位标签进档位描述文本 ────────────────────────────────────────────────────
@@ -219,21 +219,26 @@ def test_feedback_prompt_includes_the_rationale_behind_the_score() -> None:
 
 def _chain(rater_id: str) -> RaterChainResult:
     return RaterChainResult(
+        selection_mode="exclude",
+        excluded_unit_ids=[],
         rater_id=rater_id,
         point_id="A4-1",
         selected_unit_ids=[0, 1],
         evidence_unit_ids=[0],
-        score=PointScore(
-            score=4,
+        decision=PointScore(
+            assessment_status="scored",
+            evidence_gap=None,
+            proposed_score=4,
             supporting_unit_ids=[0],
             rationale="r",
-            confidence=0.8,
         ),
     )
 
 
 def _decision() -> FinalDecision:
     return FinalDecision(
+        assessment_status="scored",
+        evidence_gap=None,
         point_id="A4-1",
         final_score=4,
         source=ScoreSource.CONSENSUS,
@@ -272,5 +277,9 @@ def _render_all_stages() -> dict:
 
 def test_every_stage_descriptor_line_carries_the_level_label() -> None:
     for stage, prompt in _render_all_stages().items():
-        assert "5（优秀）：能识别多类用户" in prompt, stage
-        assert "1（待改进）：只提到笼统群体" in prompt, stage
+        assert '"rank": 5, "label": "优秀", "descriptor": "能识别多类用户"' in prompt.to_string(), (
+            stage
+        )
+        assert (
+            '"rank": 1, "label": "待改进", "descriptor": "只提到笼统群体"' in prompt.to_string()
+        ), stage

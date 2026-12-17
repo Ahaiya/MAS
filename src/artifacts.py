@@ -20,6 +20,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from src.contracts.errors import EvaluationError
 from src.contracts.evaluation import DimEvaluation, EvaluationResult
 from src.contracts.reports import FeedbackReport, RaterChainsReport
 from src.contracts.trace import RunTrace
@@ -47,14 +48,20 @@ def _write_json(path: Path, payload: BaseModel) -> Path:
     return path
 
 
+def _segment(value: str) -> str:
+    if not value or value in {".", ".."} or any(c in value for c in ("/", "\\", "\x00")):
+        raise EvaluationError("离线产物标识必须是非空的单个目录名，不能包含路径分隔符或父目录引用")
+    return value
+
+
 def submission_dir(base_dir: Path, task: str, submission: str) -> Path:
     """`artifacts/{task}/{submission}/`——该 submission 下各 dim 产物目录的父级。"""
-    return Path(base_dir) / task / submission
+    return Path(base_dir) / _segment(task) / _segment(submission)
 
 
 def dim_dir(base_dir: Path, task: str, submission: str, dim: str) -> Path:
     """`artifacts/{task}/{submission}/{dim}/`——单次二级指标评价的产物目录。"""
-    return submission_dir(base_dir, task, submission) / dim
+    return submission_dir(base_dir, task, submission) / _segment(dim)
 
 
 class ArtifactSink:
@@ -94,10 +101,14 @@ class ArtifactSink:
         submission: str,
     ) -> list[Path]:
         """将整次 `EvaluationResult` 下的全部二级指标投影为离线三文件并原子落盘。"""
-        return [
+        paths = [
             self.write_dim(evaluation, task=task, submission=submission)
             for evaluation in result.to_dim_evaluations().values()
         ]
+        _write_json(
+            submission_dir(self._base_dir, task, submission) / "evaluation_result.json", result
+        )
+        return paths
 
 
 def write_feedback_artifact(

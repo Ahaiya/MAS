@@ -1,18 +1,11 @@
-"""
-Rater3 复议：双链分歧时触发。
-
-输入双链各自引用的证据 unit_ids + 各自的判档理由 + 完整原文（DataPackage 全部
-单元）+ 档位描述；**不含双方分数与 confidence**。输出格式与 Rater1/2 的 score
-阶段一致（PointScore）。Rater3 看得到完整原文，引用范围是整个 DataPackage，不局限
-于前两条链各自圈定的证据子集；数据包确无相关证据时允许返回空 `supporting_unit_ids`
-（见 ADR-0009），越界编号仍一律拒绝。
-"""
+"""双链状态或分数不同时，仲裁根据整包、档位和匿名最终引用独立判断。"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
+from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
@@ -20,11 +13,12 @@ from src.agents.llm_call import (
     CallMeta,
     acall_structured,
     call_structured,
-    dedupe_ids,
     reject_out_of_bounds,
+    validation_trace,
 )
 from src.agents.outputs import AdjudicatedScore
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
+from src.contracts.errors import StructuredOutputError
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
@@ -34,7 +28,7 @@ DEFAULT_ADJUDICATOR_RATER_ID = "rater_3"
 
 @dataclass(frozen=True)
 class AdjudicationInput:
-    """Rater3 复议一个观测点所需的上下文。"""
+    """仲裁读取完整材料和匿名最终引用并集，独立给出判断。"""
 
     package: DataPackage
     point: Point
@@ -43,7 +37,7 @@ class AdjudicationInput:
     chain_b: RaterChainResult
 
 
-def _prompt_text(request: AdjudicationInput, template: ChatPromptTemplate) -> str:
+def _prompt_text(request: AdjudicationInput, template: ChatPromptTemplate) -> ChatPromptValue:
     target = PromptTarget(
         package=request.package,
         point=request.point,
@@ -55,17 +49,20 @@ def _prompt_text(request: AdjudicationInput, template: ChatPromptTemplate) -> st
 def _validate_and_build(
     request: AdjudicationInput, output: AdjudicatedScore, *, rater_id: str
 ) -> PointScore:
-    score_val = max(request.scale.min, min(request.scale.max, output.proposed_score))
+    score_val = output.proposed_score
+    if score_val is not None and not request.scale.min <= score_val <= request.scale.max:
+        raise StructuredOutputError("仲裁评分超出当前量表范围")
 
     valid_ids = {unit.id for unit in request.package.units}
-    supporting_unit_ids = dedupe_ids(output.supporting_unit_ids)
+    supporting_unit_ids = output.supporting_unit_ids
     reject_out_of_bounds(supporting_unit_ids, valid_ids, rater_id=rater_id, stage="adjudicate")
 
     return PointScore(
-        score=score_val,
-        supporting_unit_ids=supporting_unit_ids,
+        proposed_score=score_val,
+        assessment_status=output.assessment_status,
+        evidence_gap=output.evidence_gap,
+        supporting_unit_ids=[u.id for u in request.package.units if u.id in supporting_unit_ids],
         rationale=output.rationale,
-        confidence=output.confidence,
     )
 
 
@@ -85,7 +82,10 @@ def build_adjudicator_chain(
             meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
             config=config,
         )
-        return _validate_and_build(request, output, rater_id=rater_id)
+        with validation_trace(
+            config, CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id)
+        ):
+            return _validate_and_build(request, output, rater_id=rater_id)
 
     async def _arun(request: AdjudicationInput, config: RunnableConfig) -> PointScore:
         output = await acall_structured(
@@ -95,7 +95,10 @@ def build_adjudicator_chain(
             meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
             config=config,
         )
-        return _validate_and_build(request, output, rater_id=rater_id)
+        with validation_trace(
+            config, CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id)
+        ):
+            return _validate_and_build(request, output, rater_id=rater_id)
 
     return RunnableLambda(_run, afunc=_arun)
 
@@ -108,10 +111,7 @@ def adjudicate(
     rater_id: str = DEFAULT_ADJUDICATOR_RATER_ID,
     config: RunnableConfig | None = None,
 ) -> PointScore:
-    """Rater3 复议一个观测点：看双链各自的证据 unit_ids 与判档理由 + 完整原文 +
-    档位描述（不看双方分数/confidence），产出自己的 PointScore。
-
-    引用范围是整个 package（不是 chain_a/chain_b 各自的证据子集）；越界拒绝。"""
+    """仲裁读取完整材料和匿名最终引用并集，独立给出判断。"""
     return build_adjudicator_chain(model, template, rater_id=rater_id).invoke(
         request, config=config
     )

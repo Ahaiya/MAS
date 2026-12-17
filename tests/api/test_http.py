@@ -16,6 +16,7 @@ from src.contracts.errors import EngineConfigError
 from src.contracts.evaluation import EvaluationResult
 from src.engine import Engine
 from tests.support.fake_llm import CallLog, LLMCall, Responder, scripted_models
+from tests.support.responses import overall_response
 
 pytestmark = pytest.mark.anyio
 AUTH = {"Authorization": "Bearer local-test"}
@@ -84,13 +85,21 @@ BODY = {
 
 
 def respond(call: LLMCall) -> dict[str, object] | str:
+    if call.stage == "overall_feedback":
+        return overall_response(call)
     if call.stage == "select":
-        return {"selected_unit_ids": [0]}
+        return {"excluded_unit_ids": []}
     if call.stage == "extract":
         return {"evidence_unit_ids": [0]}
     if call.stage == "score":
-        return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-    return "反馈"
+        return {
+            "assessment_status": "scored",
+            "evidence_gap": None,
+            "proposed_score": 3,
+            "supporting_unit_ids": [0],
+            "rationale": "ok",
+        }
+    return {"feedback": "反馈"}
 
 
 def build_engine(
@@ -221,7 +230,7 @@ async def test_retries_capacity_and_retention() -> None:
     ) as client:
         first = await client.post(BASE, json=BODY, headers=AUTH)
         url = first.headers["location"]
-        repeat = await client.post(BASE, json={"schema_version": 3, **BODY}, headers=AUTH)
+        repeat = await client.post(BASE, json={"schema_version": 4, **BODY}, headers=AUTH)
         assert repeat.status_code == 202
         assert repeat.json()["created_at"] == first.json()["created_at"]
         conflict = await client.post(BASE, json={**BODY, "subject_id": "other"}, headers=AUTH)
@@ -236,7 +245,7 @@ async def test_retries_capacity_and_retention() -> None:
         await poll(client, url)
         again = await client.post(BASE, json=BODY, headers=AUTH)
         assert again.json()["status"] == "completed"
-        assert len(log.records) == 21
+        assert len(log.records) == 16
         second = await client.post(BASE, json=another, headers=AUTH)
         assert (await client.get(url, headers=AUTH)).status_code == 200
         await poll(client, second.headers["location"])
@@ -251,7 +260,9 @@ async def test_retries_capacity_and_retention() -> None:
 )
 async def test_live_events_progress_and_isolated_failures(failed: set[str], expected: str) -> None:
     def fail_select(call: LLMCall) -> dict[str, object] | str | Exception:
-        if call.stage == "select" and call.point_id in failed and call.rater == "rater_1":
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "extract" and call.point_id in failed and call.rater == "rater_1":
             return RuntimeError("private-provider-detail")
         return respond(call)
 
@@ -265,7 +276,8 @@ async def test_live_events_progress_and_isolated_failures(failed: set[str], expe
         assert "private-provider-detail" not in events.text
         names = [line[7:] for line in events.text.splitlines() if line.startswith("event: ")]
         assert names[0] == "dim_start"
-        assert names[-2:] == ["dim_end", "done"]
+        assert names[-1] == "done"
+        assert "dim_end" in names
         assert {"stage_start", "stage_error"} <= set(names)
         if expected == "partial":
             assert "stage_end" in names
@@ -313,7 +325,7 @@ async def test_config_failure_and_documented_http_responses() -> None:
         assert response.headers["access-control-allow-origin"] == "https://phylab.test"
         schema = (await client.get("/openapi.json")).json()
         chain = schema["components"]["schemas"]["RaterChainResult"]
-        assert chain["properties"]["score"]["$ref"].endswith("/PointScore")
+        assert chain["properties"]["decision"]["$ref"].endswith("/PointScore")
         post = schema["paths"][BASE]["post"]
         assert post["security"] == [{"HTTPBearer": []}]
         for code in ["400", "401", "409", "413", "422", "429", "500"]:
@@ -364,8 +376,8 @@ async def test_links_survive_reserved_characters() -> None:
 
 
 def _check_audit_score(result: dict[str, Any]) -> None:
-    score = result["dims"]["D1"]["audit"]["rater_chains"][0]["score"]
-    assert score["score"] == 3
+    score = result["dims"]["D1"]["audit"]["rater_chains"][0]["decision"]
+    assert score["proposed_score"] == 3
     assert score["supporting_unit_ids"] == [0]
     assert score["rationale"] == "ok"
 
@@ -380,24 +392,22 @@ async def test_authentication_precedes_json_parsing() -> None:
 
 async def test_adjudication_configuration_error_becomes_terminal() -> None:
     def disagree(call: LLMCall) -> dict[str, object] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "score" and call.rater == "rater_1":
-            return {"proposed_score": 1, "supporting_unit_ids": [0], "rationale": "低档"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 1,
+                "supporting_unit_ids": [0],
+                "rationale": "低档",
+            }
         return respond(call)
 
     models = scripted_models(disagree, CallLog())
     del models["rater_3"]
-    engine = Engine.from_configs("configs", "experiment", models=models)
-    async with client_for(engine) as client:
-        handle = (await client.post(BASE, json=BODY, headers=AUTH)).json()
-        state = await poll(client, handle["poll_url"])
-        assert state["status"] == "error"
-        assert state["result"] is None
-        assert state["error"]["code"] == "ADJUDICATION_ERROR"
-        event = await client.get(handle["events_url"], headers=AUTH)
-        assert json.loads(event.text.split("data: ")[1])["error"] == state["error"]
-        response = await client.post(BASE + ":sync", json=BODY, headers=AUTH)
-        assert response.status_code == 500
-        assert response.json()["error"] == state["error"]
+    with pytest.raises(EngineConfigError, match="rater_3"):
+        Engine.from_configs("configs", "experiment", models=models)
 
 
 async def test_guide_request_and_full_response_example() -> None:
@@ -429,3 +439,83 @@ async def test_startup_diagnoses_invalid_environment(monkeypatch: pytest.MonkeyP
     with pytest.raises(EngineConfigError, match="MAS_API_PORT") as error:
         create_app(engine=build_engine(CallLog()))
     assert "sensitive" not in str(error.value)
+
+
+@pytest.mark.parametrize("suffix", ["", ":sync"])
+async def test_unimplemented_version_is_rejected_before_model_calls(suffix: str) -> None:
+    log = CallLog()
+    engine = Engine.from_configs(
+        "configs", "experiment", models=scripted_models(lambda _: "unused", log)
+    )
+    async with client_for(engine) as client:
+        response = await client.post(
+            BASE + suffix, json={**BODY, "schema_version": 3}, headers=AUTH
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert not log.records
+
+
+@pytest.mark.parametrize("sample", ["text", "process", "mixed"])
+async def test_v4_packaging_examples_through_authenticated_service(sample: str) -> None:
+    body = json.loads(Path(f"docs/v4/examples/{sample}.request.json").read_text())
+
+    def respond_sample(call: LLMCall):
+        data = json.loads(call.prompt)
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [u["id"] for u in data["units"]]}
+        if call.stage == "score":
+            return {
+                "assessment_status": "insufficient_evidence",
+                "proposed_score": None,
+                "supporting_unit_ids": [data["units"][0]["id"]],
+                "rationale": "合成联调用例，不代替真实效果评价。",
+                "evidence_gap": "请补充可复核依据。",
+            }
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        return {"feedback": "请补充依据。"}
+
+    async with client_for(build_engine(CallLog(), responder=respond_sample, delay=0.01)) as client:
+        accepted = await client.post(BASE, headers=AUTH, json=body)
+        assert accepted.status_code == 202
+        handle = accepted.json()
+        events = await client.get(handle["events_url"], headers=AUTH)
+        finished = await poll(client, handle["poll_url"])
+        assert finished["status"] == "completed"
+        result = EvaluationResult.model_validate(finished["result"])
+        assert result.schema_version == 4
+        assert result.summary.insufficient_evidence_points == result.summary.total_points
+        assert result.overall_feedback is not None
+        assert "overall_feedback" in events.text
+        assert "event: done" in events.text
+        repeated = await client.post(BASE + ":sync", headers=AUTH, json=body)
+
+        def semantic(value):
+            if isinstance(value, dict):
+                return {
+                    k: semantic(v)
+                    for k, v in value.items()
+                    if k not in {"run_id", "total_ms", "ms"}
+                }
+            if isinstance(value, list):
+                return [semantic(v) for v in value]
+            return value
+
+        assert semantic(repeated.json()) == semantic(finished["result"])
+
+
+async def test_overall_error_is_sanitized_at_http_boundary() -> None:
+    def fail_overall(call: LLMCall):
+        if call.stage == "overall_feedback":
+            return RuntimeError("provider credential sensitive-value")
+        return respond(call)
+
+    async with client_for(build_engine(CallLog(), responder=fail_overall)) as client:
+        response = await client.post(BASE + ":sync", headers=AUTH, json=BODY)
+        assert response.status_code == 200
+        result = response.json()
+        assert result["status"] == "partial"
+        assert result["overall_feedback_error"] == "整体反馈生成失败。"
+        assert "sensitive-value" not in response.text
+        assert result["dims"]["D1"]["points"]

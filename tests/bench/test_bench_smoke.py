@@ -10,11 +10,11 @@ def test_benchmark_counts_calls_and_respects_concurrency_cap() -> None:
 
     # 每个观测点两位评委各 3 次调用，1 次仲裁，每个观测点 1 次反馈。
     assert result.calls_by_stage == {
-        "select": 4,
         "extract": 4,
         "score": 4,
         "adjudicate": 1,
         "feedback": 2,
+        "overall_feedback": 1,
     }
     assert 1 <= result.max_in_flight <= 2
-    assert "| 2 | 1 | 2 | 15 |" in render_table([result])
+    assert "| 2 | 1 | 2 | 12 |" in render_table([result])

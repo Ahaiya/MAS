@@ -29,6 +29,7 @@ from src.contracts.reports import FeedbackReport, PointFeedback, RaterChainsRepo
 from src.contracts.scoring import ScoreSource
 from src.contracts.trace import FailedPoint, RunTrace
 from src.engine import DimEvaluation
+from tests.support.responses import overall_response
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -62,8 +63,7 @@ domains:
 """
 
 _ADJUDICATION_YAML = """
-score_gap_threshold: 1
-drift_min_points: 2
+mode: any_disagreement
 """
 
 
@@ -71,6 +71,9 @@ _MODEL_CONFIG_OK = """
 providers:
   rater_1: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
   rater_2: {client: openai, model: "m", api_base: "https://y/v1", api_key_env: "DASHSCOPE_API_KEY"}
+  rater_3: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
+  overall_feedback:
+    {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
   feedback: {client: openai, model: "m", api_base: "https://x/v1", api_key_env: "DEEPSEEK_API_KEY"}
 runtime:
   max_workers: 4
@@ -163,14 +166,19 @@ def _evaluation(
             radar=[],
             points={
                 f"{dim_id}_1": PointFeedback(
+                    assessment_status="scored",
+                    evidence_gap=None,
                     final_score=3,
                     source=ScoreSource.CONSENSUS,
                     unit_ids=[0],
                     feedback="还行",
                 ),
                 f"{dim_id}_2": PointFeedback(
+                    assessment_status="scored",
+                    evidence_gap=None,
                     final_score=4,
                     source=ScoreSource.ADJUDICATED,
+                    agreement="disagreed",
                     unit_ids=[1],
                     feedback="不错",
                 ),
@@ -542,19 +550,22 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
     )
 
     def _respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 3,
                 "supporting_unit_ids": [0],
-                "confidence": 0.8,
                 "rationale": "证据充分",
             }
         if call.stage == "feedback":
-            return "反馈正文"
+            return {"feedback": "反馈正文"}
         raise AssertionError(call.stage)
 
     log = CallLog()
@@ -566,7 +577,7 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
     )
     engine.evaluate(package, dim="D1")
 
-    for stage in ("select", "extract", "score"):
+    for stage in ("extract", "score"):
         result = runner.invoke(
             cli.app,
             [
@@ -591,6 +602,28 @@ def test_prompt_command_replays_stage_prompts_from_artifacts(
         sent = log.prompts(stage=stage, point_id="D1-1", rater="rater_1")[0]
         assert sent in result.output
 
+    result = runner.invoke(
+        cli.app,
+        [
+            "prompt",
+            "--task",
+            "testtask",
+            "--submission",
+            "student1",
+            "--stage",
+            "overall_feedback",
+            "--configs",
+            str(configs_root),
+            "--packages",
+            str(packages_root),
+            "--output-dir",
+            str(output_dir),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    overall = next(r.call for r in log.records if r.call.stage == "overall_feedback")
+    assert overall.prompt in result.output
+
 
 def test_config_validate_rejects_wrong_case_dim_in_guidance(configs_root: Path) -> None:
     """guidance.yaml 的 by_dim 按原文 dim_id 区分大小写校验。"""
@@ -614,3 +647,49 @@ def test_main_loads_dotenv_only_at_entrypoint(monkeypatch: pytest.MonkeyPatch) -
     cli.main()
 
     assert calls == ["dotenv", "app"]
+
+
+def test_run_request_accepts_text_with_custom_rubric(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from src.contracts.evaluation import EvaluationResult
+    from src.engine import Engine
+    from tests.support.fake_llm import CallLog, scripted_models
+    from tests.unit.test_v4_evaluation import responder
+
+    engine = Engine.from_configs("configs", models=scripted_models(responder, CallLog()))
+    monkeypatch.setattr(cli.Engine, "from_configs", lambda *args: engine)
+    result = runner.invoke(
+        cli.app,
+        [
+            "run-request",
+            "--request",
+            "docs/v4/examples/text.request.json",
+            "--output-dir",
+            str(tmp_path),
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    saved = EvaluationResult.model_validate_json(
+        (tmp_path / "writing-demo/work-01/evaluation_result.json").read_text()
+    )
+    assert saved.summary.scored_points == 1
+    assert saved.summary.insufficient_evidence_points == 1
+    assert saved.overall_feedback is not None
+
+
+def test_run_request_rejects_old_version_before_loading_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = json.loads(Path("docs/v4/examples/text.request.json").read_text())
+    body["schema_version"] = 3
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(body))
+    monkeypatch.setattr(
+        cli.Engine,
+        "from_configs",
+        lambda *args: pytest.fail("invalid request must not load models"),
+    )
+    result = runner.invoke(cli.app, ["run-request", "--request", str(path)])
+    assert result.exit_code == 1
+    assert "schema_version" in result.output

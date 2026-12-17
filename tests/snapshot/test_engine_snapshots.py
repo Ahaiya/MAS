@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from pathlib import Path
@@ -21,6 +22,7 @@ from syrupy.extensions.single_file import SingleFileSnapshotExtension, WriteMode
 from src.contracts.package import DataPackage
 from src.engine import Engine
 from tests.support.fake_llm import CallLog, LLMCall, scripted_models
+from tests.support.responses import overall_response
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -29,7 +31,7 @@ _SUBMISSION = "20250001"
 
 _TOKENS = {"select": 100, "extract": 80, "score": 60, "adjudicate": 120, "feedback": 50}
 
-_SELECTED = {"rater_1": [1, 2, 3, 5, 99], "rater_2": [2, 3, 4]}  # 99 越界，select 阶段静默过滤
+_EXCLUDED = {"rater_1": [4, 6], "rater_2": [1, 5, 6]}
 _EVIDENCE = {"rater_1": [2, 3], "rater_2": [3, 4]}
 _SUPPORTING = {"rater_1": [2], "rater_2": [3, 4]}
 _SCORES = {
@@ -44,21 +46,24 @@ _ADJUDICATED = {"D1-2": (3, [3]), "D1-3": (2, [2, 3]), "D1-4": (4, [4, 6])}
 
 
 def _respond(call: LLMCall) -> dict[str, Any] | str:
+    if call.stage == "overall_feedback":
+        return overall_response(call)
     assert call.point_id is not None
     if call.stage == "feedback":
-        return f"  {call.point_id} 的反馈：证据扎实，继续保持。\n"
+        return {"feedback": f"  {call.point_id} 的反馈：证据扎实，继续保持。\n"}
     if call.stage == "adjudicate":
         score, unit_ids = _ADJUDICATED[call.point_id]
         return {
+            "assessment_status": "scored",
+            "evidence_gap": None,
             "proposed_score": score,
             "supporting_unit_ids": unit_ids,
-            "confidence": 0.9,
             "rationale": f"仲裁认为 {call.point_id} 应得 {score} 分",
         }
     assert call.rater in ("rater_1", "rater_2")
     rater = call.rater
     if call.stage == "select":
-        return {"selected_unit_ids": _SELECTED[rater]}
+        return {"excluded_unit_ids": _EXCLUDED[rater]}
     if call.stage == "extract":
         evidence = [6] if (rater, call.point_id) == ("rater_1", "D1-5") else _EVIDENCE[rater]
         return {"evidence_unit_ids": evidence}
@@ -66,9 +71,10 @@ def _respond(call: LLMCall) -> dict[str, Any] | str:
         score = _SCORES[call.point_id][0 if rater == "rater_1" else 1]
         supporting = [5] if (rater, call.point_id) == ("rater_1", "D2-1") else _SUPPORTING[rater]
         return {
+            "assessment_status": "scored",
+            "evidence_gap": None,
             "proposed_score": score,
             "supporting_unit_ids": supporting,
-            "confidence": 0.8 if rater == "rater_1" else 0.6,
             "rationale": f"{rater} 认为 {call.point_id} 得 {score} 分",
         }
     raise AssertionError(f"未预期的阶段：{call.stage}")
@@ -85,6 +91,7 @@ class _PlainText(SingleFileSnapshotExtension):
 
 
 _VOLATILE = [
+    (re.compile(r'"request_id": "req-[0-9a-f]{12}"'), '"request_id": "<request_id>"'),
     (re.compile(r'"run_id": "run-[0-9a-f]{12}"'), '"run_id": "<run_id>"'),
     (re.compile(r'"(total_ms|ms)": [0-9.eE+-]+'), r'"\1": "<ms>"'),
 ]
@@ -107,6 +114,7 @@ def evaluated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Ca
     shutil.copytree(_REPO_ROOT / "configs" / "prompts", configs / "prompts")
     package_json = (_FIXTURES / "packages" / "package.json").read_text(encoding="utf-8")
     package = DataPackage.model_validate_json(package_json)
+    (configs / "model_config.yaml").write_text("runtime:\n  select_skip_tokens: 0\n")
     monkeypatch.chdir(tmp_path)
 
     log = CallLog()
@@ -149,4 +157,46 @@ def test_prompt_matches_snapshot(
     prompts = log.prompts(stage=stage, point_id="D1-2", rater=rater)
 
     assert len(prompts) == 1
-    assert prompts[0] == snapshot.use_extension(_PlainText)
+    record = next(
+        r
+        for r in log.records
+        if r.call.stage == stage and r.call.point_id == "D1-2" and r.call.rater == rater
+    )
+    assert "\n\n".join(
+        f"{role}:\n{text}" for role, text in record.call.messages
+    ) == snapshot.use_extension(_PlainText)
+
+
+def test_request_artifact_snapshot(
+    evaluated: tuple[Path, CallLog], snapshot: SnapshotAssertion
+) -> None:
+    directory, _ = evaluated
+    assert _normalize((directory / "evaluation_result.json").read_text()) == snapshot.use_extension(
+        _JSONText
+    )
+
+
+def test_overall_prompt_snapshot(
+    evaluated: tuple[Path, CallLog], snapshot: SnapshotAssertion
+) -> None:
+    _, log = evaluated
+    records = [r for r in log.records if r.call.stage == "overall_feedback"]
+    assert len(records) == 1
+    assert "\n\n".join(
+        f"{role}:\n{text}" for role, text in records[0].call.messages
+    ) == snapshot.use_extension(_PlainText)
+
+
+def test_bound_tools_snapshot(evaluated: tuple[Path, CallLog], snapshot: SnapshotAssertion) -> None:
+    _, log = evaluated
+    assert set(log.tool_schemas) == {
+        "ExcludedUnits",
+        "EvidenceUnits",
+        "RaterScore",
+        "AdjudicatedScore",
+        "PointFeedbackOutput",
+        "OverallFeedback",
+    }
+    assert json.dumps(
+        log.tool_schemas, ensure_ascii=False, sort_keys=True, indent=2
+    ) == snapshot.use_extension(_JSONText)

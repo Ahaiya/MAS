@@ -1,12 +1,11 @@
 """HTTP 协议对核心评价契约的封装。"""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Literal
 
-from pydantic import BaseModel, SerializerFunctionWrapHandler, WrapSerializer
+from pydantic import BaseModel
 
 from src.contracts.evaluation import EvaluationResult
-from src.contracts.scoring import PointScore
 
 
 class HealthResponse(BaseModel, frozen=True):
@@ -54,18 +53,7 @@ class JobProgress(BaseModel, frozen=True):
     completed_stages: int = 0
 
 
-def _serialize_result(
-    result: EvaluationResult, handler: SerializerFunctionWrapHandler
-) -> dict[str, Any]:
-    # 离线链路会把 PointScore 展平，HTTP 按正式 v3 Schema 保留嵌套对象。
-    data: dict[str, Any] = handler(result)
-    for dim in data["dims"].values():
-        for chain in dim["audit"]["rater_chains"]:
-            chain["score"] = {key: chain.pop(key) for key in PointScore.model_fields}
-    return data
-
-
-HttpResult = Annotated[EvaluationResult, WrapSerializer(_serialize_result)]
+HttpResult = EvaluationResult
 
 
 class JobStatusResponse(JobSummary, frozen=True):

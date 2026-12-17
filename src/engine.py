@@ -9,14 +9,12 @@ Engine Facade：进程级评价引擎，持有模型、提示词模板与仲裁�
   Engine.from_configs(configs_root, task_id).evaluate(package, dim="A1")
   绑定默认任务并在评价后把产物落盘。
 
-流水线：rate(r1) → rate(r2) → reconcile → [adjudicate] → feedback.
+流水线：独立双链 → 比较与仲裁 → 逐点反馈 → 请求级整体反馈。
 数据包由外部产生（发生在 Engine 之外），engine 只认「量规 + 数据包」，不关心数据包从哪来。
 `run()` 过程纯内存计算，不写盘。
 
-model_config.yaml 是模型/参数的唯一来源：`providers` 缺 rater_1/rater_2/feedback
-直接报错，条目缺 model/api_base/api_key_env 也直接报错。
-密钥值只从 .env 读，配置里只存环境变量的名字。rater_3 允许缺失：只在真正触发
-仲裁时才需要，报错逻辑在 reconcile.py 里。
+model_config.yaml 绑定双评委、仲裁、逐点反馈、整体反馈五个必需角色和运行预算。
+密钥值只从环境读取，不进入追踪。
 
 调用追踪用 LangChain 回调：每个二级指标的评价新建一个 CallTraceCollector，随调用的
 config 传下去，按每次调用的 metadata 记一条 StageTrace（stage/rater/观测点/token/耗时）。
@@ -32,6 +30,7 @@ run_trace 里），同样不抛异常。
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -40,12 +39,34 @@ from typing import Any
 
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
+from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_core.runnables import Runnable, RunnableConfig, RunnableParallel
+from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda, RunnableParallel
+from pydantic import BaseModel
 
 from src.agents import feedback, rater, reconcile
 from src.agents.feedback import FeedbackInput
-from src.agents.llm_call import CONCURRENCY_GATE_KEY, EXECUTION_CONTROL_KEY, ConcurrencyGate
+from src.agents.llm_call import (
+    CONCURRENCY_GATE_KEY,
+    EXECUTION_CONTROL_KEY,
+    ConcurrencyGate,
+    validate_call_budget,
+)
+from src.agents.outputs import (
+    AdjudicatedScore,
+    EvidenceUnits,
+    ExcludedUnits,
+    PointFeedbackOutput,
+    RaterScore,
+)
+from src.agents.overall_feedback import OverallFeedbackInput, build_overall_feedback_chain
+from src.agents.prompt_builders import (
+    PromptTarget,
+    build_adjudication_material_prompt,
+    build_rater_extraction_prompt,
+    build_rater_scoring_prompt,
+    build_rater_select_prompt,
+)
 from src.agents.rater import RaterInput, RaterTemplates
 from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
 from src.agents.tracing import CallTraceCollector, HooksCallbackHandler
@@ -82,7 +103,7 @@ from src.contracts.hooks import StageEvent as StageEvent
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport
 from src.contracts.rubric import Dim, Domain, Rubric
-from src.contracts.scoring import FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.scoring import FinalDecision, OverallFeedback, RaterChainResult
 from src.contracts.trace import FailedPoint, StageTrace
 from src.engine_config import (
     DEFAULT_RUNTIME,
@@ -100,8 +121,10 @@ from src.fingerprints import (
 )
 from src.policies.admission import validate_package_admission
 
-_REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "feedback"})
-_REQUIRED_TEMPLATES = frozenset({"select", "extraction", "scoring", "feedback"})
+_REQUIRED_MODELS = frozenset({"rater_1", "rater_2", "rater_3", "feedback", "overall_feedback"})
+_REQUIRED_TEMPLATES = frozenset(
+    {"select", "extraction", "scoring", "adjudication", "feedback", "overall_feedback"}
+)
 
 
 def _model_identifier(model: BaseChatModel) -> str:
@@ -154,14 +177,48 @@ class Engine:
         self._model_ids = {
             role: _model_identifier(model) for role, model in sorted(self._models.items())
         }
+        output_types: dict[str, type[BaseModel]] = {
+            "select": ExcludedUnits,
+            "extraction": EvidenceUnits,
+            "scoring": RaterScore,
+            "adjudication": AdjudicatedScore,
+            "feedback": PointFeedbackOutput,
+            "overall_feedback": OverallFeedback,
+        }
         self._prompt_fingerprints = {
-            stage: prompt_fingerprint(template)
+            stage: prompt_fingerprint(template, tool_schema=output_types[stage].model_json_schema())
             for stage, template in sorted(self._templates.items())
         }
         self._configs_ref = configs_fingerprint(
             policy=self._policy,
             prompt_fingerprints=self._prompt_fingerprints,
             models=self._model_ids,
+            runtime=runtime.model_dump(mode="json"),
+            model_parameters={
+                role: {
+                    key: getattr(model, key, None)
+                    for key in (
+                        "temperature",
+                        "top_p",
+                        "max_tokens",
+                        "model_kwargs",
+                        "extra_body",
+                        "seed",
+                    )
+                }
+                for role, model in self._models.items()
+            },
+            tool_schemas={
+                output.__name__: output.model_json_schema()
+                for output in (
+                    ExcludedUnits,
+                    EvidenceUnits,
+                    RaterScore,
+                    AdjudicatedScore,
+                    PointFeedbackOutput,
+                    OverallFeedback,
+                )
+            },
         )
 
         rater_templates = RaterTemplates(
@@ -173,10 +230,36 @@ class Engine:
             role: rater.build_rater_chain(self._models[role], rater_templates, rater_id=role)
             for role in ("rater_1", "rater_2")
         }
-        self._dual_rater: Runnable[RaterInput, dict[str, RaterChainResult]] = RunnableParallel(
-            rater_1=self._rater_chains["rater_1"],
-            rater_2=self._rater_chains["rater_2"],
+        self._dual_rater: Runnable[RaterInput, dict[str, RaterChainResult | Exception]] = (
+            RunnableParallel(
+                rater_1=self._isolate_chain(self._rater_chains["rater_1"]),
+                rater_2=self._isolate_chain(self._rater_chains["rater_2"]),
+            )
         )
+
+    @staticmethod
+    def _isolate_chain(
+        chain: Runnable[RaterInput, RaterChainResult],
+    ) -> Runnable[RaterInput, RaterChainResult | Exception]:
+        def run(request: RaterInput, config: RunnableConfig) -> RaterChainResult | Exception:
+            try:
+                return chain.invoke(request, config=config)
+            except (EvaluationCancelledError, DeadlineExceededError):
+                raise
+            except Exception as exc:
+                # 单链失败隔离边界：保留另一条成功链供审计，不以它单独定分。
+                return exc
+
+        async def arun(request: RaterInput, config: RunnableConfig) -> RaterChainResult | Exception:
+            try:
+                return await chain.ainvoke(request, config=config)
+            except (EvaluationCancelledError, DeadlineExceededError):
+                raise
+            except Exception as exc:
+                # 异步入口执行相同的单链失败隔离规则。
+                return exc
+
+        return RunnableLambda(run, afunc=arun)
 
     @classmethod
     def from_configs(
@@ -240,14 +323,19 @@ class Engine:
         self,
         collector: CallTraceCollector,
         *,
-        dim_id: str,
+        dim_id: str | None,
         hooks: EvaluationHooks | None = None,
         control: ExecutionControl | None = None,
     ) -> RunnableConfig:
         callbacks: list[BaseCallbackHandler] = [collector]
         if hooks is not None:
             callbacks.append(HooksCallbackHandler(dim_id=dim_id, hooks=hooks))
-        configurable: dict[str, Any] = {CONCURRENCY_GATE_KEY: self._gate}
+        configurable: dict[str, Any] = {
+            CONCURRENCY_GATE_KEY: self._gate,
+            "mas_trace_collector": collector,
+            "mas_context_budget": self._runtime.context_budget_tokens,
+            "mas_output_reserve": self._runtime.output_reserve_tokens,
+        }
         if control is not None:
             configurable[EXECUTION_CONTROL_KEY] = control
         return RunnableConfig(
@@ -263,9 +351,8 @@ class Engine:
             return None
         return AdjudicatorRuntime(model=rater_3_model, template=adjudication_template)
 
-    @staticmethod
     def _build_point_inputs(
-        request: EvaluationRequest, rubric: Rubric, dim: Dim, guidance_text: str
+        self, request: EvaluationRequest, rubric: Rubric, dim: Dim, guidance_text: str
     ) -> list[RaterInput]:
         return [
             RaterInput(
@@ -274,6 +361,8 @@ class Engine:
                 dim=dim,
                 scale=rubric.scale,
                 guidance=guidance_text,
+                select_skip_tokens=self._runtime.select_skip_tokens,
+                preview_bytes=self._runtime.select_preview_bytes,
             )
             for point in dim.points
         ]
@@ -293,10 +382,29 @@ class Engine:
                 ):
                     raise item
                 # 失败隔离边界：单观测点异常不中断同 dim 内其他观测点
-                failed_points.append(FailedPoint(point_id=point.id, error=str(item)))
+                failed_points.append(
+                    FailedPoint(
+                        point_id=point.id,
+                        error=str(item),
+                        code=getattr(item, "code", "EVALUATION_ERROR"),
+                    )
+                )
                 continue
-            chains_a.append(item["rater_1"])
-            chains_b.append(item["rater_2"])
+            failures = []
+            for role, target in (("rater_1", chains_a), ("rater_2", chains_b)):
+                outcome = item[role]
+                if isinstance(outcome, Exception):
+                    failures.append(outcome)
+                else:
+                    target.append(outcome)
+            if failures:
+                failed_points.append(
+                    FailedPoint(
+                        point_id=point.id,
+                        code=getattr(failures[0], "code", "EVALUATION_ERROR"),
+                        error="；".join(str(f) for f in failures),
+                    )
+                )
         return chains_a, chains_b, failed_points
 
     @property
@@ -375,10 +483,15 @@ class Engine:
             failed_points=failed_points,
             fingerprints=DimFingerprints(
                 rubric=rubric_fingerprint(dim, rubric.scale),
-                score="",
+                score=score_fingerprint({}, failed_points=[p.point_id for p in failed_points]),
                 guidance=request.guidance.fingerprint(dim.id),
             ),
-            audit=DimAudit(adjudicated_points=[], rater_chains=sorted_chains),
+            audit=DimAudit(
+                adjudicated_points=sorted(
+                    {t.point_id for t in stage_traces if t.stage == "adjudicate" and t.point_id}
+                ),
+                rater_chains=sorted_chains,
+            ),
             trace=DimTrace(
                 run_id=f"run-{uuid.uuid4().hex[:12]}",
                 total_tokens=sum(t.tokens for t in stage_traces),
@@ -415,6 +528,8 @@ class Engine:
                 weight=point_spec.weight if point_spec is not None else 1.0,
                 implicit=pf.implicit,
                 score=pf.final_score,
+                assessment_status=decision.assessment_status,
+                evidence_gap=decision.evidence_gap,
                 source=pf.source,
                 agreement=pf.agreement,
                 unit_ids=list(pf.unit_ids),
@@ -426,7 +541,9 @@ class Engine:
         sorted_chains = sorted(
             list(chains_a) + list(chains_b), key=lambda c: (c.point_id, c.rater_id)
         )
-        adjudicated_points = [d.point_id for d in decisions if d.source == ScoreSource.ADJUDICATED]
+        adjudicated_points = sorted(
+            {t.point_id for t in stage_traces if t.stage == "adjudicate" and t.point_id}
+        )
         return DimResult(
             dim_id=dim.id,
             dim_name=dim.name,
@@ -434,12 +551,16 @@ class Engine:
             domain_name=domain.name,
             status=self._dim_status(points_out, failed_points),
             score=feedback_report.dim_score,
+            evidence_coverage=feedback_report.evidence_coverage,
+            scored_points=feedback_report.scored_points,
+            insufficient_evidence_points=feedback_report.insufficient_evidence_points,
             points=points_out,
             failed_points=failed_points,
             fingerprints=DimFingerprints(
                 rubric=rubric_fingerprint(dim, rubric.scale),
                 score=score_fingerprint(
-                    {d.point_id: (d.final_score, d.source.value) for d in decisions}
+                    {d.point_id: (d.final_score, d.source.value) for d in decisions},
+                    failed_points=[p.point_id for p in failed_points],
                 ),
                 guidance=request.guidance.fingerprint(dim.id),
             ),
@@ -471,6 +592,12 @@ class Engine:
             scale=rubric.scale,
             dims=dims,
             summary=EvaluationSummary(
+                total_points=sum(len(d.points) + len(d.failed_points) for d in dims.values()),
+                scored_points=sum(d.scored_points for d in dims.values()),
+                insufficient_evidence_points=sum(
+                    d.insufficient_evidence_points for d in dims.values()
+                ),
+                failed_points=sum(len(d.failed_points) for d in dims.values()),
                 total_dims=len(dims),
                 completed_dims=completed,
                 partial_dims=partial,
@@ -479,6 +606,40 @@ class Engine:
                 total_ms=sum(d.trace.total_ms for d in dims.values()),
             ),
             meta=self._evaluation_meta(),
+        )
+
+    def _finish_chain(self) -> Runnable[OverallFeedbackInput, OverallFeedback]:
+        return build_overall_feedback_chain(
+            self._models["overall_feedback"], self._templates["overall_feedback"]
+        )
+
+    @staticmethod
+    def _with_overall(
+        result: EvaluationResult, output: Any, collector: CallTraceCollector, started: float
+    ) -> EvaluationResult:
+        error = None
+        if isinstance(output, BaseException):
+            if not isinstance(output, Exception) or isinstance(
+                output, (EvaluationCancelledError, DeadlineExceededError)
+            ):
+                raise output
+            # 请求级反馈失败隔离，保留全部有效决定。
+            error = str(output)
+            output = None
+        traces = collector.stage_traces()
+        return result.model_copy(
+            update={
+                "overall_feedback": output,
+                "overall_feedback_error": error,
+                "stage_traces": traces,
+                "status": EvaluationStatus.PARTIAL if error else result.status,
+                "summary": result.summary.model_copy(
+                    update={
+                        "total_tokens": result.summary.total_tokens + sum(t.tokens for t in traces),
+                        "total_ms": (time.perf_counter() - started) * 1000,
+                    }
+                ),
+            }
         )
 
     def _resolve_rubric(self, request: EvaluationRequest) -> Rubric:
@@ -516,6 +677,7 @@ class Engine:
         if hooks is not None and hooks.on_dim_start is not None:
             hooks.on_dim_start(dim.id)
 
+        started = time.perf_counter()
         guidance_text = request.guidance.for_dim(dim.id)
         scale = rubric.scale
 
@@ -527,7 +689,8 @@ class Engine:
             point_inputs, config=run_config, return_exceptions=True
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
-        if not chains_a:
+        paired_ids = {c.point_id for c in chains_a} & {c.point_id for c in chains_b}
+        if not paired_ids:
             dim_result = self._empty_dim_result(
                 request,
                 rubric,
@@ -536,6 +699,15 @@ class Engine:
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
+                chains_a=chains_a,
+                chains_b=chains_b,
+            )
+            dim_result = dim_result.model_copy(
+                update={
+                    "trace": dim_result.trace.model_copy(
+                        update={"total_ms": (time.perf_counter() - started) * 1000}
+                    )
+                }
             )
             if hooks is not None and hooks.on_dim_end is not None:
                 hooks.on_dim_end(dim_result)
@@ -546,8 +718,8 @@ class Engine:
         outcome = reconcile.reconcile_with_isolation(
             ReconcileInput(
                 package=request.package,
-                chains_a=chains_a,
-                chains_b=chains_b,
+                chains_a=[c for c in chains_a if c.point_id in paired_ids],
+                chains_b=[c for c in chains_b if c.point_id in paired_ids],
                 dim=dim,
                 scale=scale,
                 policy=self._policy,
@@ -567,6 +739,13 @@ class Engine:
                 guidance_text=guidance_text,
                 chains_a=chains_a,
                 chains_b=chains_b,
+            )
+            dim_result = dim_result.model_copy(
+                update={
+                    "trace": dim_result.trace.model_copy(
+                        update={"total_ms": (time.perf_counter() - started) * 1000}
+                    )
+                }
             )
             if hooks is not None and hooks.on_dim_end is not None:
                 hooks.on_dim_end(dim_result)
@@ -595,6 +774,13 @@ class Engine:
             failed_points=all_failed,
             guidance_text=guidance_text,
         )
+        dim_result = dim_result.model_copy(
+            update={
+                "trace": dim_result.trace.model_copy(
+                    update={"total_ms": (time.perf_counter() - started) * 1000}
+                )
+            }
+        )
         if hooks is not None and hooks.on_dim_end is not None:
             hooks.on_dim_end(dim_result)
         return dim_result
@@ -614,6 +800,7 @@ class Engine:
         if hooks is not None and hooks.on_dim_start is not None:
             hooks.on_dim_start(dim.id)
 
+        started = time.perf_counter()
         guidance_text = request.guidance.for_dim(dim.id)
         scale = rubric.scale
 
@@ -625,7 +812,8 @@ class Engine:
             point_inputs, config=run_config, return_exceptions=True
         )
         chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
-        if not chains_a:
+        paired_ids = {c.point_id for c in chains_a} & {c.point_id for c in chains_b}
+        if not paired_ids:
             dim_result = self._empty_dim_result(
                 request,
                 rubric,
@@ -634,6 +822,15 @@ class Engine:
                 stage_traces=collector.stage_traces(),
                 failed_points=failed_points,
                 guidance_text=guidance_text,
+                chains_a=chains_a,
+                chains_b=chains_b,
+            )
+            dim_result = dim_result.model_copy(
+                update={
+                    "trace": dim_result.trace.model_copy(
+                        update={"total_ms": (time.perf_counter() - started) * 1000}
+                    )
+                }
             )
             if hooks is not None and hooks.on_dim_end is not None:
                 hooks.on_dim_end(dim_result)
@@ -644,8 +841,8 @@ class Engine:
         outcome = await reconcile.areconcile_with_isolation(
             ReconcileInput(
                 package=request.package,
-                chains_a=chains_a,
-                chains_b=chains_b,
+                chains_a=[c for c in chains_a if c.point_id in paired_ids],
+                chains_b=[c for c in chains_b if c.point_id in paired_ids],
                 dim=dim,
                 scale=scale,
                 policy=self._policy,
@@ -665,6 +862,13 @@ class Engine:
                 guidance_text=guidance_text,
                 chains_a=chains_a,
                 chains_b=chains_b,
+            )
+            dim_result = dim_result.model_copy(
+                update={
+                    "trace": dim_result.trace.model_copy(
+                        update={"total_ms": (time.perf_counter() - started) * 1000}
+                    )
+                }
             )
             if hooks is not None and hooks.on_dim_end is not None:
                 hooks.on_dim_end(dim_result)
@@ -693,6 +897,13 @@ class Engine:
             failed_points=all_failed,
             guidance_text=guidance_text,
         )
+        dim_result = dim_result.model_copy(
+            update={
+                "trace": dim_result.trace.model_copy(
+                    update={"total_ms": (time.perf_counter() - started) * 1000}
+                )
+            }
+        )
         if hooks is not None and hooks.on_dim_end is not None:
             hooks.on_dim_end(dim_result)
         return dim_result
@@ -704,7 +915,55 @@ class Engine:
             context_budget_tokens=self._runtime.context_budget_tokens,
         )
         rubric = self._resolve_rubric(request)
-        return rubric, self._resolve_dims(request, rubric)
+        targets = self._resolve_dims(request, rubric)
+        unknown = request.guidance.by_dim.keys() - set(rubric.dim_ids())
+        if unknown:
+            raise ConfigCompileError(f"guidance.by_dim 包含未知指标 {sorted(unknown)}")
+        ids = [u.id for u in request.package.units]
+        for _, dim in targets:
+            for point in dim.points:
+                target = PromptTarget(request.package, point, rubric.scale)
+                guidance = request.guidance.for_dim(dim.id)
+                candidates: list[tuple[ChatPromptValue, type[BaseModel]]] = [
+                    (
+                        build_rater_select_prompt(
+                            target,
+                            self._templates["select"],
+                            dim_description=dim.description,
+                            guidance=guidance,
+                            preview_bytes=self._runtime.select_preview_bytes,
+                        ),
+                        ExcludedUnits,
+                    ),
+                    (
+                        build_rater_extraction_prompt(
+                            target,
+                            ids,
+                            self._templates["extraction"],
+                            dim_description=dim.description,
+                            guidance=guidance,
+                        ),
+                        EvidenceUnits,
+                    ),
+                    (
+                        build_rater_scoring_prompt(target, ids, self._templates["scoring"]),
+                        RaterScore,
+                    ),
+                    (
+                        build_adjudication_material_prompt(
+                            target, set(ids), self._templates["adjudication"]
+                        ),
+                        AdjudicatedScore,
+                    ),
+                ]
+                for prompt, output in candidates:
+                    validate_call_budget(
+                        prompt,
+                        output,
+                        self._runtime.context_budget_tokens,
+                        output_reserve=self._runtime.output_reserve_tokens,
+                    )
+        return rubric, targets
 
     def validate_request(self, request: EvaluationRequest) -> None:
         """按实际评价的准入条件校验请求，不触发模型调用。"""
@@ -729,6 +988,7 @@ class Engine:
         Returns:
             `EvaluationResult`，内含顶层状态、量表、每个二级指标的 `DimResult`、汇总与元数据。
         """
+        started = time.perf_counter()
         control = ExecutionControl.from_options(
             cancel_token=cancel_token, timeout_seconds=timeout_seconds
         )
@@ -739,7 +999,19 @@ class Engine:
             dim.id: self._evaluate_dim(request, rubric, domain, dim, hooks=hooks, control=control)
             for domain, dim in targets
         }
-        return self._assemble_evaluation_result(request, rubric, results)
+        result = self._assemble_evaluation_result(request, rubric, results)
+        collector = CallTraceCollector()
+        output = None
+        if any(dim.points for dim in results.values()):
+            config = self._run_config(collector, dim_id=None, hooks=hooks, control=control)
+            output = self._finish_chain().batch(
+                [OverallFeedbackInput(request.package, results)],
+                config=config,
+                return_exceptions=True,
+            )[0]
+        if control is not None:
+            control.check()
+        return self._with_overall(result, output, collector, started)
 
     async def arun(
         self,
@@ -750,6 +1022,7 @@ class Engine:
         timeout_seconds: float | None = None,
     ) -> EvaluationResult:
         """异步执行一次评价请求，返回全部二级指标的评价结果；过程中不写盘。"""
+        started = time.perf_counter()
         control = ExecutionControl.from_options(
             cancel_token=cancel_token, timeout_seconds=timeout_seconds
         )
@@ -761,7 +1034,21 @@ class Engine:
             results[dim.id] = await self._aevaluate_dim(
                 request, rubric, domain, dim, hooks=hooks, control=control
             )
-        return self._assemble_evaluation_result(request, rubric, results)
+        result = self._assemble_evaluation_result(request, rubric, results)
+        collector = CallTraceCollector()
+        output = None
+        if any(dim.points for dim in results.values()):
+            config = self._run_config(collector, dim_id=None, hooks=hooks, control=control)
+            output = (
+                await self._finish_chain().abatch(
+                    [OverallFeedbackInput(request.package, results)],
+                    config=config,
+                    return_exceptions=True,
+                )
+            )[0]
+        if control is not None:
+            control.check()
+        return self._with_overall(result, output, collector, started)
 
     def evaluate(self, package: DataPackage, dim: str | None = None) -> dict[str, DimEvaluation]:
         """兼容入口：用构造时绑定的默认任务执行评价并落盘到 `output_dir`。

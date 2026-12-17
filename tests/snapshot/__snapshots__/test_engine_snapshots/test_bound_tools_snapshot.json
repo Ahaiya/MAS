@@ -1,0 +1,409 @@
+{
+  "AdjudicatedScore": {
+    "function": {
+      "description": "依据完整材料形成的最终判断。",
+      "name": "AdjudicatedScore",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment_status": {
+            "enum": [
+              "scored",
+              "insufficient_evidence"
+            ],
+            "type": "string"
+          },
+          "evidence_gap": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposed_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rationale": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "supporting_unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assessment_status",
+          "proposed_score",
+          "supporting_unit_ids",
+          "rationale",
+          "evidence_gap"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  "EvidenceUnits": {
+    "function": {
+      "description": "候选范围内构成事实、反例或必要上下文的编号。",
+      "name": "EvidenceUnits",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "evidence_unit_ids"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  "ExcludedUnits": {
+    "function": {
+      "description": "明确无关且预览完整的单元编号。",
+      "name": "ExcludedUnits",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "excluded_unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "excluded_unit_ids"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  "OverallFeedback": {
+    "function": {
+      "description": "整次评价的事实、能力、缺口和学习活动。",
+      "name": "OverallFeedback",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "areas_for_improvement": {
+            "items": {
+              "additionalProperties": false,
+              "description": "可回查到观测点的学习反馈条目。",
+              "properties": {
+                "related_points": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "跨指标唯一的观测点引用。",
+                    "properties": {
+                      "dim_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "point_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "dim_id",
+                      "point_id"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "related_points"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "demonstrated_strengths": {
+            "items": {
+              "additionalProperties": false,
+              "description": "可回查到观测点的学习反馈条目。",
+              "properties": {
+                "related_points": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "跨指标唯一的观测点引用。",
+                    "properties": {
+                      "dim_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "point_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "dim_id",
+                      "point_id"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "related_points"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "evidence_gaps": {
+            "items": {
+              "additionalProperties": false,
+              "description": "可回查到观测点的学习反馈条目。",
+              "properties": {
+                "related_points": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "跨指标唯一的观测点引用。",
+                    "properties": {
+                      "dim_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "point_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "dim_id",
+                      "point_id"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "related_points"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "next_steps": {
+            "items": {
+              "additionalProperties": false,
+              "description": "可回查到观测点的学习反馈条目。",
+              "properties": {
+                "related_points": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "跨指标唯一的观测点引用。",
+                    "properties": {
+                      "dim_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "point_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "dim_id",
+                      "point_id"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "related_points"
+              ],
+              "type": "object"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "type": "array"
+          },
+          "observed_activities": {
+            "items": {
+              "additionalProperties": false,
+              "description": "可回查到观测点的学习反馈条目。",
+              "properties": {
+                "related_points": {
+                  "items": {
+                    "additionalProperties": false,
+                    "description": "跨指标唯一的观测点引用。",
+                    "properties": {
+                      "dim_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      },
+                      "point_id": {
+                        "minLength": 1,
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "dim_id",
+                      "point_id"
+                    ],
+                    "type": "object"
+                  },
+                  "minItems": 1,
+                  "type": "array"
+                },
+                "text": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text",
+                "related_points"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "observed_activities",
+          "demonstrated_strengths",
+          "areas_for_improvement",
+          "evidence_gaps",
+          "next_steps"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  "PointFeedbackOutput": {
+    "function": {
+      "description": "基于已确定结论的一段学生反馈。",
+      "name": "PointFeedbackOutput",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "feedback": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "feedback"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  "RaterScore": {
+    "function": {
+      "description": "单个观测点的可评分或缺证判断。",
+      "name": "RaterScore",
+      "parameters": {
+        "additionalProperties": false,
+        "properties": {
+          "assessment_status": {
+            "enum": [
+              "scored",
+              "insufficient_evidence"
+            ],
+            "type": "string"
+          },
+          "evidence_gap": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposed_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rationale": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "supporting_unit_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "assessment_status",
+          "proposed_score",
+          "supporting_unit_ids",
+          "rationale",
+          "evidence_gap"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
+  }
+}

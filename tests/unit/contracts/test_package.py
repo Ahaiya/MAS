@@ -84,3 +84,66 @@ def test_data_package_round_trips_through_dict() -> None:
         provenance={"parsed_at": "2026-08-04T10:00:00", "excluded_layouts": {"foot": 3}},
     )
     assert DataPackage.model_validate(package.model_dump()) == package
+
+
+def test_minimal_text_keeps_original_body_and_unknown_authorship() -> None:
+    body = "  一段正文\n"
+    package = DataPackage(package_id=" draft ", units=[Unit(id=0, type="text", markdown=body)])
+    assert package.package_id == "draft"
+    assert package.context.target == "artifact"
+    assert package.context.artifact_scope == "unknown"
+    assert package.units[0].markdown == body
+    assert package.units[0].actor == "unknown"
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"id": True},
+        {"id": "1"},
+        {"id": 1.5},
+        {"markdown": "  \n"},
+        {"type": " "},
+        {"actor": "assistant"},
+        {"event_id": ""},
+        {"occurred_at": "2026-12-17T10:00:00"},
+        {"page": -1},
+        {"page": True},
+        {"extra": "cannot silently ignore"},
+    ],
+)
+def test_invalid_unit_boundaries_are_rejected(patch: dict) -> None:
+    with pytest.raises(ValidationError):
+        Unit.model_validate({"id": 0, "type": "text", "markdown": "正文", **patch})
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"package_id": " "},
+        {"context": {"target": "performance", "artifact_scope": "complete"}},
+        {"context": {"target": "other"}},
+        {"context": {"stage": " "}},
+        {"context": {"unexpected": True}},
+        {"unexpected": True},
+    ],
+)
+def test_invalid_package_context_is_rejected(patch: dict) -> None:
+    with pytest.raises(ValidationError):
+        DataPackage.model_validate({"package_id": "p", "units": [], **patch})
+
+
+@pytest.mark.parametrize("name", ["text", "process", "mixed"])
+def test_v4_example_packages_round_trip(name: str) -> None:
+    import json
+    from pathlib import Path
+
+    payload = json.loads(Path(f"docs/v4/examples/{name}.request.json").read_text())
+    package = DataPackage.model_validate(payload["package"])
+    restored = DataPackage.model_validate_json(package.model_dump_json())
+    assert restored == package
+    assert [u.id for u in restored.units] == [u["id"] for u in payload["package"]["units"]]
+    if name != "text":
+        assert package.context.target == "performance"
+        assert any(u.actor == "system" for u in package.units)
+        assert package.units[0].occurred_at.utcoffset().total_seconds() == 8 * 3600

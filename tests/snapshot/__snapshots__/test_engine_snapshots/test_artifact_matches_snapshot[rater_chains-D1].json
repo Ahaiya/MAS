@@ -1,10 +1,16 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "chains": [
     {
       "rater_id": "rater_1",
       "point_id": "D1-1",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        4,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         1,
         2,
         3,
@@ -14,17 +20,27 @@
         2,
         3
       ],
-      "score": 3,
-      "supporting_unit_ids": [
-        2
-      ],
-      "rationale": "rater_1 认为 D1-1 得 3 分",
-      "confidence": 0.8
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 3,
+        "supporting_unit_ids": [
+          2
+        ],
+        "rationale": "rater_1 认为 D1-1 得 3 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_2",
       "point_id": "D1-1",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        1,
+        5,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         2,
         3,
         4
@@ -33,18 +49,27 @@
         3,
         4
       ],
-      "score": 3,
-      "supporting_unit_ids": [
-        3,
-        4
-      ],
-      "rationale": "rater_2 认为 D1-1 得 3 分",
-      "confidence": 0.6
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 3,
+        "supporting_unit_ids": [
+          3,
+          4
+        ],
+        "rationale": "rater_2 认为 D1-1 得 3 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_1",
       "point_id": "D1-2",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        4,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         1,
         2,
         3,
@@ -54,17 +79,27 @@
         2,
         3
       ],
-      "score": 1,
-      "supporting_unit_ids": [
-        2
-      ],
-      "rationale": "rater_1 认为 D1-2 得 1 分",
-      "confidence": 0.8
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 1,
+        "supporting_unit_ids": [
+          2
+        ],
+        "rationale": "rater_1 认为 D1-2 得 1 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_2",
       "point_id": "D1-2",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        1,
+        5,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         2,
         3,
         4
@@ -73,18 +108,27 @@
         3,
         4
       ],
-      "score": 4,
-      "supporting_unit_ids": [
-        3,
-        4
-      ],
-      "rationale": "rater_2 认为 D1-2 得 4 分",
-      "confidence": 0.6
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 4,
+        "supporting_unit_ids": [
+          3,
+          4
+        ],
+        "rationale": "rater_2 认为 D1-2 得 4 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_1",
       "point_id": "D1-3",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        4,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         1,
         2,
         3,
@@ -94,17 +138,27 @@
         2,
         3
       ],
-      "score": 2,
-      "supporting_unit_ids": [
-        2
-      ],
-      "rationale": "rater_1 认为 D1-3 得 2 分",
-      "confidence": 0.8
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 2,
+        "supporting_unit_ids": [
+          2
+        ],
+        "rationale": "rater_1 认为 D1-3 得 2 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_2",
       "point_id": "D1-3",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        1,
+        5,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         2,
         3,
         4
@@ -113,18 +167,27 @@
         3,
         4
       ],
-      "score": 3,
-      "supporting_unit_ids": [
-        3,
-        4
-      ],
-      "rationale": "rater_2 认为 D1-3 得 3 分",
-      "confidence": 0.6
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 3,
+        "supporting_unit_ids": [
+          3,
+          4
+        ],
+        "rationale": "rater_2 认为 D1-3 得 3 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_1",
       "point_id": "D1-4",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        4,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         1,
         2,
         3,
@@ -134,17 +197,27 @@
         2,
         3
       ],
-      "score": 3,
-      "supporting_unit_ids": [
-        2
-      ],
-      "rationale": "rater_1 认为 D1-4 得 3 分",
-      "confidence": 0.8
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 3,
+        "supporting_unit_ids": [
+          2
+        ],
+        "rationale": "rater_1 认为 D1-4 得 3 分",
+        "evidence_gap": null
+      }
     },
     {
       "rater_id": "rater_2",
       "point_id": "D1-4",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        1,
+        5,
+        6
+      ],
       "selected_unit_ids": [
+        0,
         2,
         3,
         4
@@ -153,18 +226,52 @@
         3,
         4
       ],
-      "score": 4,
-      "supporting_unit_ids": [
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 4,
+        "supporting_unit_ids": [
+          3,
+          4
+        ],
+        "rationale": "rater_2 认为 D1-4 得 4 分",
+        "evidence_gap": null
+      }
+    },
+    {
+      "rater_id": "rater_2",
+      "point_id": "D1-5",
+      "selection_mode": "exclude",
+      "excluded_unit_ids": [
+        1,
+        5,
+        6
+      ],
+      "selected_unit_ids": [
+        0,
+        2,
         3,
         4
       ],
-      "rationale": "rater_2 认为 D1-4 得 4 分",
-      "confidence": 0.6
+      "evidence_unit_ids": [
+        3,
+        4
+      ],
+      "decision": {
+        "assessment_status": "scored",
+        "proposed_score": 2,
+        "supporting_unit_ids": [
+          3,
+          4
+        ],
+        "rationale": "rater_2 认为 D1-5 得 2 分",
+        "evidence_gap": null
+      }
     }
   ],
   "final_decisions": [
     {
       "point_id": "D1-1",
+      "assessment_status": "scored",
       "final_score": 3,
       "source": "consensus",
       "agreement": "identical",
@@ -172,10 +279,12 @@
       "unit_ids": [
         2
       ],
-      "rationale": "rater_1 认为 D1-1 得 3 分"
+      "rationale": "rater_1 认为 D1-1 得 3 分",
+      "evidence_gap": null
     },
     {
       "point_id": "D1-2",
+      "assessment_status": "scored",
       "final_score": 3,
       "source": "adjudicated",
       "agreement": "disagreed",
@@ -183,10 +292,12 @@
       "unit_ids": [
         3
       ],
-      "rationale": "仲裁认为 D1-2 应得 3 分"
+      "rationale": "仲裁认为 D1-2 应得 3 分",
+      "evidence_gap": null
     },
     {
       "point_id": "D1-3",
+      "assessment_status": "scored",
       "final_score": 2,
       "source": "adjudicated",
       "agreement": "disagreed",
@@ -195,10 +306,12 @@
         2,
         3
       ],
-      "rationale": "仲裁认为 D1-3 应得 2 分"
+      "rationale": "仲裁认为 D1-3 应得 2 分",
+      "evidence_gap": null
     },
     {
       "point_id": "D1-4",
+      "assessment_status": "scored",
       "final_score": 4,
       "source": "adjudicated",
       "agreement": "disagreed",
@@ -207,7 +320,8 @@
         4,
         6
       ],
-      "rationale": "仲裁认为 D1-4 应得 4 分"
+      "rationale": "仲裁认为 D1-4 应得 4 分",
+      "evidence_gap": null
     }
   ]
 }

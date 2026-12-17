@@ -1,6 +1,9 @@
 {
-  "schema_version": 2,
+  "schema_version": 3,
   "dim_score": 3.0,
+  "evidence_coverage": 0.9,
+  "scored_points": 4,
+  "insufficient_evidence_points": 0,
   "radar": [
     {
       "point_id": "D1-1",
@@ -21,6 +24,8 @@
   ],
   "points": {
     "D1-1": {
+      "assessment_status": "scored",
+      "evidence_gap": null,
       "final_score": 3,
       "source": "consensus",
       "agreement": "identical",
@@ -32,6 +37,8 @@
       "feedback_error": null
     },
     "D1-2": {
+      "assessment_status": "scored",
+      "evidence_gap": null,
       "final_score": 3,
       "source": "adjudicated",
       "agreement": "disagreed",
@@ -43,6 +50,8 @@
       "feedback_error": null
     },
     "D1-3": {
+      "assessment_status": "scored",
+      "evidence_gap": null,
       "final_score": 2,
       "source": "adjudicated",
       "agreement": "disagreed",
@@ -55,6 +64,8 @@
       "feedback_error": null
     },
     "D1-4": {
+      "assessment_status": "scored",
+      "evidence_gap": null,
       "final_score": 4,
       "source": "adjudicated",
       "agreement": "disagreed",

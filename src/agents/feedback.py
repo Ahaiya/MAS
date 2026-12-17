@@ -16,7 +16,8 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
-from src.agents.llm_call import CallMeta, acall_text, call_text
+from src.agents.llm_call import CallMeta, acall_structured, call_structured
+from src.agents.outputs import PointFeedbackOutput
 from src.agents.prompt_builders import PromptTarget, build_feedback_prompt
 from src.contracts.errors import (
     DeadlineExceededError,
@@ -58,6 +59,7 @@ def build_radar_data(decisions: Sequence[FinalDecision]) -> list[RadarPoint]:
     return [
         RadarPoint(point_id=d.point_id, score=d.final_score)
         for d in sorted(decisions, key=lambda d: d.point_id)
+        if d.final_score is not None
     ]
 
 
@@ -69,21 +71,25 @@ def build_feedback_chain(
 
     def _run(item: PointFeedbackInput, config: RunnableConfig) -> str:
         prompt_text = build_feedback_prompt(item.target, item.decision, template)
-        return call_text(
+        return call_structured(
             model,
             prompt_text,
+            PointFeedbackOutput,
             meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
             config=config,
-        )
+        ).feedback
 
     async def _arun(item: PointFeedbackInput, config: RunnableConfig) -> str:
         prompt_text = build_feedback_prompt(item.target, item.decision, template)
-        return await acall_text(
-            model,
-            prompt_text,
-            meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
-            config=config,
-        )
+        return (
+            await acall_structured(
+                model,
+                prompt_text,
+                PointFeedbackOutput,
+                meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+                config=config,
+            )
+        ).feedback
 
     return RunnableLambda(_run, afunc=_arun)
 
@@ -135,16 +141,20 @@ def _assemble_feedback_report(
             # 失败隔离边界：单观测点反馈异常保留已产出的分数与证据，仅标记 feedback_error
             points_out[decision.point_id] = PointFeedback(
                 final_score=decision.final_score,
+                assessment_status=decision.assessment_status,
+                evidence_gap=decision.evidence_gap,
                 source=decision.source,
                 agreement=decision.agreement,
                 implicit=point.implicit,
                 unit_ids=list(decision.unit_ids),
-                feedback="",
+                feedback=None,
                 feedback_error=str(outcome),
             )
             continue
         points_out[decision.point_id] = PointFeedback(
             final_score=decision.final_score,
+            assessment_status=decision.assessment_status,
+            evidence_gap=decision.evidence_gap,
             source=decision.source,
             agreement=decision.agreement,
             implicit=point.implicit,
@@ -155,6 +165,14 @@ def _assemble_feedback_report(
         dim_score=aggregate_final_decisions(
             list(request.decisions), {p.id: p.weight for p in request.dim.points}
         ),
+        evidence_coverage=sum(
+            p.weight
+            for p in request.dim.points
+            if any(d.point_id == p.id and d.final_score is not None for d in request.decisions)
+        )
+        / sum(p.weight for p in request.dim.points),
+        scored_points=sum(d.final_score is not None for d in request.decisions),
+        insufficient_evidence_points=sum(d.final_score is None for d in request.decisions),
         radar=build_radar_data(request.decisions),
         points=points_out,
     )

@@ -116,13 +116,15 @@ def test_evaluation_request_validates_identifiers_and_forbids_extra_fields() -> 
 def test_evaluation_result_round_trips_and_projects_to_offline_artifacts() -> None:
     scale = Scale(min=1, max=4, levels={1: "待改进", 2: "合格", 3: "良好", 4: "优秀"})
     point = PointResult(
+        assessment_status="scored",
+        evidence_gap=None,
         point_id="A1-1",
         point_name="关键变量识别",
         weight=1.0,
         implicit=False,
         score=3,
         source=ScoreSource.CONSENSUS,
-        agreement=Agreement.WITHIN_THRESHOLD,
+        agreement=Agreement.IDENTICAL,
         unit_ids=[0, 2],
         rationale="识别了主要变量",
         feedback="表现良好，可补充耦合关系分析。",
@@ -169,7 +171,22 @@ def test_evaluation_result_round_trips_and_projects_to_offline_artifacts() -> No
 
     projected = reloaded.to_dim_evaluations()["A1"]
     assert projected.feedback_report.dim_score == 3.0
-    assert projected.feedback_report.points["A1-1"].agreement == Agreement.WITHIN_THRESHOLD
+    assert projected.feedback_report.points["A1-1"].agreement == Agreement.IDENTICAL
     assert projected.rater_chains_report.final_decisions[0].rationale == "识别了主要变量"
     assert projected.run_trace.configs_ref == "cfg0123456789abc"
     assert projected.run_trace.models == meta.models
+
+
+@pytest.mark.parametrize("version", [3, 2, 0, True, "4", 4.0])
+def test_unimplemented_or_coerced_versions_are_rejected(version: object) -> None:
+    with pytest.raises(ValidationError, match="schema_version"):
+        EvaluationRequest.model_validate(
+            {
+                "schema_version": version,
+                "subject_id": "work",
+                "package": {
+                    "package_id": "p",
+                    "units": [{"id": 0, "type": "text", "markdown": "x"}],
+                },
+            }
+        )

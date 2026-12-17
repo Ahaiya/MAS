@@ -1,0 +1,111 @@
+{
+  "schema_version": 4,
+  "request_id": "req-lab-02",
+  "subject_id": "learner-lab-01",
+  "dims": [
+    "D1",
+    "A3",
+    "C3",
+    "D3"
+  ],
+  "package": {
+    "package_id": "lab-a-snapshot-02",
+    "context": {
+      "target": "performance",
+      "stage": "报告初稿"
+    },
+    "units": [
+      {
+        "id": 10,
+        "type": "dataset_record",
+        "actor": "student",
+        "event_id": "data-a",
+        "occurred_at": "2026-10-16T09:00:00+08:00",
+        "source_ref": "file:a:v1",
+        "markdown": "上传一份数据表，列为磁场强度 H 和磁化强度 M。"
+      },
+      {
+        "id": 12,
+        "type": "dataset_import",
+        "actor": "system",
+        "event_id": "data-a",
+        "occurred_at": "2026-10-16T09:01:00+08:00",
+        "source_ref": "import:a:v1",
+        "markdown": "数据集 A 的 40 行已读取，系统生成了 M-H 散点图。"
+      },
+      {
+        "id": 20,
+        "type": "analysis_job",
+        "actor": "student",
+        "event_id": "fit-a",
+        "occurred_at": "2026-10-16T09:03:00+08:00",
+        "source_ref": "job:a:submit",
+        "markdown": "在数据集 A 的全部 40 行上选择 tanh 拟合，提交运行。"
+      },
+      {
+        "id": 21,
+        "type": "analysis_result",
+        "actor": "system",
+        "event_id": "fit-a",
+        "occurred_at": "2026-10-16T09:04:00+08:00",
+        "source_ref": "job:a:result",
+        "markdown": "tanh 拟合成功，RMSE 为 0.12 A/m，MAE 为 0.09 A/m，R² 为 0.97。"
+      },
+      {
+        "id": 30,
+        "type": "analysis_job",
+        "actor": "student",
+        "event_id": "fit-b",
+        "occurred_at": "2026-10-16T09:06:00+08:00",
+        "source_ref": "job:b:submit",
+        "markdown": "在同一数据集 A 的全部 40 行上改选 Langevin 拟合，提交运行。"
+      },
+      {
+        "id": 32,
+        "type": "analysis_result",
+        "actor": "system",
+        "event_id": "fit-b",
+        "occurred_at": "2026-10-16T09:07:00+08:00",
+        "source_ref": "job:b:result",
+        "markdown": "Langevin 拟合成功，RMSE 为 0.10 A/m，MAE 为 0.08 A/m，R² 为 0.98。"
+      },
+      {
+        "id": 40,
+        "type": "chat_turn",
+        "actor": "student",
+        "event_id": "turn-a",
+        "occurred_at": "2026-10-16T09:08:00+08:00",
+        "source_ref": "turn:a:question",
+        "markdown": "Langevin 的 RMSE 更小，能直接说明它符合物理规律吗？"
+      },
+      {
+        "id": 41,
+        "type": "chat_turn",
+        "actor": "ai",
+        "event_id": "turn-a",
+        "occurred_at": "2026-10-16T09:09:00+08:00",
+        "source_ref": "turn:a:answer",
+        "markdown": "建议先考虑误差较小的 Langevin，再检查残差是否存在系统偏差。"
+      },
+      {
+        "id": 53,
+        "type": "report_text",
+        "actor": "student",
+        "event_id": "report-v1",
+        "occurred_at": "2026-10-16T10:12:00+08:00",
+        "source_ref": "report:v1:p2",
+        "markdown": "两个模型用了同一批数据，Langevin 的 RMSE 较小，但拟合误差小不能证明模型的物理假设成立。我计划留出一组新测数据，比较两个模型在这组数据上的误差。"
+      }
+    ],
+    "provenance": {
+      "exporter_version": "phylab-demo-1",
+      "as_of": "2026-10-16T10:15:30+08:00",
+      "sources": {
+        "dataset": "included",
+        "analysis": "included",
+        "chat": "included",
+        "report": "excerpt"
+      }
+    }
+  }
+}

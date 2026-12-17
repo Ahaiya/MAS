@@ -21,7 +21,7 @@ from src.contracts.evaluation import DimResult
 class StageEvent:
     """单次阶段模型调用的进度事件。"""
 
-    dim_id: str
+    dim_id: str | None
     stage: str
     point_id: str | None = None
     rater: str | None = None

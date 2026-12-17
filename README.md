@@ -53,6 +53,9 @@ uv run scripts/cli.py eval --task experiment --submission 2025213223 --dim A1
 # 不传 --dim，评价该任务下的全部二级指标
 uv run scripts/cli.py eval --task experiment --submission 2025213223
 
+# 使用完整 v4 请求（含自定义量规），结果写入指定目录
+uv run scripts/cli.py run-request --request docs/v4/examples/text.request.json --output-dir artifacts
+
 # 查看某次运行时发给模型的 prompt（不调用 LLM）
 uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 --point D1-1 --stage score
 ```
@@ -66,26 +69,28 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 
 | `--packages` | `packages` | 数据包根目录 |
 | `--output-dir` | `artifacts` | 产物根目录 |
 
-单个观测点评价失败时，只会记入 `run_trace.json` 的 `failed_points`，不影响其他观测点。如果一个分都没有评出来，命令以非零退出码结束。
+单个观测点评价失败时，只会记入 `run_trace.json` 的 `failed_points`，不影响其他观测点。全部技术失败时命令以非零退出码结束；全部缺证属于有效评价。
 
 ## 配置
 
 | 文件 | 内容 |
 |---|---|
 | `.env` | 厂商密钥（如 `DEEPSEEK_API_KEY`）和 HTTP 进程配置（`MAS_API_*`） |
-| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置全局并发上限、超时、重试、准入预算（`context_budget_tokens`、`max_units`） |
-| `configs/adjudication.yaml` | 仲裁触发阈值（`score_gap_threshold`、`drift_min_points`） |
-| `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback 五个阶段的提示词 |
+| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置全局并发上限、超时、重试、准入预算（`context_budget_tokens`、`max_units`），短包跳过筛选的 `select_skip_tokens`（默认 8000，0 表示始终筛选） |
+| `configs/adjudication.yaml` | 仲裁模式 `mode: any_disagreement`，任意分差或状态分歧均仲裁 |
+| `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback、overall_feedback 六个阶段的提示词 |
 | `configs/tasks/<task>/rubric.yaml` | 量规，一个任务一份，结构为 `rubric → domain → dim → point` |
 | `configs/tasks/<task>/guidance.yaml` | 评阅指引，可以不写；`by_dim` 键使用原文 `dim_id` |
 
 ## 产物
 
 ```text
-artifacts/{task}/{submission}/{dim_id}/
-├── feedback.json        # 二级指标分（dim_score）、各观测点的最终分/来源/implicit、证据编号、文字反馈
-├── rater_chains.json    # 双链各自的选段、证据、分数与理由，以及最终决策
-└── run_trace.json       # 每次 LLM 调用的耗时与 token、失败的观测点（failed_points）、指纹
+artifacts/{task}/{submission}/
+├── evaluation_result.json    # v4 请求级结果（含整体反馈）
+└── {dim_id}/
+    ├── feedback.json        # 二级指标分（dim_score）、各观测点的最终分/来源/implicit、证据编号、文字反馈
+    ├── rater_chains.json    # 双链各自的选段、证据、分数与理由，以及最终决策
+    └── run_trace.json       # 每次 LLM 调用的耗时与 token、失败的观测点（failed_points）、指纹
 ```
 
 `packages/`、`artifacts/`、`data/` 含有学生材料，不进版本库。
@@ -94,8 +99,12 @@ artifacts/{task}/{submission}/{dim_id}/
 
 作为进程级库接入服务时，使用 `Engine.from_configs("configs", "experiment")` 构造常驻实例（传入任务 ID 以加载默认自带量规；省略则要求每次请求自带量规），通过 `engine.run(request)` 或 `await engine.arun(request)` 执行评价（纯内存、不写盘，支持 `EvaluationHooks`、`CancelToken` 与 `timeout_seconds`）。
 
-出入参的正式契约说明、JSON Schema（`schema_version: 3`）与 HTTP 服务规格位于：
+出入参的正式契约说明、JSON Schema（`schema_version: 4`）与 HTTP 服务规格位于：
 - 对接与数据打包规范：[docs/api-integration.md](docs/api-integration.md)
 - HTTP 服务实现规格：[docs/api-service-spec.md](docs/api-service-spec.md)
 - 入参 Schema：[docs/schemas/evaluation_request.schema.json](docs/schemas/evaluation_request.schema.json)
 - 出参 Schema：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
+
+当前正文契约为 `schema_version: 4`，HTTP 路由仍为 `/api/v1`。缺证评分、两级反馈、数据打包和样例见 [v4 文档](docs/v4/README.md)。`runtime.select_preview_bytes`（默认 400）控制预览长度，`output_reserve_tokens`（默认 4096）用于消息、工具 Schema 与输出空间的预算检查，并作为模型默认 `max_tokens` 上限；显式模型上限不得超过预留。
+
+模型配置必须包含 `rater_1`、`rater_2`、`rater_3`、`feedback`、`overall_feedback` 五个角色；密钥不进入结果或指纹。

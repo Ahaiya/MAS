@@ -1,45 +1,46 @@
-"""各阶段要求模型返回的结构化输出。
+"""作为 function calling 工具发送的严格模型输出契约。"""
 
-这些模型会作为工具定义发给模型（`with_structured_output(method="function_calling")`），
-类名是工具名，docstring 和字段说明是工具描述。越界编号等领域校验不在这里做，
-留在各阶段的领域代码里。
-"""
+from pydantic import BaseModel, ConfigDict, StrictInt, model_validator
 
-from __future__ import annotations
-
-from pydantic import BaseModel, Field
+from src.contracts.scoring import NonBlank, PointScore
 
 
-class SelectedUnits(BaseModel):
-    """与目标观测点可能相关的单元编号。"""
+class ExcludedUnits(BaseModel):
+    """明确无关且预览完整的单元编号。"""
 
-    selected_unit_ids: list[int] = Field(description="候选单元列表中出现过的编号")
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    excluded_unit_ids: list[StrictInt]
+
+    @model_validator(mode="after")
+    def _unique(self) -> "ExcludedUnits":
+        if len(self.excluded_unit_ids) != len(set(self.excluded_unit_ids)):
+            raise ValueError("排除编号不能重复")
+        return self
 
 
 class EvidenceUnits(BaseModel):
-    """真正构成证据的单元编号。"""
+    """候选范围内构成事实、反例或必要上下文的编号。"""
 
-    evidence_unit_ids: list[int] = Field(description="上文给出的单元中构成证据的编号")
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    evidence_unit_ids: list[StrictInt]
 
-
-class RaterScore(BaseModel):
-    """对目标观测点的评分。"""
-
-    proposed_score: int = Field(description="量表范围内的整数分")
-    supporting_unit_ids: list[int] = Field(
-        default_factory=list, description="支持该分数的证据单元编号"
-    )
-    confidence: float = Field(default=0.7, description="0 到 1 之间的置信度")
-    rationale: str = Field(default="", description="简体中文评分理由")
+    @model_validator(mode="after")
+    def _unique(self) -> "EvidenceUnits":
+        if len(self.evidence_unit_ids) != len(set(self.evidence_unit_ids)):
+            raise ValueError("证据编号不能重复")
+        return self
 
 
-class AdjudicatedScore(BaseModel):
-    """仲裁者对目标观测点的评分。"""
+class RaterScore(PointScore):
+    """单个观测点的可评分或缺证判断。"""
 
-    proposed_score: int = Field(description="量表范围内的整数分")
-    # 缺省为空列表，交给领域代码按「未引用任何证据」拒绝，报错信息与其他越界校验一致。
-    supporting_unit_ids: list[int] = Field(
-        default_factory=list, description="支持该分数的单元编号，至少一个"
-    )
-    confidence: float = Field(default=0.7, description="0 到 1 之间的置信度")
-    rationale: str = Field(default="", description="简体中文评分理由")
+
+class AdjudicatedScore(PointScore):
+    """依据完整材料形成的最终判断。"""
+
+
+class PointFeedbackOutput(BaseModel):
+    """基于已确定结论的一段学生反馈。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    feedback: NonBlank

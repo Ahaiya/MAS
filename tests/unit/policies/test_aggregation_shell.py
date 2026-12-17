@@ -13,6 +13,8 @@ _WEIGHTS = {"A1-1": 0.6, "A1-2": 0.4}
 
 def _decision(point_id: str, score: int) -> FinalDecision:
     return FinalDecision(
+        assessment_status="scored",
+        evidence_gap=None,
         point_id=point_id,
         final_score=score,
         source=ScoreSource.CONSENSUS,

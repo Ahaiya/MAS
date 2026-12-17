@@ -6,10 +6,10 @@ from typing import Any
 import pytest
 from langchain_core.language_models import BaseChatModel
 
-from src.contracts.errors import AdjudicationError
 from src.contracts.package import DataPackage, Unit
 from src.engine import DimEvaluation, Engine, EngineConfigError
 from tests.support.fake_llm import CallLog, LLMCall, ScriptedChatModel, fake_model
+from tests.support.responses import overall_response
 
 _PROMPT_NAMES = [
     "select.yaml",
@@ -17,6 +17,7 @@ _PROMPT_NAMES = [
     "scoring.yaml",
     "adjudication.yaml",
     "feedback.yaml",
+    "overall_feedback.yaml",
 ]
 
 _DESCRIPTORS = "{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}"
@@ -65,6 +66,7 @@ def configs_root(tmp_path: Path) -> Path:
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
+    (root / "model_config.yaml").write_text("runtime:\n  select_skip_tokens: 0\n")
 
     _write_rubric_yaml(task_dir, [("D1", ["D1-1"], None), ("D2", ["D2-1"], None)])
     return root
@@ -81,6 +83,7 @@ def configs_root_multi(tmp_path: Path) -> Path:
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
+    (root / "model_config.yaml").write_text("runtime:\n  select_skip_tokens: 0\n")
 
     _write_rubric_yaml(task_dir, [("D1", ["D1-1", "D1-2", "D1-3"], None)])
     return root
@@ -97,6 +100,7 @@ def configs_root_weighted(tmp_path: Path) -> Path:
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
+    (root / "model_config.yaml").write_text("runtime:\n  select_skip_tokens: 0\n")
 
     _write_rubric_yaml(task_dir, [("D1", ["D1-1", "D1-2", "D1-3"], [0.2, 0.3, 0.5])])
     return root
@@ -104,12 +108,14 @@ def configs_root_weighted(tmp_path: Path) -> Path:
 
 def _model_config_with_max_workers(tmp_path: Path, max_workers: int) -> Path:
     path = tmp_path / f"model_config_workers_{max_workers}.yaml"
-    path.write_text(f"runtime:\n  max_workers: {max_workers}\n", encoding="utf-8")
+    path.write_text(
+        f"runtime:\n  select_skip_tokens: 0\n  max_workers: {max_workers}\n", encoding="utf-8"
+    )
     return path
 
 
 _STAGE_RESPONSES: dict[str, dict[str, list[int]]] = {
-    "select": {"selected_unit_ids": [0, 1]},
+    "select": {"excluded_unit_ids": []},
     "extract": {"evidence_unit_ids": [0]},
 }
 
@@ -129,13 +135,16 @@ def _stage_aware_model(
     验证单个观测点失败被隔离、不拖垮其余观测点。"""
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if fail_on_code in ("*", call.point_id):
             return RuntimeError(f"boom on {call.point_id}")
         if call.stage == "score":
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": (scores or {}).get(str(call.point_id), score),
                 "supporting_unit_ids": [0],
-                "confidence": 0.8,
                 "rationale": "ok",
             }
         return _STAGE_RESPONSES[call.stage]
@@ -153,12 +162,13 @@ def _package() -> DataPackage:
 def _consensus_rater_providers(score: int = 3) -> dict[str, BaseChatModel]:
     """两个 rater 对每个观测点都打相同分——一致，不触发仲裁。"""
     script = [
-        {"selected_unit_ids": [0, 1]},
+        {"excluded_unit_ids": []},
         {"evidence_unit_ids": [0]},
         {
+            "assessment_status": "scored",
+            "evidence_gap": None,
             "proposed_score": score,
             "supporting_unit_ids": [0],
-            "confidence": 0.8,
             "rationale": "ok",
         },
     ]
@@ -173,7 +183,9 @@ def _engine(
     output_dir: Path | None = None,
 ) -> Engine:
     providers: dict[str, BaseChatModel] = dict(rater_providers or _consensus_rater_providers())
-    providers["feedback"] = fake_model(["反馈"] * 4)
+    providers["rater_3"] = fake_model([])
+    providers["overall_feedback"] = ScriptedChatModel(responder=overall_response)
+    providers["feedback"] = fake_model([{"feedback": "反馈"}] * 4)
     providers.update(extra_providers or {})
     return Engine.from_configs(
         configs_root,
@@ -203,22 +215,46 @@ def test_evaluate_without_dim_covers_all_primary_dimensions(configs_root: Path) 
     rater_providers = {
         "rater_1": fake_model(
             [
-                {"selected_unit_ids": [0, 1]},
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 3, "supporting_unit_ids": [0]},
-                {"selected_unit_ids": [0, 1]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 3,
+                    "supporting_unit_ids": [0],
+                },
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 4, "supporting_unit_ids": [0]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 4,
+                    "supporting_unit_ids": [0],
+                },
             ]
         ),
         "rater_2": fake_model(
             [
-                {"selected_unit_ids": [0, 1]},
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 3, "supporting_unit_ids": [0]},
-                {"selected_unit_ids": [0, 1]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 3,
+                    "supporting_unit_ids": [0],
+                },
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 4, "supporting_unit_ids": [0]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 4,
+                    "supporting_unit_ids": [0],
+                },
             ]
         ),
     }
@@ -250,25 +286,38 @@ def test_disagreement_scenario_triggers_adjudication_end_to_end(configs_root: Pa
     rater_providers = {
         "rater_1": fake_model(
             [
-                {"selected_unit_ids": [0, 1]},
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 2, "supporting_unit_ids": [0]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 2,
+                    "supporting_unit_ids": [0],
+                },
             ]
         ),
         "rater_2": fake_model(
             [
-                {"selected_unit_ids": [0, 1]},
+                {"excluded_unit_ids": []},
                 {"evidence_unit_ids": [0]},
-                {"proposed_score": 5, "supporting_unit_ids": [0]},
+                {
+                    "assessment_status": "scored",
+                    "evidence_gap": None,
+                    "rationale": "材料中的事实支持本档描述",
+                    "proposed_score": 5,
+                    "supporting_unit_ids": [0],
+                },
             ]
         ),
     }
     rater_3 = fake_model(
         [
             {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 3,
                 "supporting_unit_ids": [2],
-                "confidence": 0.9,
                 "rationale": "仲裁理由",
             }
         ]
@@ -308,30 +357,17 @@ def test_missing_rater_3_only_raises_when_actually_triggered(configs_root: Path)
     assert results["D1"].feedback_report.points["D1-1"].source == "consensus"
 
 
-def test_missing_rater_3_raises_when_disagreement_occurs(configs_root: Path) -> None:
-    rater_providers = {
-        "rater_1": fake_model(
-            [
-                {"selected_unit_ids": [0]},
-                {"evidence_unit_ids": [0]},
-                {"proposed_score": 2, "supporting_unit_ids": [0]},
-            ]
-        ),
-        "rater_2": fake_model(
-            [
-                {"selected_unit_ids": [0]},
-                {"evidence_unit_ids": [0]},
-                {"proposed_score": 5, "supporting_unit_ids": [0]},
-            ]
-        ),
+def test_missing_rater_3_rejected_before_execution(configs_root: Path) -> None:
+    from src.contracts.errors import EngineConfigError
+
+    models = {
+        "rater_1": fake_model([]),
+        "rater_2": fake_model([]),
+        "feedback": fake_model([]),
+        "overall_feedback": fake_model([]),
     }
-    engine = _engine(configs_root, rater_providers=rater_providers)  # 没有 rater_3
-
-    with pytest.raises(AdjudicationError, match="rater_3"):
-        engine.evaluate(_package(), dim="D1")
-
-
-# ── 主接缝：rate → reconcile → adjudicate → feedback 全链 + 落盘 ─────────────
+    with pytest.raises(EngineConfigError, match="rater_3"):
+        Engine.from_configs(configs_root, models=models)
 
 
 def test_full_chain_writes_all_artifacts_with_resolvable_unit_ids(configs_root: Path) -> None:
@@ -348,6 +384,7 @@ def test_full_chain_writes_all_artifacts_with_resolvable_unit_ids(configs_root: 
         "testtask/student1/D1/feedback.json",
         "testtask/student1/D1/rater_chains.json",
         "testtask/student1/D1/run_trace.json",
+        "testtask/student1/evaluation_result.json",
     ]
 
     feedback_data = json.loads(
@@ -400,7 +437,17 @@ def test_run_trace_records_adjudicate_stage_per_observation_point(configs_root_m
         "rater_1": _stage_aware_model(scores={"D1-1": 2}, score=3, name="r1"),
         "rater_2": _stage_aware_model(scores={"D1-1": 5}, score=3, name="r2"),
     }
-    rater_3 = fake_model([{"proposed_score": 4, "supporting_unit_ids": [0]}])
+    rater_3 = fake_model(
+        [
+            {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "rationale": "材料中的事实支持本档描述",
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+            }
+        ]
+    )
     engine = _engine(
         configs_root_multi, rater_providers=rater_providers, extra_providers={"rater_3": rater_3}
     )
@@ -478,9 +525,11 @@ def test_concurrent_result_matches_sequential(configs_root_multi: Path, tmp_path
 
     def _run(max_workers: int):
         providers: dict[str, BaseChatModel] = {
+            "rater_3": fake_model([]),
+            "overall_feedback": ScriptedChatModel(responder=overall_response),
             "rater_1": _stage_aware_model(score=3, name="r1"),
             "rater_2": _stage_aware_model(score=3, name="r2"),
-            "feedback": fake_model(["反馈"] * 3),
+            "feedback": fake_model([{"feedback": "反馈"}] * 3),
         }
         engine = Engine.from_configs(
             configs_root_multi,
@@ -514,9 +563,11 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
         return ScriptedChatModel(responder=base.responder, role=role, log=log, delay_seconds=0.05)
 
     providers: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": slow("rater_1"),
         "rater_2": slow("rater_2"),
-        "feedback": fake_model(["反馈"] * 3),
+        "feedback": fake_model([{"feedback": "反馈"}] * 3),
     }
     engine = Engine.from_configs(
         configs_root_multi,
@@ -539,9 +590,11 @@ def test_concurrency_runs_secondary_dims_in_parallel_not_serially(
 
 def _weighted_providers(scores: dict[str, int], **kwargs: Any) -> dict[str, BaseChatModel]:
     return {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(scores=scores, name="r1", **kwargs),
         "rater_2": _stage_aware_model(scores=scores, name="r2", **kwargs),
-        "feedback": fake_model(["反馈"] * 3),
+        "feedback": fake_model([{"feedback": "反馈"}] * 3),
     }
 
 
@@ -587,9 +640,11 @@ def test_primary_score_renormalizes_weights_when_a_point_fails(
 def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path: Path) -> None:
     """D1-2 的 rater_1 调用抛错：只有 D1-2 被标记失败，D1-1/D1-3 照常产出并落盘。"""
     providers: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(score=3, fail_on_code="D1-2", name="r1"),
         "rater_2": _stage_aware_model(score=3, name="r2"),
-        "feedback": fake_model(["反馈"] * 2),
+        "feedback": fake_model([{"feedback": "反馈"}] * 2),
     }
     output_dir = tmp_path / "artifacts"
     engine = Engine.from_configs(
@@ -616,7 +671,9 @@ def test_single_dimension_failure_is_isolated(configs_root_multi: Path, tmp_path
     feedback_data = json.loads((dim_dir / "feedback.json").read_text(encoding="utf-8"))
     assert set(feedback_data["points"]) == {"D1-1", "D1-3"}
     run_trace_data = json.loads((dim_dir / "run_trace.json").read_text(encoding="utf-8"))
-    assert run_trace_data["failed_points"] == [{"point_id": "D1-2", "error": failed[0].error}]
+    assert run_trace_data["failed_points"] == [
+        {"point_id": "D1-2", "code": "EVALUATION_ERROR", "error": failed[0].error}
+    ]
 
 
 def test_failed_call_is_still_recorded_in_stage_traces(configs_root: Path) -> None:
@@ -642,6 +699,8 @@ def test_all_dimensions_failing_records_errors_without_masking_them(
     aggregate_final_decisions 炸出一条与根因无关的"decisions 不能为空"，把真正
     的原因（鉴权失败/超时/限流）全埋掉。跳过 reconcile/feedback，照常落盘。"""
     providers: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(score=3, fail_on_code="*", name="r1"),
         "rater_2": _stage_aware_model(score=3, name="r2"),
         "feedback": fake_model([]),
@@ -678,9 +737,11 @@ def test_one_primary_dimension_failing_does_not_kill_the_others(
     """一个二级指标整体失败，不能拖垮同一 submission 下其余二级指标（US31：不崩整份
     提交）。configs_root 里 d1/d2 各有一个观测点，让 d1 的那个必失败。"""
     providers: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(score=3, fail_on_code="D1-1", name="r1"),
         "rater_2": _stage_aware_model(score=3, name="r2"),
-        "feedback": fake_model(["反馈"] * 4),
+        "feedback": fake_model([{"feedback": "反馈"}] * 4),
     }
     engine = Engine.from_configs(
         configs_root,
@@ -708,7 +769,7 @@ def test_indicator_description_reaches_select_and_extract_but_not_score(configs_
     by_stage = {r.stage: r.prompt for r in rater_1.calls}
     assert "desc" in by_stage["select"]
     assert "desc" in by_stage["extract"]
-    assert "desc" not in by_stage["score"]
+    assert "dim_description" not in by_stage["score"]
 
 
 # ── 指纹落进 run_trace ───────────────────────────────────────────────────────
@@ -728,6 +789,7 @@ def test_run_trace_records_rubric_and_score_fingerprints(configs_root: Path) -> 
     dim = rubric.get_dim("D1")
     assert dim is not None
     assert trace.rubric_fingerprint == rubric_fingerprint(dim, rubric.scale)
+
     assert trace.score_fingerprint == score_fingerprint({"D1-1": (3, "consensus")})
     assert trace.model_dump(mode="json")["rubric_fingerprint"] == trace.rubric_fingerprint
 
@@ -753,7 +815,11 @@ def test_all_codes_failed_still_records_the_rubric_fingerprint(configs_root: Pat
         _engine(configs_root, rater_providers=raters).evaluate(_package(), dim="D1")["D1"].run_trace
     )
 
-    assert trace.score_fingerprint == ""
+    from src.fingerprints import score_fingerprint
+
+    assert trace.score_fingerprint == score_fingerprint(
+        {}, failed_points=[p.point_id for p in trace.failed_points]
+    )
     assert trace.rubric_fingerprint
 
 
@@ -832,6 +898,8 @@ def test_one_engine_can_serve_concurrent_evaluations(configs_root_multi: Path) -
     from concurrent.futures import ThreadPoolExecutor
 
     models: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(name="r1"),
         "rater_2": _stage_aware_model(name="r2"),
         "feedback": ScriptedChatModel(responder=lambda call: "反馈"),
@@ -866,6 +934,7 @@ def test_implicit_dim_marks_implicit_true_in_artifacts(tmp_path: Path) -> None:
     for name in _PROMPT_NAMES:
         shutil.copy(f"configs/prompts/{name}", root / "prompts" / name)
     shutil.copy("configs/adjudication.yaml", root / "adjudication.yaml")
+    (root / "model_config.yaml").write_text("runtime:\n  select_skip_tokens: 0\n")
     (task_dir / "rubric.yaml").write_text(
         'id: "r"\nname: "r"\n'
         "scale:\n  min: 1\n  max: 4\n  levels: {4: 优秀, 3: 良好, 2: 合格, 1: 待改进}\n"
@@ -880,9 +949,11 @@ def test_implicit_dim_marks_implicit_true_in_artifacts(tmp_path: Path) -> None:
         root,
         "testtask",
         models={
+            "rater_3": fake_model([]),
+            "overall_feedback": ScriptedChatModel(responder=overall_response),
             "rater_1": _stage_aware_model(score=4, name="r1"),
             "rater_2": _stage_aware_model(score=4, name="r2"),
-            "feedback": fake_model(["整体反馈"]),
+            "feedback": fake_model([{"feedback": "整体反馈"}]),
         },
         output_dir=output_dir,
     )
@@ -896,7 +967,7 @@ def test_implicit_dim_marks_implicit_true_in_artifacts(tmp_path: Path) -> None:
     feedback_json = json.loads(
         (output_dir / "testtask" / "student1" / "A2" / "feedback.json").read_text(encoding="utf-8")
     )
-    assert feedback_json["schema_version"] == 2
+    assert feedback_json["schema_version"] == 3
     assert feedback_json["points"]["A2"]["implicit"] is True
 
 
@@ -923,9 +994,11 @@ def test_process_level_engine_runs_multiple_rubrics_without_writing_disk(
     engine = Engine.from_configs(
         configs_root,
         models={
+            "rater_3": fake_model([]),
+            "overall_feedback": ScriptedChatModel(responder=overall_response),
             "rater_1": _stage_aware_model(score=3, name="r1"),
             "rater_2": _stage_aware_model(score=3, name="r2"),
-            "feedback": ScriptedChatModel(responder=lambda _call: "反馈"),
+            "feedback": ScriptedChatModel(responder=lambda _call: {"feedback": "反馈"}),
         },
     )
 
@@ -971,9 +1044,11 @@ def test_unbound_engine_rejects_legacy_evaluate_and_unknown_dims(configs_root: P
     engine = Engine.from_configs(
         configs_root,
         models={
+            "rater_3": fake_model([]),
+            "overall_feedback": ScriptedChatModel(responder=overall_response),
             "rater_1": _stage_aware_model(score=3, name="r1"),
             "rater_2": _stage_aware_model(score=3, name="r2"),
-            "feedback": ScriptedChatModel(responder=lambda _call: "反馈"),
+            "feedback": ScriptedChatModel(responder=lambda _call: {"feedback": "反馈"}),
         },
     )
 
@@ -1001,19 +1076,29 @@ def test_dual_raters_adjudication_and_feedback_run_in_parallel(configs_root_mult
     log = CallLog()
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 1 if call.rater == "rater_1" else 5,
                 "supporting_unit_ids": [0],
                 "rationale": "ok",
             }
         if call.stage == "adjudicate":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "adj"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "adj",
+            }
+        return {"feedback": "反馈"}
 
     engine = Engine.from_configs(
         configs_root_multi,
@@ -1047,13 +1132,21 @@ def test_global_concurrency_gate_caps_in_flight_calls_across_concurrent_requests
     log = CallLog()
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
 
     engine = Engine.from_configs(
         configs_root_multi,
@@ -1115,15 +1208,23 @@ def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: P
     )
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.point_id == "D2-1" and call.rater == "rater_1":
             return RuntimeError("d2 boom")
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
 
     log = CallLog()
     engine = Engine.from_configs(
@@ -1174,7 +1275,7 @@ def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> 
     log_pre = CallLog()
     engine_pre = Engine.from_configs(
         configs_root,
-        models=scripted_models(lambda _c: {"selected_unit_ids": [0]}, log_pre),
+        models=scripted_models(lambda _c: {"excluded_unit_ids": []}, log_pre),
     )
     token_pre = CancelToken()
     token_pre.cancel("提前取消")
@@ -1195,14 +1296,22 @@ def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> 
     log_mid = CallLog()
 
     def respond_mid(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
             token_mid.cancel("中途取消")
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
 
     engine_mid = Engine.from_configs(
         configs_root,
@@ -1230,13 +1339,21 @@ def test_overall_deadline_raises_deadline_exceeded_error(configs_root: Path) -> 
     log = CallLog()
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
 
     engine = Engine.from_configs(
         configs_root,
@@ -1266,8 +1383,10 @@ def test_adjudication_failure_is_isolated_to_failed_points(configs_root_weighted
     from tests.support.fake_llm import scripted_models
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
@@ -1280,13 +1399,15 @@ def test_adjudication_failure_is_isolated_to_failed_points(configs_root_weighted
                 ("rater_2", "D1-3"): 4,
             }
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": scores[(str(call.rater), str(call.point_id))],
                 "supporting_unit_ids": [0],
                 "rationale": "ok",
             }
         if call.stage == "adjudicate":
             return RuntimeError("rater_3 503 unavailable")
-        return "反馈"
+        return {"feedback": "反馈"}
 
     engine = Engine.from_configs(
         configs_root_weighted,
@@ -1316,12 +1437,16 @@ def test_all_points_failing_in_adjudication_returns_empty_dim_evaluation(
     from tests.support.fake_llm import scripted_models
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 1 if call.rater == "rater_1" else 5,
                 "supporting_unit_ids": [0],
                 "rationale": "ok",
@@ -1342,7 +1467,7 @@ def test_all_points_failing_in_adjudication_returns_empty_dim_evaluation(
     assert dim_res.status == "failed"
     assert dim_res.score is None
     assert dim_res.points == {}
-    assert dim_res.fingerprints.score == ""
+    assert dim_res.fingerprints.score.startswith("v4:")
     assert [f.point_id for f in dim_res.failed_points] == ["D1-1"]
     assert len(dim_res.audit.rater_chains) == 2
 
@@ -1356,16 +1481,24 @@ def test_feedback_failure_preserves_score_and_sets_feedback_error(
     from tests.support.fake_llm import scripted_models
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 4, "supporting_unit_ids": [0], "rationale": "ok"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 4,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
         if call.stage == "feedback":
             if call.point_id == "D1-2":
                 return RuntimeError("feedback rate limit")
-            return f"{call.point_id} 正常反馈"
+            return {"feedback": f"{call.point_id} 正常反馈"}
         raise AssertionError(call.stage)
 
     engine = Engine.from_configs(configs_root_multi, models=scripted_models(respond, CallLog()))
@@ -1382,7 +1515,7 @@ def test_feedback_failure_preserves_score_and_sets_feedback_error(
     assert dim_res.points["D1-1"].feedback_error is None
     assert dim_res.points["D1-2"].score == 4
     assert dim_res.points["D1-2"].unit_ids == [0]
-    assert dim_res.points["D1-2"].feedback == ""
+    assert dim_res.points["D1-2"].feedback is None
     assert dim_res.points["D1-2"].feedback_error is not None
     assert "feedback rate limit" in dim_res.points["D1-2"].feedback_error
     assert dim_res.failed_points == []
@@ -1405,10 +1538,12 @@ def test_run_trace_records_models_prompt_fingerprints_version_and_path_independe
         base_r1 = _stage_aware_model(score=3, name="r1")
         base_r2 = _stage_aware_model(score=3, name="r2")
         return {
+            "rater_3": fake_model([]),
+            "overall_feedback": ScriptedChatModel(responder=overall_response),
             "rater_1": _NamedScriptedModel(responder=base_r1.responder, model_name=r1_name),
             "rater_2": _NamedScriptedModel(responder=base_r2.responder, model_name="qwen-plus"),
             "feedback": _NamedScriptedModel(
-                responder=lambda _c: "反馈", model_name="deepseek-chat"
+                responder=lambda _c: {"feedback": "反馈"}, model_name="deepseek-chat"
             ),
         }
 
@@ -1424,6 +1559,8 @@ def test_run_trace_records_models_prompt_fingerprints_version_and_path_independe
 
     assert res_a.meta.engine_version
     assert res_a.meta.models == {
+        "rater_3": "scripted",
+        "overall_feedback": "scripted",
         "feedback": "deepseek-chat",
         "rater_1": "deepseek-chat",
         "rater_2": "qwen-plus",
@@ -1434,6 +1571,7 @@ def test_run_trace_records_models_prompt_fingerprints_version_and_path_independe
         "scoring",
         "adjudication",
         "feedback",
+        "overall_feedback",
     }
     assert len(res_a.meta.configs_fingerprint) == 16
     assert res_a.meta.configs_fingerprint == res_b.meta.configs_fingerprint
@@ -1464,7 +1602,7 @@ def test_engine_rejects_package_exceeding_budget_before_any_llm_call(
     engine = Engine.from_configs(
         configs_root,
         model_config_path=model_cfg,
-        models=scripted_models(lambda _c: {"selected_unit_ids": [0]}, log),
+        models=scripted_models(lambda _c: {"excluded_unit_ids": []}, log),
     )
     rubric = load_rubric(configs_root, "testtask")
 
@@ -1507,9 +1645,11 @@ def test_default_rubric_used_when_omitted_and_overridden_when_provided(
     custom_rubric = load_rubric(configs_root, "custom_task")
 
     models: dict[str, BaseChatModel] = {
+        "rater_3": fake_model([]),
+        "overall_feedback": ScriptedChatModel(responder=overall_response),
         "rater_1": _stage_aware_model(score=3, name="r1"),
         "rater_2": _stage_aware_model(score=3, name="r2"),
-        "feedback": ScriptedChatModel(responder=lambda _c: "反馈"),
+        "feedback": ScriptedChatModel(responder=lambda _c: {"feedback": "反馈"}),
     }
 
     # 1. 带默认量规的引擎：省略 rubric 用默认量规，传入 rubric 则覆盖

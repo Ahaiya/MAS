@@ -10,9 +10,12 @@ def _decision(
     point_id: str, score_val: int, source: ScoreSource = ScoreSource.CONSENSUS
 ) -> FinalDecision:
     return FinalDecision(
+        assessment_status="scored",
+        evidence_gap=None,
         point_id=point_id,
         final_score=score_val,
         source=source,
+        agreement="disagreed" if source == ScoreSource.ADJUDICATED else "identical",
         unit_ids=[0],
         rationale="定分理由",
     )
@@ -64,8 +67,7 @@ def test_aggregate_treats_consensus_and_adjudicated_the_same() -> None:
 
 
 def test_aggregate_rejects_empty_decisions() -> None:
-    with pytest.raises(ValueError, match="decisions 不能为空"):
-        aggregate_final_decisions([], {"A4-1": 1.0})
+    assert aggregate_final_decisions([], {"A4-1": 1.0}) is None
 
 
 def test_aggregate_rejects_unknown_code() -> None:

@@ -96,4 +96,11 @@ def public_result(result: EvaluationResult) -> EvaluationResult:
             for name, point in dim.points.items()
         }
         dims[key] = dim.model_copy(update={"failed_points": failed, "points": points})
-    return result.model_copy(update={"dims": dims})
+    return result.model_copy(
+        update={
+            "dims": dims,
+            "overall_feedback_error": "整体反馈生成失败。"
+            if result.overall_feedback_error
+            else None,
+        }
+    )

@@ -36,7 +36,7 @@
 | 评委 | `rater_1` / `rater_2` | 独立完成「选段 → 取证 → 评分」的评价链路 |
 | 评委链 | `RaterChainResult` | 一位评委对一个观测点的完整结果：选中的单元、证据、分数和理由 |
 | 仲裁者 | `rater_3` | 双链分歧时介入，看不到双方的分数（[ADR-0003](docs/adr/0003-independent-raters.md)）；数据包确无相关证据时允许返回空证据列表（[ADR-0009](docs/adr/0009-adjudication-empty-evidence.md)） |
-| 一致性 | `agreement` | 双评委一致性细分类：`identical`（同分）、`within_threshold`（阈值内未仲裁）、`disagreed`（分歧触发仲裁） |
+| 一致性 | `agreement` | 双评委一致性细分类：`identical`（状态及分数相同）、`disagreed`（任意分差或状态分歧触发仲裁） |
 | 最终决策 | `FinalDecision` | 一个观测点的最终分；`source` 为 `consensus`（未触发仲裁）或 `adjudicated`（经过仲裁） |
 | 评阅指引 | `guidance` | 教师写给评委的本轮提示，见 [ADR-0004](docs/adr/0004-guidance-scope.md) |
 | 角色 | `rater_1` / `rater_2` / `rater_3` / `feedback` | 引擎中需要调用模型的岗位 |
@@ -44,3 +44,7 @@
 | 凭证 | `api_key_env` | 属于厂商账号，按厂商命名，多个角色可以共用 |
 | 运行期参数 | `runtime` | 全局同时调用上限（`max_workers`）、超时、重试与输入准入上限（`context_budget_tokens`、`max_units`） |
 | 指纹 | `*_fingerprint` | 用于判断量规、分数、指引、提示词与运行配置是否发生变化，见 [ADR-0005](docs/adr/0005-fingerprints.md) |
+
+| 证据状态 | `assessment_status` | `scored` 表示当前材料足以判档；`insufficient_evidence` 表示暂缺充分证据，分数为空 |
+| 证据覆盖率 | `evidence_coverage` | 可评分观测点的权重占本指标全部权重的比例 |
+| 整体反馈 | `overall_feedback` | 整次评价中已观察到的活动、能力、改进方向、缺口和下一步活动 |

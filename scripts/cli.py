@@ -27,15 +27,18 @@ if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
 from dotenv import load_dotenv
+from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.prompts import ChatPromptTemplate
+from pydantic import ValidationError
 
+from src.agents.overall_feedback import OverallFeedbackInput, build_overall_feedback_prompt
 from src.agents.prompt_builders import (
     PromptTarget,
     build_adjudication_prompt,
     build_feedback_prompt,
 )
 from src.agents.rater import RaterInput, RaterTemplates, render_rater_prompts
-from src.artifacts import dim_dir
+from src.artifacts import ArtifactSink, dim_dir, submission_dir
 from src.config.compiler import (
     PROMPT_STAGES,
     load_adjudication_policy,
@@ -44,6 +47,7 @@ from src.config.compiler import (
     load_task_guidance,
 )
 from src.contracts.errors import MasError
+from src.contracts.evaluation import EvaluationRequest, EvaluationResult
 from src.contracts.package import DataPackage
 from src.contracts.reports import RaterChainsReport
 from src.contracts.rubric import Dim, Point, Scale
@@ -107,7 +111,11 @@ def _render_summary(results: dict[str, DimEvaluation]) -> str:
         # dim_score 为 None = 该二级指标下全部观测点都失败，没评出分；
         # 与"评了、得低分"是两回事，不能印成 0.00。
         dim_score = report.dim_score
-        headline = "全部观测点评价失败" if dim_score is None else f"{dim_score:.2f}"
+        headline = (
+            ("全部观测点评价失败" if not report.points else "当前无可评分证据")
+            if dim_score is None
+            else f"{dim_score:.2f}"
+        )
         lines.append(f"[{dim_id}] 二级指标分：{headline}")
         for point_id, entry in sorted(report.points.items()):
             suffix = f"  [反馈失败：{entry.feedback_error}]" if entry.feedback_error else ""
@@ -129,6 +137,38 @@ def _load_package(packages_root: Path, task: str, submission: str) -> DataPackag
     if not path.exists():
         raise _exit_with_error(f"找不到数据包：{path}。")
     return DataPackage.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+@app.command("run-request")
+def run_request_command(
+    request_file: Annotated[Path, typer.Option("--request", exists=True, dir_okay=False)],
+    configs: Annotated[Path, typer.Option("--configs")] = _DEFAULT_CONFIGS_ROOT,
+    task: Annotated[str | None, typer.Option("--task", help="请求未自带量规时使用的任务。")] = None,
+    *,
+    output_dir: Annotated[Path, typer.Option("--output-dir")] = _DEFAULT_OUTPUT_DIR,
+) -> None:
+    """读取完整 v4 请求并评价，保存请求级结果和逐指标产物。"""
+    try:
+        request = EvaluationRequest.model_validate_json(request_file.read_text(encoding="utf-8"))
+        task_id = task or (request.rubric.id if request.rubric else "")
+        target = submission_dir(output_dir, task_id, request.subject_id)
+        if request.rubric is not None:
+            for dim_id in request.rubric.dim_ids():
+                dim_dir(output_dir, task_id, request.subject_id, dim_id)
+        engine = Engine.from_configs(configs, task)
+        result = engine.run(request)
+        ArtifactSink(output_dir).write_result(result, task=task_id, submission=request.subject_id)
+    except (MasError, ValidationError, OSError) as exc:
+        raise _exit_with_error(str(exc)) from exc
+    typer.echo(_render_summary(result.to_dim_evaluations()))
+    typer.echo(f"请求状态：{result.status}；完整结果：{target / 'evaluation_result.json'}")
+    if result.overall_feedback is not None:
+        for item in result.overall_feedback.next_steps:
+            typer.echo(f"下一步：{item.text}")
+    if result.overall_feedback_error:
+        typer.echo(f"整体反馈失败：{result.overall_feedback_error}", err=True)
+    if result.status != "completed":
+        raise typer.Exit(code=1)
 
 
 @app.command("eval")
@@ -189,10 +229,7 @@ def _validate_configs(configs_root: Path, task_id: str) -> list[str]:
     lines = [f"OK  task           : {task_id}"]
 
     policy = load_adjudication_policy(configs_root)
-    lines.append(
-        f"OK  adjudication   : score_gap>{policy.score_gap_threshold} "
-        f"drift>={policy.drift_min_points}"
-    )
+    lines.append(f"OK  adjudication   : {policy.mode}")
     for stage in PROMPT_STAGES:
         load_stage_prompt(configs_root, stage)  # 顺带校验 prompt yaml 的结构
         lines.append(f"OK  prompt         : {stage}")
@@ -271,7 +308,7 @@ def _render_stage_prompts(
     chains: list[RaterChainResult],
     decision: FinalDecision,
     guidance: str,
-) -> dict[str, str]:
+) -> dict[str, ChatPromptValue]:
     """按流水线顺序渲染五个阶段的 prompt，复用评委链与各阶段同一套构造逻辑。"""
     rater_prompts = render_rater_prompts(
         RaterInput(
@@ -300,7 +337,7 @@ def _render_stage_prompts(
 
 @app.command("prompt")
 def prompt_command(
-    dim: Annotated[str, typer.Option("--dim", help="二级指标原文 id（如 D1）。")],
+    dim: Annotated[str | None, typer.Option("--dim", help="二级指标原文 id（如 D1）。")] = None,
     task: Annotated[
         str | None,
         typer.Option("--task", help="任务 id，对应 configs/tasks/<task>/。"),
@@ -315,7 +352,10 @@ def prompt_command(
     ] = None,
     stage: Annotated[
         str | None,
-        typer.Option("--stage", help="只看某个阶段：select/extract/score/adjudicate/feedback。"),
+        typer.Option(
+            "--stage",
+            help="只看某个阶段：select/extract/score/adjudicate/feedback/overall_feedback。",
+        ),
     ] = None,
     rater: Annotated[
         str,
@@ -344,6 +384,21 @@ def prompt_command(
     except MasError as exc:
         raise _exit_with_error(f"[{exc.code}] {exc}") from exc
 
+    if stage == "overall_feedback":
+        package = _load_package(packages, task_id, submission)
+        result = EvaluationResult.model_validate(
+            _read_json(output_dir / task_id / submission / "evaluation_result.json")
+        )
+        if not any(d.points for d in result.dims.values()):
+            raise _exit_with_error("本次无有效决定，整体反馈未执行。")
+        typer.echo(
+            build_overall_feedback_prompt(
+                OverallFeedbackInput(package, result.dims), templates["overall_feedback"]
+            ).to_string()
+        )
+        return
+    if dim is None:
+        raise _exit_with_error("逐点提示词回放必须提供 --dim。")
     dim_obj = rubric.get_dim(dim)
     if dim_obj is None:
         raise _exit_with_error(
@@ -390,13 +445,22 @@ def prompt_command(
         prompts = {stage: prompts[stage]}
 
     for name, text in prompts.items():
+        skipped = any(
+            t["stage"] == name
+            and t.get("point_id") == target_point_id
+            and t.get("rater") == chains[0].rater_id
+            and t.get("status") == "skipped"
+            for t in run_trace.get("stage_traces", [])
+        )
+        if skipped:
+            typer.echo(f"stage={name} 本次已跳过，以下仅展示构造结果。")
         typer.echo("=" * 78)
         typer.echo(
             f"  {task_id} / {submission} / {dim_obj.id} / {target_point_id} / stage={name}"
-            f"  （{len(text)} 字符，{chains[0].rater_id} 链）"
+            f"  （{len(text.to_string())} 字符，{chains[0].rater_id} 链）"
         )
         typer.echo("=" * 78)
-        typer.echo(text)
+        typer.echo(text.to_string())
         typer.echo("")
 
 

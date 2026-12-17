@@ -94,23 +94,18 @@ def _partition_points(
             raise EvaluationError(f"观测点 '{point_id}' 不在量规里")
 
         if point_id not in triggered:
-            # "一致" = 未触发仲裁规则，不要求两分完全相等（分差<=1 且非同向漂移组
-            # 也算一致）。不相等时确定性地取 chains_a 的值——不平均、不取高分；
-            # 通过 agreement 区分完全相等与阈值内一致（ADR-0003）。
-            agreement = (
-                Agreement.IDENTICAL
-                if chain_a.score.score == chain_b.score.score
-                else Agreement.WITHIN_THRESHOLD
-            )
+            agreement = Agreement.IDENTICAL
             consensus.append(
                 FinalDecision(
                     point_id=point_id,
-                    final_score=chain_a.score.score,
+                    final_score=chain_a.decision.proposed_score,
+                    assessment_status=chain_a.decision.assessment_status,
+                    evidence_gap=chain_a.decision.evidence_gap,
                     source=ScoreSource.CONSENSUS,
                     agreement=agreement,
                     implicit=point.implicit,
-                    unit_ids=list(chain_a.score.supporting_unit_ids),
-                    rationale=chain_a.score.rationale,
+                    unit_ids=list(chain_a.decision.supporting_unit_ids),
+                    rationale=chain_a.decision.rationale,
                 )
             )
         else:
@@ -153,13 +148,21 @@ def _merge_isolated(
             ):
                 raise result
             # 失败隔离边界：单观测点仲裁异常不中断同 dim 内其他观测点
-            failed_points.append(FailedPoint(point_id=item.point.id, error=str(result)))
+            failed_points.append(
+                FailedPoint(
+                    point_id=item.point.id,
+                    error=str(result),
+                    code=getattr(result, "code", "EVALUATION_ERROR"),
+                )
+            )
             continue
         adjudicated_score: PointScore = result
         decisions.append(
             FinalDecision(
                 point_id=item.point.id,
-                final_score=adjudicated_score.score,
+                final_score=adjudicated_score.proposed_score,
+                assessment_status=adjudicated_score.assessment_status,
+                evidence_gap=adjudicated_score.evidence_gap,
                 source=ScoreSource.ADJUDICATED,
                 agreement=Agreement.DISAGREED,
                 implicit=item.point.implicit,

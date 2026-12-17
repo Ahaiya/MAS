@@ -1,2 +1,1 @@
-score_gap_threshold: 1
-drift_min_points: 2
+mode: any_disagreement

@@ -1,19 +1,17 @@
-"""
-Prompt 构造器：把 typed contract 映射为各阶段模板可渲染的 Jinja2 上下文并渲染。
-
-每个构造器接收 `PromptTarget` 与阶段特有输入，提取模板期望的上下文变量，调用
-render_prompt() 返回渲染后的字符串。
-"""
+"""构造各阶段的模型可见数据，并以 JSON 注入 Human 消息。"""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.prompts import ChatPromptTemplate
 
-from src.contracts.package import DataPackage
+from src.contracts.errors import EvidenceOutOfBoundsError
+from src.contracts.package import DataPackage, Unit
 from src.contracts.rubric import Point, Scale
 from src.contracts.scoring import FinalDecision, RaterChainResult
 from src.providers.prompt_loader import render_prompt
@@ -21,43 +19,56 @@ from src.providers.prompt_loader import render_prompt
 
 @dataclass(frozen=True)
 class PromptTarget:
-    """各阶段构造提示词共享的评价对象：数据包、观测点定义与量表。"""
+    """一个观测点及其量规和材料。"""
 
     package: DataPackage
     point: Point
     scale: Scale
 
 
-def _point_descriptor_entries(point: Point, scale: Scale) -> list[dict[str, Any]]:
-    """把观测点的档位描述与量表档位标签合成 [{rank, label, text}]，按档位从高到低。
-
-    档位标签（优秀/良好/…）来自量表、正文来自观测点，渲染成 `4（优秀）：…`；
-    量规里没写标签时退化成裸的 `4：…`。"""
-    return [
-        {
-            "rank": rank,
-            "label": f"（{label}）" if (label := scale.levels.get(rank, "").strip()) else "",
-            "text": text,
-        }
-        for rank, descriptor_text in sorted(point.descriptors.items(), reverse=True)
-        if (text := descriptor_text.strip())
-    ]
+def visible_unit(unit: Unit) -> dict[str, Any]:
+    """只投影可供模型判断的字段。"""
+    return unit.model_dump(
+        mode="json", include={"id", "type", "markdown", "actor", "event_id", "occurred_at"}
+    )
 
 
-def _units_by_ids(package: DataPackage, unit_ids: Sequence[int]) -> list[dict[str, Any]]:
-    """按给定编号顺序返回 [{id, type, markdown}]，跳过 package 中不存在的编号。"""
-    lookup = {unit.id: unit for unit in package.units}
-    return [
-        {"id": unit.id, "type": unit.type, "markdown": unit.markdown}
-        for unit_id in unit_ids
-        if (unit := lookup.get(unit_id)) is not None
-    ]
+def _units(package: DataPackage, ids: Sequence[int]) -> list[dict[str, Any]]:
+    if not set(ids) <= {u.id for u in package.units}:
+        raise EvidenceOutOfBoundsError("提示词引用了数据包中不存在的材料编号")
+    return [visible_unit(u) for u in package.units if u.id in ids]
 
 
-def _preview_by_bytes(text: str, max_bytes: int) -> str:
-    """按 UTF-8 字节数截断预览，而非字符数——中文字符按字符切会让预览远超预期长度。
-    忽略被截断处的半个多字节字符，不做完整性校验（纯展示用途）。"""
-    return text.encode("utf-8")[:max_bytes].decode("utf-8", errors="ignore")
+def model_context(package: DataPackage, ids: Sequence[int]) -> dict[str, Any]:
+    """提供明确的作品可见范围，过程材料不会推断完整性。"""
+    return {
+        **package.context.model_dump(mode="json"),
+        "whole_artifact_visible": (
+            package.context.target == "artifact"
+            and package.context.artifact_scope == "complete"
+            and bool(package.units)
+            and set(ids) == {u.id for u in package.units}
+        ),
+    }
+
+
+def render_payload(template: ChatPromptTemplate, payload: dict[str, Any]) -> ChatPromptValue:
+    """将阶段白名单数据一次序列化后渲染消息。"""
+    return render_prompt(template, {"payload_json": json.dumps(payload, ensure_ascii=False)})
+
+
+def _payload(target: PromptTarget, ids: Sequence[int]) -> dict[str, Any]:
+    return {
+        "context": model_context(target.package, ids),
+        "point": {
+            "name": target.point.name,
+            "levels": [
+                {"rank": rank, "label": target.scale.levels[rank], "descriptor": descriptor}
+                for rank, descriptor in sorted(target.point.descriptors.items(), reverse=True)
+            ],
+        },
+        "units": _units(target.package, ids),
+    }
 
 
 def build_rater_select_prompt(
@@ -67,27 +78,22 @@ def build_rater_select_prompt(
     dim_description: str,
     guidance: str,
     preview_bytes: int = 400,
-) -> str:
-    """为 select 阶段构建 prompt：给模型「unit_id + 每段前若干字节」做首轮相关性扫描。
-
-    `guidance` 不给默认值——漏传会立刻暴露，避免教师写的指引静默没进 prompt；无指引传空串。
-    """
-    units = [
-        {
-            "id": unit.id,
-            "type": unit.type,
-            "preview": _preview_by_bytes(unit.markdown, preview_bytes),
-        }
-        for unit in target.package.units
-    ]
-    context = {
-        "point_name": target.point.name,
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
-        "dim_description": dim_description,
-        "guidance": guidance,
-        "units": units,
-    }
-    return render_prompt(template, context)
+) -> ChatPromptValue:
+    """提供带截断标记的全文预览，供排除明确无关项。"""
+    payload = _payload(target, [])
+    payload.pop("units")
+    payload.update(dim_description=dim_description, guidance=guidance)
+    previews = []
+    for unit in target.package.units:
+        data = visible_unit(unit)
+        body = data.pop("markdown").encode("utf-8")
+        data.update(
+            preview=body[:preview_bytes].decode("utf-8", errors="ignore"),
+            truncated=len(body) > preview_bytes,
+        )
+        previews.append(data)
+    payload["previews"] = previews
+    return render_payload(template, payload)
 
 
 def build_rater_extraction_prompt(
@@ -97,33 +103,20 @@ def build_rater_extraction_prompt(
     *,
     dim_description: str,
     guidance: str,
-) -> str:
-    """为 extract 阶段构建 prompt：给模型 select 阶段选中 unit 的全文，要求返回证据编号。
-
-    `guidance` 同 select，无指引传空串。
-    """
-    context = {
-        "point_name": target.point.name,
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
-        "dim_description": dim_description,
-        "guidance": guidance,
-        "units": _units_by_ids(target.package, selected_unit_ids),
-    }
-    return render_prompt(template, context)
+) -> ChatPromptValue:
+    """提供候选全文和检索指引。"""
+    payload = _payload(target, selected_unit_ids)
+    payload.update(dim_description=dim_description, guidance=guidance)
+    return render_payload(template, payload)
 
 
 def build_rater_scoring_prompt(
     target: PromptTarget,
     evidence_unit_ids: Sequence[int],
     template: ChatPromptTemplate,
-) -> str:
-    """为 score 阶段构建 prompt：给模型 extract 阶段确认的证据单元全文 + 档位描述。"""
-    context = {
-        "point_name": target.point.name,
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
-        "units": _units_by_ids(target.package, evidence_unit_ids),
-    }
-    return render_prompt(template, context)
+) -> ChatPromptValue:
+    """仅提供当前观测点和本链提取全文。"""
+    return render_payload(template, _payload(target, evidence_unit_ids))
 
 
 def build_adjudication_prompt(
@@ -132,38 +125,32 @@ def build_adjudication_prompt(
     chain_b: RaterChainResult,
     *,
     template: ChatPromptTemplate,
-) -> str:
-    """为 adjudicate 阶段构建 prompt：Rater3 看双链证据、判档理由与完整原文（不含分数和置信度）。"""
-    context = {
-        "point_name": target.point.name,
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
-        "units": [
-            {"id": unit.id, "type": unit.type, "markdown": unit.markdown}
-            for unit in target.package.units
-        ],
-        "raters_evidence": [
-            {
-                "rater_id": chain.rater_id,
-                "evidence_unit_ids": list(chain.evidence_unit_ids),
-                "rationale": chain.score.rationale,
-            }
-            for chain in (chain_a, chain_b)
-        ],
-    }
-    return render_prompt(template, context)
+) -> ChatPromptValue:
+    """提供全文和匿名引用并集，隐藏原评分、身份和理由。"""
+    cited = set(chain_a.decision.supporting_unit_ids) | set(chain_b.decision.supporting_unit_ids)
+    return build_adjudication_material_prompt(target, cited, template)
+
+
+def build_adjudication_material_prompt(
+    target: PromptTarget, cited: set[int], template: ChatPromptTemplate
+) -> ChatPromptValue:
+    """按整包和匿名引用集合构造仲裁消息，供执行与准入共用。"""
+    payload = _payload(target, [u.id for u in target.package.units])
+    payload["cited_unit_ids"] = [u.id for u in target.package.units if u.id in cited]
+    return render_payload(template, payload)
 
 
 def build_feedback_prompt(
     target: PromptTarget,
     decision: FinalDecision,
     template: ChatPromptTemplate,
-) -> str:
-    """为 feedback 阶段构建 prompt：给模型最终分、定分理由、引用证据全文与档位描述。"""
-    context = {
-        "point_name": target.point.name,
-        "point_descriptors": _point_descriptor_entries(target.point, target.scale),
-        "final_score": decision.final_score,
+) -> ChatPromptValue:
+    """提供最终状态、缺口、理由及其引用材料。"""
+    payload = _payload(target, decision.unit_ids)
+    payload["decision"] = {
+        "assessment_status": decision.assessment_status,
+        "score": decision.final_score,
         "rationale": decision.rationale,
-        "units": _units_by_ids(target.package, decision.unit_ids),
+        "evidence_gap": decision.evidence_gap,
     }
-    return render_prompt(template, context)
+    return render_payload(template, payload)

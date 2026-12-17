@@ -237,7 +237,7 @@ def test_missing_point_changes_the_fingerprint() -> None:
 
 
 def test_empty_scores_fingerprint_is_empty() -> None:
-    assert score_fingerprint({}) == ""
+    assert score_fingerprint({}).startswith("v4:")
 
 
 # ── 提示词与配置指纹 ──────────────────────────────────────────────────────────
@@ -256,7 +256,7 @@ def test_prompt_and_configs_fingerprints_detect_real_changes() -> None:
     assert prompt_fingerprint(t1) == prompt_fingerprint(t2)
     assert prompt_fingerprint(t1) != prompt_fingerprint(t3)
 
-    policy = AdjudicationPolicy(score_gap_threshold=1, drift_min_points=2)
+    policy = AdjudicationPolicy()
     base = configs_fingerprint(
         policy=policy,
         prompt_fingerprints={"select": prompt_fingerprint(t1)},
@@ -272,7 +272,8 @@ def test_prompt_and_configs_fingerprints_detect_real_changes() -> None:
     # 任一维度变化都会改变指纹
     assert (
         configs_fingerprint(
-            policy=AdjudicationPolicy(score_gap_threshold=2, drift_min_points=2),
+            policy=AdjudicationPolicy(),
+            runtime={"select_skip_tokens": 0},
             prompt_fingerprints={"select": prompt_fingerprint(t1)},
             models={"rater_1": "deepseek-chat", "rater_2": "qwen-plus"},
         )

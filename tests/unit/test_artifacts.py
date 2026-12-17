@@ -26,6 +26,9 @@ def test_write_feedback_artifact_lands_at_dim_layer(tmp_path: Path) -> None:
     assert json.loads(path.read_text(encoding="utf-8")) == {
         "schema_version": ARTIFACT_SCHEMA_VERSION,
         "dim_score": 4.0,
+        "evidence_coverage": 0.0,
+        "scored_points": 0,
+        "insufficient_evidence_points": 0,
         "radar": [],
         "points": {},
     }
@@ -113,6 +116,8 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
     )
     decisions = [
         FinalDecision(
+            assessment_status="scored",
+            evidence_gap=None,
             point_id="A4-1",
             final_score=3,
             source=ScoreSource.CONSENSUS,
@@ -120,14 +125,17 @@ def test_feedback_and_package_round_trip_through_disk(tmp_path: Path) -> None:
             rationale="定分理由",
         ),
         FinalDecision(
+            assessment_status="scored",
+            evidence_gap=None,
             point_id="A4-2",
             final_score=4,
             source=ScoreSource.ADJUDICATED,
+            agreement="disagreed",
             unit_ids=[3],
             rationale="定分理由",
         ),
     ]
-    provider = fake_model(["反馈1", "反馈2"])
+    provider = fake_model([{"feedback": "反馈1"}, {"feedback": "反馈2"}])
     template = load_prompt("configs/prompts/feedback.yaml")
 
     feedback_report = feedback.build_feedback_report(
@@ -231,3 +239,11 @@ def test_atomic_write_preserves_existing_file_and_cleans_tmp_on_failure(
 
     assert target.read_text(encoding="utf-8") == original_text
     assert [p.name for p in target.parent.iterdir()] == ["feedback.json"]
+
+
+@pytest.mark.parametrize("component", ["..", "../outside", "/absolute", "a/b", "a\\b"])
+def test_artifact_directory_rejects_path_traversal(tmp_path: Path, component: str) -> None:
+    from src.contracts.errors import EvaluationError
+
+    with pytest.raises(EvaluationError, match="目录"):
+        dim_dir(tmp_path, "task", "submission", component)

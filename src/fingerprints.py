@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 _DIGEST_CHARS = 16
 RUBRIC_FINGERPRINT_VERSION = 2
-CONFIGS_FINGERPRINT_VERSION = 1
+CONFIGS_FINGERPRINT_VERSION = 2
 
 
 def engine_version() -> str:
@@ -75,14 +75,28 @@ def rubric_fingerprint(dim: Dim, scale: Scale) -> str:
     )
 
 
-def score_fingerprint(scores: Mapping[str, tuple[int, str]]) -> str:
-    """分数层指纹：`{point_id: (final_score, source)}`；无分数时返回空串。"""
-    if not scores:
-        return ""
-    return digest({point_id: [int(value[0]), str(value[1])] for point_id, value in scores.items()})
+def score_fingerprint(
+    scores: Mapping[str, tuple[int | None, str]], *, failed_points: list[str] | None = None
+) -> str:
+    """v4 结果指纹包括可评分、缺证与技术失败的边界。"""
+    return "v4:" + digest(
+        {
+            "points": {
+                point_id: {
+                    "status": "scored" if score is not None else "insufficient_evidence",
+                    "score": score,
+                    "source": source,
+                }
+                for point_id, (score, source) in scores.items()
+            },
+            "failed_points": sorted(failed_points or []),
+        }
+    )
 
 
-def prompt_fingerprint(template: ChatPromptTemplate) -> str:
+def prompt_fingerprint(
+    template: ChatPromptTemplate, *, tool_schema: Mapping[str, Any] | None = None
+) -> str:
     """单阶段提示词模板指纹：按消息角色与模板原文规范化计算。"""
     entries: list[dict[str, str]] = []
     for message in template.messages:
@@ -94,7 +108,7 @@ def prompt_fingerprint(template: ChatPromptTemplate) -> str:
                 "template": str(body) if body is not None else repr(message),
             }
         )
-    return digest({"messages": entries})
+    return digest({"messages": entries, "tool_schema": tool_schema})
 
 
 def configs_fingerprint(
@@ -102,11 +116,17 @@ def configs_fingerprint(
     policy: AdjudicationPolicy,
     prompt_fingerprints: Mapping[str, str],
     models: Mapping[str, str],
+    runtime: Mapping[str, Any] | None = None,
+    model_parameters: Mapping[str, Any] | None = None,
+    tool_schemas: Mapping[str, Any] | None = None,
 ) -> str:
     """引擎配置综合指纹：覆盖仲裁策略、各阶段提示词指纹与各角色模型 id。"""
     return digest(
         {
             "version": CONFIGS_FINGERPRINT_VERSION,
+            "runtime": dict(runtime or {}),
+            "model_parameters": dict(model_parameters or {}),
+            "tool_schemas": dict(tool_schemas or {}),
             "policy": policy.model_dump(mode="json"),
             "prompt_fingerprints": dict(sorted(prompt_fingerprints.items())),
             "models": dict(sorted(models.items())),

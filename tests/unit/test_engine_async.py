@@ -21,6 +21,7 @@ from src.contracts.package import DataPackage, Unit
 from src.contracts.scoring import PointScore, RaterChainResult, ScoreSource
 from src.engine import Engine
 from tests.support.fake_llm import CallLog, LLMCall, scripted_models
+from tests.support.responses import overall_response
 
 _PROMPT_NAMES = [
     "select.yaml",
@@ -28,6 +29,7 @@ _PROMPT_NAMES = [
     "scoring.yaml",
     "adjudication.yaml",
     "feedback.yaml",
+    "overall_feedback.yaml",
 ]
 _DESCRIPTORS = "{1: 一档, 2: 二档, 3: 三档, 4: 四档, 5: 五档}"
 
@@ -91,8 +93,10 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
     )
 
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1, 2]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             if call.point_id == "D1-4" and call.rater == "rater_1":
                 return RuntimeError("rate failed on D1-4")
@@ -105,15 +109,27 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
                 score = 1 if call.rater == "rater_1" else 5
             else:
                 score = 4
-            return {"proposed_score": score, "supporting_unit_ids": [0], "rationale": "ok"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": score,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
         if call.stage == "adjudicate":
             if call.point_id in ("D1-3", "D3-1"):
                 return RuntimeError(f"adj failed on {call.point_id}")
-            return {"proposed_score": 3, "supporting_unit_ids": [2], "rationale": "adj"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [2],
+                "rationale": "adj",
+            }
         if call.stage == "feedback":
             if call.point_id == "D1-5":
                 return RuntimeError("feedback failed on D1-5")
-            return f"{call.point_id} 反馈"
+            return {"feedback": f"{call.point_id} 反馈"}
         raise AssertionError(call.stage)
 
     sync_engine = Engine.from_configs(configs, models=scripted_models(respond, CallLog()))
@@ -144,7 +160,7 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
     d1 = async_res.dims["D1"]
     assert {f.point_id for f in d1.failed_points} == {"D1-3", "D1-4"}
     assert d1.points["D1-5"].score == 4
-    assert d1.points["D1-5"].feedback == ""
+    assert d1.points["D1-5"].feedback is None
     assert d1.points["D1-5"].feedback_error is not None
     assert async_res.dims["D2"].score is None
     assert async_res.dims["D3"].score is None
@@ -156,19 +172,29 @@ def test_async_full_parallelism_and_shared_global_gate(tmp_path: Path) -> None:
     rubric = load_rubric(configs, "testtask")
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
             return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
                 "proposed_score": 1 if call.rater == "rater_1" else 5,
                 "supporting_unit_ids": [0],
                 "rationale": "ok",
             }
         if call.stage == "adjudicate":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "adj"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "adj",
+            }
+        return {"feedback": "反馈"}
 
     # 1. 单请求全并行：3 点 × 2 评委 = 6 并发，约 5 轮完成
     log_fast = CallLog()
@@ -215,13 +241,21 @@ def test_async_hooks_cancel_token_and_deadline_interrupt_in_flight_call(tmp_path
     req = EvaluationRequest(subject_id="s1", package=_package(), rubric=rubric, dims=["D1"])
 
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0]}
         if call.stage == "score":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "ok"}
-        return "反馈"
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
 
     # 1. Hooks
     dim_events: list[str] = []
@@ -234,7 +268,7 @@ def test_async_hooks_cancel_token_and_deadline_interrupt_in_flight_call(tmp_path
     engine = Engine.from_configs(configs, models=scripted_models(respond, CallLog()))
     asyncio.run(engine.arun(req, hooks=hooks))
     assert dim_events == ["start:D1", "end:D1"]
-    assert len(stage_ends) == 7
+    assert len(stage_ends) == 6
 
     # 2. CancelToken
     token = CancelToken()
@@ -266,15 +300,29 @@ def test_areconcile_runs_adjudication_asynchronously(tmp_path: Path) -> None:
 
     def _chain(rater: str, pid: str, score: int) -> RaterChainResult:
         return RaterChainResult(
+            selection_mode="exclude",
+            excluded_unit_ids=[],
             rater_id=rater,
             point_id=pid,
             selected_unit_ids=[0],
             evidence_unit_ids=[0],
-            score=PointScore(score=score, supporting_unit_ids=[0], rationale="r", confidence=0.8),
+            decision=PointScore(
+                assessment_status="scored",
+                evidence_gap=None,
+                proposed_score=score,
+                supporting_unit_ids=[0],
+                rationale="r",
+            ),
         )
 
     models = scripted_models(
-        lambda _c: {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "adj"},
+        lambda _c: {
+            "assessment_status": "scored",
+            "evidence_gap": None,
+            "proposed_score": 3,
+            "supporting_unit_ids": [0],
+            "rationale": "adj",
+        },
         CallLog(),
     )
     decisions = asyncio.run(

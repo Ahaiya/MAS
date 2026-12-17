@@ -23,8 +23,13 @@ def estimate_text_tokens(text: str) -> int:
 
 def estimate_package_tokens(package: DataPackage) -> int:
     """估算整份数据包（全部单元正文与编号封装）的 token 总数。"""
-    return sum(
-        estimate_text_tokens(unit.markdown) + _UNIT_WRAPPER_OVERHEAD_TOKENS
+    return estimate_text_tokens(package.context.model_dump_json()) + sum(
+        estimate_text_tokens(
+            unit.model_dump_json(
+                include={"id", "type", "markdown", "actor", "event_id", "occurred_at"}
+            )
+        )
+        + _UNIT_WRAPPER_OVERHEAD_TOKENS
         for unit in package.units
     )
 

@@ -1,114 +1,137 @@
-"""
-scoring schema：独立双链路评价的数据结构。
-
-  Unit[]             -> PointScore        （单 Rater / Rater3 对一个观测点的评分）
-  PointScore         -> RaterChainResult  （单 Rater 完整链：选段 + 证据 + 分数）
-  RaterChainResult[] -> FinalDecision     （两链比较：一致 or Rater3 仲裁后）
-
-证据引用一律为 unit_ids（对 DataPackage.units 的编号引用），不复述原文。
-
-设计不变式：所有模型均为冻结的 pydantic 模型。"""
+"""证据充分性、独立评委链及最终决定。"""
 
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Literal
 
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    SerializerFunctionWrapHandler,
-    model_serializer,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, model_validator
+
+NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+AssessmentStatus = Literal["scored", "insufficient_evidence"]
 
 
 class ScoreSource(StrEnum):
-    """FinalDecision.final_score 的来源。
-
-    CONSENSUS   – 双链结果一致，直接取一致值。
-    ADJUDICATED – 双链分歧，经 Rater3 仲裁产出。"""
+    """最终决定的来源。"""
 
     CONSENSUS = "consensus"
     ADJUDICATED = "adjudicated"
 
 
 class Agreement(StrEnum):
-    """双评委一致性细分类（见 ADR-0003）。
-
-    IDENTICAL        – 两位评委给出完全相同的分数。
-    WITHIN_THRESHOLD – 两位评委分数不同，但未触发仲裁阈值，按规则取评委一分数。
-    DISAGREED        – 两位评委分歧触发仲裁，由 Rater3 复议定分。"""
+    """双评委的状态与分数是否一致。"""
 
     IDENTICAL = "identical"
-    WITHIN_THRESHOLD = "within_threshold"
     DISAGREED = "disagreed"
 
 
+def validate_assessment(
+    status: AssessmentStatus,
+    score: int | None,
+    ids: list[int],
+    *,
+    gap: str | None,
+) -> None:
+    """校验判断状态、分数、证据和缺口之间的约束。"""
+    if len(ids) != len(set(ids)):
+        raise ValueError("证据编号不能重复")
+    if status == "scored":
+        if score is None or not ids or gap is not None:
+            raise ValueError("scored 必须有分数与证据，evidence_gap 必须为空")
+    elif score is not None or gap is None:
+        raise ValueError("insufficient_evidence 必须为空分并说明证据缺口")
+
+
 class PointScore(BaseModel):
-    """单次评分（Rater 的 score 阶段，或 Rater3 仲裁）对一个观测点的评分结果。
+    """单次模型判断，量表范围由调用方按本次量规验证。"""
 
-    分值就是量规尺度上的整数，尺度定义留在量规配置里，不随每个分数复制一份。"""
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    model_config = ConfigDict(frozen=True)
+    assessment_status: AssessmentStatus
+    proposed_score: StrictInt | None
+    supporting_unit_ids: list[StrictInt]
+    rationale: NonBlank
+    evidence_gap: NonBlank | None
 
-    score: int
-    supporting_unit_ids: list[int]
-    rationale: str
-    confidence: float = Field(ge=0.0, le=1.0)
+    @model_validator(mode="after")
+    def _consistent(self) -> PointScore:
+        validate_assessment(
+            self.assessment_status,
+            self.proposed_score,
+            self.supporting_unit_ids,
+            gap=self.evidence_gap,
+        )
+        return self
 
 
 class RaterChainResult(BaseModel):
-    """单个 Rater 对一个观测点的完整链：选段 → 取证 → 评分。
+    """单评委完整取证与判断，统一采用嵌套序列化。"""
 
-    序列化时把 `PointScore` 摊平进这条链（产物里不多一层嵌套），读回时再收拢。"""
-
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     rater_id: str
     point_id: str
-    selected_unit_ids: list[int]
-    evidence_unit_ids: list[int]
-    score: PointScore
-
-    @model_validator(mode="before")
-    @classmethod
-    def _nest_flat_score(cls, data: Any) -> Any:
-        if isinstance(data, dict) and isinstance(data.get("score"), int):
-            flat = dict(data)
-            flat["score"] = {name: flat.pop(name) for name in PointScore.model_fields}
-            return flat
-        return data
-
-    @model_serializer(mode="wrap")
-    def _flatten_score(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
-        data: dict[str, Any] = handler(self)
-        score = data.pop("score")
-        return {**data, **score}
+    selection_mode: Literal["all", "exclude"]
+    excluded_unit_ids: list[StrictInt]
+    selected_unit_ids: list[StrictInt]
+    evidence_unit_ids: list[StrictInt]
+    decision: PointScore
 
 
 class FinalDecision(BaseModel):
-    """一个观测点的最终权威评分决定（双链一致，或经 Rater3 仲裁）。"""
+    """双链一致或经仲裁形成的最终决定。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     point_id: str
-    final_score: int
+    assessment_status: AssessmentStatus
+    final_score: StrictInt | None
     source: ScoreSource
     agreement: Agreement = Agreement.IDENTICAL
     implicit: bool = False
-    unit_ids: list[int]
-    rationale: str
+    unit_ids: list[StrictInt]
+    rationale: NonBlank
+    evidence_gap: NonBlank | None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _default_agreement_from_source(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "agreement" not in data:
-            source = data.get("source")
-            is_adj = source in (ScoreSource.ADJUDICATED, ScoreSource.ADJUDICATED.value)
-            return {
-                **data,
-                "agreement": Agreement.DISAGREED if is_adj else Agreement.IDENTICAL,
-            }
-        return data
+    @model_validator(mode="after")
+    def _consistent(self) -> FinalDecision:
+        validate_assessment(
+            self.assessment_status, self.final_score, self.unit_ids, gap=self.evidence_gap
+        )
+        if (self.source == ScoreSource.CONSENSUS) != (self.agreement == Agreement.IDENTICAL):
+            raise ValueError("决定来源与一致性不匹配")
+        return self
+
+
+class PointReference(BaseModel):
+    """跨指标唯一的观测点引用。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    dim_id: NonBlank
+    point_id: NonBlank
+
+
+class FeedbackItem(BaseModel):
+    """可回查到观测点的学习反馈条目。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    text: NonBlank
+    related_points: list[PointReference] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique(self) -> FeedbackItem:
+        keys = [(r.dim_id, r.point_id) for r in self.related_points]
+        if len(keys) != len(set(keys)):
+            raise ValueError("反馈关联不能重复")
+        return self
+
+
+class OverallFeedback(BaseModel):
+    """整次评价的事实、能力、缺口和学习活动。"""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    observed_activities: list[FeedbackItem]
+    demonstrated_strengths: list[FeedbackItem]
+    areas_for_improvement: list[FeedbackItem]
+    evidence_gaps: list[FeedbackItem]
+    next_steps: list[FeedbackItem] = Field(min_length=1, max_length=3)

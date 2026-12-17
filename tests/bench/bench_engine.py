@@ -24,6 +24,7 @@ from typing import Any
 from src.contracts.package import DataPackage, Unit
 from src.engine import Engine
 from tests.support.fake_llm import CallLog, LLMCall, scripted_models
+from tests.support.responses import overall_response
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _TASK = "bench"
@@ -60,9 +61,7 @@ def _codes(points: int) -> list[str]:
 
 def _write_configs(root: Path, scenario: Scenario) -> None:
     shutil.copytree(_REPO_ROOT / "configs" / "prompts", root / "prompts")
-    (root / "adjudication.yaml").write_text(
-        "score_gap_threshold: 1\ndrift_min_points: 2\n", encoding="utf-8"
-    )
+    (root / "adjudication.yaml").write_text("mode: any_disagreement\n", encoding="utf-8")
     (root / "model_config.yaml").write_text(
         f"runtime:\n  max_workers: {scenario.max_workers}\n", encoding="utf-8"
     )
@@ -86,17 +85,31 @@ def _write_configs(root: Path, scenario: Scenario) -> None:
 
 def _responder(adjudicated: set[str]) -> Any:
     def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
         if call.stage == "select":
-            return {"selected_unit_ids": [0, 1, 2]}
+            return {"excluded_unit_ids": []}
         if call.stage == "extract":
             return {"evidence_unit_ids": [0, 1]}
         if call.stage == "score":
             # 触发仲裁的观测点两位评委分差 3，其余完全一致。
             disagree = call.point_id in adjudicated
             score = (1 if call.rater == "rater_1" else 4) if disagree else 3
-            return {"proposed_score": score, "supporting_unit_ids": [0], "rationale": "基准"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": score,
+                "supporting_unit_ids": [0],
+                "rationale": "基准",
+            }
         if call.stage == "adjudicate":
-            return {"proposed_score": 3, "supporting_unit_ids": [0], "rationale": "基准"}
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "基准",
+            }
         return "基准反馈"
 
     return respond

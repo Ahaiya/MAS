@@ -48,6 +48,13 @@ providers:
     api_key_env: "DEEPSEEK_API_KEY"
     params:
       temperature: 0.1
+  overall_feedback:
+    client: deepseek
+    model: "deepseek-chat"
+    api_base: "https://api.deepseek.com/v1"
+    api_key_env: "DEEPSEEK_API_KEY"
+    params:
+      temperature: 0.1
 
 # 运行期旋钮，整段可省略，逐字段回落到默认值。
 runtime:
@@ -57,3 +64,6 @@ runtime:
   max_retries: 3            # 首次失败后的额外重试次数；只重试连接错误、429、5xx
   context_budget_tokens: 48000  # 数据包估算 token 数的准入上限，超限直接拒绝（不截断）
   max_units: 2000               # 单份数据包允许的最大单元数，超限直接拒绝
+  select_skip_tokens: 8000      # 短包直接取证，0 表示总是调用 Select
+  select_preview_bytes: 400     # 预览截断后不可据此排除单元
+  output_reserve_tokens: 4096   # 各阶段上下文检查预留输出空间

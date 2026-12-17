@@ -1,0 +1,43 @@
+{
+  "baseline_commit": "17869122e77cd5c059e0ec29805639263e855d7b",
+  "pre_rubric_change_commit": "8d4a7033238915a1c5b626e84feb6b5524d8d457",
+  "file_sha256": {
+    "configs/model_config.yaml": "7cff52cea6035248174e0b84c49a61006ce4b04df0ae651abee7d6b711bf1890",
+    "configs/adjudication.yaml": "14dc96b587b42629bde892530dd43ec24f6a275529062abcde64ed251329b793",
+    "configs/tasks/experiment/rubric.yaml": "afc682ef6775a1fe839e3556393655638bdc150ecb498716308937a77735267c",
+    "configs/prompts/select.yaml": "5c2615657d04da5245d2cabac7450f8369eab9586b4cdbdcb898d644805d6919",
+    "configs/prompts/extraction.yaml": "d73be997c1e889e6a428bf366927bc91ac726537ba638190a4179fb84dcdf907",
+    "configs/prompts/scoring.yaml": "a7dd3f585e265af1b6262f685b869a82d0131d2ee00846ce5825ce56866c60c7",
+    "configs/prompts/adjudication.yaml": "010b166603c9a2e760ca856621c8902b8511d3ebf7087bd5a753fa363c50cc2b",
+    "configs/prompts/feedback.yaml": "777e004fb35e30c1f1cf5ecf2018d6860d5b83987ccedd2b8e4bb9f576be5587"
+  },
+  "baseline_tests": {
+    "passed": 321,
+    "coverage_percent": 97.35,
+    "snapshots": 11,
+    "failures_fixed": 8
+  },
+  "synthetic_snapshot_cost": {
+    "D1": {
+      "total_tokens": 2900,
+      "calls": 36,
+      "by_stage": {
+        "adjudicate": 3,
+        "extract": 10,
+        "feedback": 4,
+        "score": 9,
+        "select": 10
+      }
+    },
+    "D2": {
+      "total_tokens": 480,
+      "calls": 6,
+      "by_stage": {
+        "extract": 2,
+        "score": 2,
+        "select": 2
+      }
+    }
+  },
+  "real_model_quality": "未评估；假模型用例不证明真实评分效果"
+}

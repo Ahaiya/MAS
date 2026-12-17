@@ -11,16 +11,19 @@ trace schema：轻量 trace，只记成本与性能。
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
-ARTIFACT_SCHEMA_VERSION = 2
+ARTIFACT_SCHEMA_VERSION = 3
 
 
 class StageTrace(BaseModel):
     """单个流水线阶段的成本/性能记录。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
+    status: Literal["completed", "skipped", "failed"] = "completed"
     stage: str
     rater: str | None
     point_id: str | None
@@ -32,18 +35,19 @@ class StageTrace(BaseModel):
 class FailedPoint(BaseModel):
     """评价失败被隔离的一个观测点。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     point_id: str
+    code: str = "EVALUATION_ERROR"
     error: str
 
 
 class RunTrace(BaseModel):
     """一次二级指标评价运行的成本/性能汇总（run_trace.json 的内容）。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: int = ARTIFACT_SCHEMA_VERSION
+    schema_version: Literal[3] = 3
     run_id: str
     configs_ref: str
     engine_version: str = ""

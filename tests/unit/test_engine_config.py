@@ -64,6 +64,8 @@ def _minimal_config(**extra: Any) -> dict[str, Any]:
             "rater_1": _deepseek_entry(),
             "rater_2": _qwen_entry(),
             "feedback": _deepseek_entry(),
+            "rater_3": _deepseek_entry(),
+            "overall_feedback": _deepseek_entry(),
         }
     }
     data.update(extra)
@@ -138,25 +140,18 @@ def test_loads_every_declared_provider(tmp_path: Path, monkeypatch: pytest.Monke
 
     models = build_chat_models(load_model_config(_write(tmp_path, config)))
 
-    assert set(models) == {"rater_1", "rater_2", "rater_3", "feedback"}
+    assert set(models) == {"rater_1", "rater_2", "rater_3", "feedback", "overall_feedback"}
 
 
-@pytest.mark.parametrize("missing", ["rater_1", "rater_2", "feedback"])
+@pytest.mark.parametrize(
+    "missing", ["rater_1", "rater_2", "feedback", "rater_3", "overall_feedback"]
+)
 def test_missing_required_provider_raises(tmp_path: Path, missing: str) -> None:
     config = _minimal_config()
     del config["providers"][missing]
 
     with pytest.raises(EngineConfigError, match=missing):
         load_model_config(_write(tmp_path, config))
-
-
-def test_rater_3_may_be_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """rater_3 只在真正触发仲裁时才需要，报错时机在 reconcile。"""
-    _set_keys(monkeypatch)
-
-    models = build_chat_models(load_model_config(_write(tmp_path, _minimal_config())))
-
-    assert "rater_3" not in models
 
 
 @pytest.mark.parametrize("field", ["client", "model", "api_base", "api_key_env"])
@@ -199,7 +194,7 @@ def test_typo_in_provider_entry_is_rejected(tmp_path: Path) -> None:
 
 def test_old_format_gives_a_pointed_error(tmp_path: Path) -> None:
     """旧格式（raters:/stages: 分组）要报得明确——只能靠这条错误告诉人「你这是旧格式」。"""
-    old = {"raters": {"rater_1": _deepseek_entry()}, "stages": {"feedback": _deepseek_entry()}}
+    old = {"raters": {"rater_1": _deepseek_entry()}, "stages": _deepseek_entry()}
 
     with pytest.raises(EngineConfigError, match="providers"):
         load_model_config(_write(tmp_path, old))
@@ -328,3 +323,15 @@ def test_wrong_runtime_value_is_a_config_error(tmp_path: Path, bad_runtime: Any)
 def test_runtime_that_is_not_a_mapping_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(EngineConfigError, match="键值对"):
         load_runtime_config(_write(tmp_path, _minimal_config(runtime="nope")))
+
+
+def test_model_output_limit_is_bounded_by_reserved_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_keys(monkeypatch)
+    config = _minimal_config(runtime={"output_reserve_tokens": 512})
+    models = build_chat_models(load_model_config(_write(tmp_path, config)))
+    assert all(model.max_tokens == 512 for model in models.values())
+    config["providers"]["rater_1"]["params"]["max_tokens"] = 513
+    with pytest.raises(EngineConfigError, match="output_reserve_tokens"):
+        load_model_config(_write(tmp_path, config))

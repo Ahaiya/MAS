@@ -20,18 +20,27 @@ import json
 import uuid
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from src.contracts.configuration import Guidance
 from src.contracts.package import DataPackage
 from src.contracts.reports import FeedbackReport, PointFeedback, RadarPoint, RaterChainsReport
 from src.contracts.rubric import Rubric, Scale
-from src.contracts.scoring import Agreement, FinalDecision, RaterChainResult, ScoreSource
+from src.contracts.scoring import (
+    Agreement,
+    AssessmentStatus,
+    FinalDecision,
+    NonBlank,
+    OverallFeedback,
+    RaterChainResult,
+    ScoreSource,
+    validate_assessment,
+)
 from src.contracts.trace import FailedPoint, RunTrace, StageTrace
 
-API_SCHEMA_VERSION = 3
+API_SCHEMA_VERSION = 4
 _JSON_SCHEMA_DRAFT = "https://json-schema.org/draft/2020-12/schema"
 
 
@@ -64,13 +73,27 @@ class EvaluationRequest(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: int = Field(default=API_SCHEMA_VERSION, ge=1)
+    schema_version: Literal[4] = 4
     request_id: str = Field(default_factory=_default_request_id)
     subject_id: str
     package: DataPackage
     rubric: Rubric | None = None
     guidance: Guidance = Field(default_factory=Guidance)
     dims: list[str] | None = None
+
+    @field_validator("dims")
+    @classmethod
+    def _valid_dims(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and (not value or len(value) != len(set(value))):
+            raise ValueError("dims 必须为非空、无重复的指标数组")
+        return value
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _validate_schema_version(cls, value: Any) -> int:
+        if type(value) is not int or value != API_SCHEMA_VERSION:
+            raise ValueError(f"schema_version 必须为整数 {API_SCHEMA_VERSION}")
+        return value
 
     @field_validator("request_id", mode="before")
     @classmethod
@@ -86,25 +109,36 @@ class EvaluationRequest(BaseModel):
 class PointResult(BaseModel):
     """API 出参里单个观测点的完整评价结果。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     point_id: str
     point_name: str
     weight: float
     implicit: bool = False
-    score: int
+    assessment_status: AssessmentStatus
+    evidence_gap: NonBlank | None
+    score: StrictInt | None
     source: ScoreSource
     agreement: Agreement
-    unit_ids: list[int]
-    rationale: str
-    feedback: str
+    unit_ids: list[StrictInt]
+    rationale: NonBlank
+    feedback: str | None
     feedback_error: str | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self) -> PointResult:
+        validate_assessment(
+            self.assessment_status, self.score, self.unit_ids, gap=self.evidence_gap
+        )
+        if (self.source == ScoreSource.CONSENSUS) != (self.agreement == Agreement.IDENTICAL):
+            raise ValueError("决定来源与一致性不匹配")
+        return self
 
 
 class DimFingerprints(BaseModel):
     """单个二级指标的三类缓存/失效判据指纹（见 ADR-0005）。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     rubric: str
     score: str
@@ -114,7 +148,7 @@ class DimFingerprints(BaseModel):
 class DimAudit(BaseModel):
     """教师复核与审计视图：触发仲裁的观测点与双评委完整评价链。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     adjudicated_points: list[str] = Field(default_factory=list)
     rater_chains: list[RaterChainResult] = Field(default_factory=list)
@@ -123,7 +157,7 @@ class DimAudit(BaseModel):
 class DimTrace(BaseModel):
     """单个二级指标的运行标识、成本与阶段耗时明细。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     run_id: str
     total_tokens: int = Field(ge=0)
@@ -135,7 +169,7 @@ class DimTrace(BaseModel):
 class EvaluationMeta(BaseModel):
     """全请求共享的可追溯元数据。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     engine_version: str
     configs_fingerprint: str
@@ -146,7 +180,7 @@ class EvaluationMeta(BaseModel):
 class DimEvaluation(BaseModel):
     """离线落盘的三文件视图（`feedback.json` / `rater_chains.json` / `run_trace.json`）。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     dim_id: str
     feedback_report: FeedbackReport
@@ -157,7 +191,7 @@ class DimEvaluation(BaseModel):
 class DimResult(BaseModel):
     """API 出参里单个二级指标的完整结果。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     dim_id: str
     dim_name: str
@@ -165,6 +199,9 @@ class DimResult(BaseModel):
     domain_name: str
     status: EvaluationStatus
     score: float | None
+    evidence_coverage: float = Field(default=0, ge=0, le=1)
+    scored_points: int = Field(default=0, ge=0)
+    insufficient_evidence_points: int = Field(default=0, ge=0)
     points: dict[str, PointResult]
     failed_points: list[FailedPoint] = Field(default_factory=list)
     fingerprints: DimFingerprints
@@ -176,10 +213,19 @@ class DimResult(BaseModel):
         sorted_points = [self.points[pid] for pid in sorted(self.points)]
         return FeedbackReport(
             dim_score=self.score,
-            radar=[RadarPoint(point_id=p.point_id, score=p.score) for p in sorted_points],
+            evidence_coverage=self.evidence_coverage,
+            scored_points=self.scored_points,
+            insufficient_evidence_points=self.insufficient_evidence_points,
+            radar=[
+                RadarPoint(point_id=p.point_id, score=p.score)
+                for p in sorted_points
+                if p.score is not None
+            ],
             points={
                 p.point_id: PointFeedback(
                     final_score=p.score,
+                    assessment_status=p.assessment_status,
+                    evidence_gap=p.evidence_gap,
                     source=p.source,
                     agreement=p.agreement,
                     implicit=p.implicit,
@@ -200,6 +246,8 @@ class DimResult(BaseModel):
                 FinalDecision(
                     point_id=p.point_id,
                     final_score=p.score,
+                    assessment_status=p.assessment_status,
+                    evidence_gap=p.evidence_gap,
                     source=p.source,
                     agreement=p.agreement,
                     implicit=p.implicit,
@@ -243,8 +291,12 @@ class DimResult(BaseModel):
 class EvaluationSummary(BaseModel):
     """一次评价请求的汇总统计。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
+    total_points: int = Field(default=0, ge=0)
+    scored_points: int = Field(default=0, ge=0)
+    insufficient_evidence_points: int = Field(default=0, ge=0)
+    failed_points: int = Field(default=0, ge=0)
     total_dims: int = Field(ge=0)
     completed_dims: int = Field(ge=0)
     partial_dims: int = Field(ge=0)
@@ -256,9 +308,9 @@ class EvaluationSummary(BaseModel):
 class EvaluationResult(BaseModel):
     """一次评价请求的完整 API 输出。"""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    schema_version: int = API_SCHEMA_VERSION
+    schema_version: Literal[4] = 4
     request_id: str
     subject_id: str
     package_id: str
@@ -266,6 +318,9 @@ class EvaluationResult(BaseModel):
     status: EvaluationStatus
     scale: Scale
     dims: dict[str, DimResult]
+    overall_feedback: OverallFeedback | None = None
+    overall_feedback_error: str | None = None
+    stage_traces: list[StageTrace] = Field(default_factory=list)
     summary: EvaluationSummary
     meta: EvaluationMeta
 

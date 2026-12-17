@@ -1,0 +1,334 @@
+{
+  "description": "六个独立的构造器样例。基础场景为 text.request.json 的 W1-2。Select 单独加入页脚并强制运行，Adjudicate 单独模拟另一链给出分数后的复核。两者都未在 text.result.json 的正常路径中执行。human 是渲染前的 JSON 对象，expected_args 是工具的预期参数示例。",
+  "cases": [
+    {
+      "stage": "select",
+      "tool": "ExcludedUnits",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "point": {
+          "name": "信息来源的交叉核验",
+          "levels": [
+            {
+              "rank": 2,
+              "label": "充分",
+              "descriptor": "对照两个独立来源，指出吻合或冲突之处。"
+            },
+            {
+              "rank": 1,
+              "label": "初步",
+              "descriptor": "把同一原始记录的多次转述当作独立来源。"
+            }
+          ]
+        },
+        "dim_description": "",
+        "guidance": "",
+        "previews": [
+          {
+            "id": 0,
+            "type": "text",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null,
+            "preview": "建议图书馆周五延长开放一小时。上周五闭馆时还有12名同学在排队，延时可以让他们有时间入馆阅读。",
+            "truncated": false
+          },
+          {
+            "id": 8,
+            "type": "footer",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null,
+            "preview": "— 第 1 页 —",
+            "truncated": false
+          }
+        ]
+      },
+      "expected_args": {
+        "excluded_unit_ids": [
+          8
+        ]
+      }
+    },
+    {
+      "stage": "extract",
+      "tool": "EvidenceUnits",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "point": {
+          "name": "信息来源的交叉核验",
+          "levels": [
+            {
+              "rank": 2,
+              "label": "充分",
+              "descriptor": "对照两个独立来源，指出吻合或冲突之处。"
+            },
+            {
+              "rank": 1,
+              "label": "初步",
+              "descriptor": "把同一原始记录的多次转述当作独立来源。"
+            }
+          ]
+        },
+        "units": [
+          {
+            "id": 0,
+            "markdown": "建议图书馆周五延长开放一小时。上周五闭馆时还有12名同学在排队，延时可以让他们有时间入馆阅读。",
+            "type": "text",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null
+          }
+        ],
+        "dim_description": "",
+        "guidance": ""
+      },
+      "expected_args": {
+        "evidence_unit_ids": [
+          0
+        ]
+      }
+    },
+    {
+      "stage": "score",
+      "tool": "RaterScore",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "point": {
+          "name": "信息来源的交叉核验",
+          "levels": [
+            {
+              "rank": 2,
+              "label": "充分",
+              "descriptor": "对照两个独立来源，指出吻合或冲突之处。"
+            },
+            {
+              "rank": 1,
+              "label": "初步",
+              "descriptor": "把同一原始记录的多次转述当作独立来源。"
+            }
+          ]
+        },
+        "units": [
+          {
+            "id": 0,
+            "markdown": "建议图书馆周五延长开放一小时。上周五闭馆时还有12名同学在排队，延时可以让他们有时间入馆阅读。",
+            "type": "text",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null
+          }
+        ]
+      },
+      "expected_args": {
+        "assessment_status": "insufficient_evidence",
+        "proposed_score": null,
+        "supporting_unit_ids": [
+          0
+        ],
+        "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+        "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。"
+      }
+    },
+    {
+      "stage": "adjudicate",
+      "tool": "AdjudicatedScore",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "point": {
+          "name": "信息来源的交叉核验",
+          "levels": [
+            {
+              "rank": 2,
+              "label": "充分",
+              "descriptor": "对照两个独立来源，指出吻合或冲突之处。"
+            },
+            {
+              "rank": 1,
+              "label": "初步",
+              "descriptor": "把同一原始记录的多次转述当作独立来源。"
+            }
+          ]
+        },
+        "units": [
+          {
+            "id": 0,
+            "type": "text",
+            "markdown": "建议图书馆周五延长开放一小时。上周五闭馆时还有12名同学在排队，延时可以让他们有时间入馆阅读。",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null
+          }
+        ],
+        "cited_unit_ids": [
+          0
+        ]
+      },
+      "expected_args": {
+        "assessment_status": "insufficient_evidence",
+        "proposed_score": null,
+        "supporting_unit_ids": [
+          0
+        ],
+        "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+        "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。"
+      }
+    },
+    {
+      "stage": "feedback",
+      "tool": "PointFeedbackOutput",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "point": {
+          "name": "信息来源的交叉核验",
+          "levels": [
+            {
+              "rank": 2,
+              "label": "充分",
+              "descriptor": "对照两个独立来源，指出吻合或冲突之处。"
+            },
+            {
+              "rank": 1,
+              "label": "初步",
+              "descriptor": "把同一原始记录的多次转述当作独立来源。"
+            }
+          ]
+        },
+        "units": [
+          {
+            "id": 0,
+            "markdown": "建议图书馆周五延长开放一小时。上周五闭馆时还有12名同学在排队，延时可以让他们有时间入馆阅读。",
+            "type": "text",
+            "actor": "unknown",
+            "event_id": null,
+            "occurred_at": null
+          }
+        ],
+        "decision": {
+          "assessment_status": "insufficient_evidence",
+          "score": null,
+          "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+          "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。"
+        }
+      },
+      "expected_args": {
+        "feedback": "文中提到了上周五的排队人数。目前还看不出这一数字是否与其他来源核对过。可以找一份同一时段由另一位观察者独立记录的排队人数，核对统计时间和排队范围，再写出两份记录相符或不同的地方。"
+      }
+    },
+    {
+      "stage": "overall_feedback",
+      "tool": "OverallFeedback",
+      "human": {
+        "context": {
+          "target": "artifact",
+          "stage": null,
+          "artifact_scope": "unknown",
+          "whole_artifact_visible": false
+        },
+        "dims": [
+          {
+            "dim_id": "W1",
+            "dim_name": "论证",
+            "evidence_coverage": 0.6,
+            "points": [
+              {
+                "point_id": "W1-1",
+                "point_name": "观点与依据的关联",
+                "assessment_status": "scored",
+                "evidence_gap": null,
+                "unit_ids": [
+                  0
+                ],
+                "rationale": "短文提出延长开放的建议，用闭馆时排队人数说明阅读需求，并解释了延时与需求的联系。",
+                "feedback": "你提出了周五延长开放一小时的建议，用闭馆时仍有12人排队的细节说明需求，又解释了延时能让排队者入馆阅读。可以再补一句为什么选择一小时，例如结合排队者预计需要的阅读时间来说明。"
+              },
+              {
+                "point_id": "W1-2",
+                "point_name": "信息来源的交叉核验",
+                "assessment_status": "insufficient_evidence",
+                "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。",
+                "unit_ids": [
+                  0
+                ],
+                "rationale": "短文给出一次排队人数，无法据此判断是否比较过独立来源。",
+                "feedback": "文中提到了上周五的排队人数。目前还看不出这一数字是否与其他来源核对过。可以找一份同一时段由另一位观察者独立记录的排队人数，核对统计时间和排队范围，再写出两份记录相符或不同的地方。"
+              }
+            ]
+          }
+        ]
+      },
+      "expected_args": {
+        "observed_activities": [
+          {
+            "text": "短文提出延长开放的建议，并给出闭馆时的排队人数。",
+            "related_points": [
+              {
+                "dim_id": "W1",
+                "point_id": "W1-1"
+              }
+            ]
+          }
+        ],
+        "demonstrated_strengths": [
+          {
+            "text": "能用具体的需求说明延长开放的理由。",
+            "related_points": [
+              {
+                "dim_id": "W1",
+                "point_id": "W1-1"
+              }
+            ]
+          }
+        ],
+        "areas_for_improvement": [],
+        "evidence_gaps": [
+          {
+            "text": "暂时看不出排队人数是否经过独立来源核验。",
+            "related_points": [
+              {
+                "dim_id": "W1",
+                "point_id": "W1-2"
+              }
+            ]
+          }
+        ],
+        "next_steps": [
+          {
+            "text": "找一份同一时段的独立记录，做一张对照表，写明两边统计的对象、时间和差异。",
+            "related_points": [
+              {
+                "dim_id": "W1",
+                "point_id": "W1-2"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
