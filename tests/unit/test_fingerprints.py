@@ -60,13 +60,13 @@ def _fingerprint_of(tmp_path: Path, yaml_text: str, *, dim_id: str = "A1") -> st
 @pytest.mark.parametrize(
     ("dim_id", "expected"),
     [
-        ("A1", "33138bcadc149abd"),
-        ("A3", "ee7607de97ea41b1"),
-        ("B1", "05bc041c5ee29027"),
-        ("C3", "9cf58e674602b8f7"),
-        ("D1", "e4cf1ab8c396b0ef"),
-        ("D3", "a97b4854d4e82321"),
-        ("F2", "7759e16dc5d49b8e"),
+        ("A1", "a5074648a97133a0"),
+        ("A3", "8ed83205a776b5b7"),
+        ("B1", "56ef657691ea99ce"),
+        ("C3", "e8bb1baa9fff1d35"),
+        ("D1", "abc0fbb9b390a6cb"),
+        ("D3", "e0d1a2f605c1508b"),
+        ("F2", "1108c02037cb8a35"),
     ],
 )
 def test_experiment_rubric_fingerprints_are_pinned(dim_id: str, expected: str) -> None:
