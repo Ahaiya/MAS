@@ -13,7 +13,7 @@ demonstrated_strengths 只写有评分依据的具体能力。areas_for_improvem
 evidence_gaps 单独说明暂时缺哪些证据，合并后覆盖所有缺证点。缺证不能写成短板。
 分类严格沿用每个点的 assessment_status，不重新判断状态：evidence_gaps 只能关联 insufficient_evidence；demonstrated_strengths 与 areas_for_improvement 只能关联 scored。若所有点都是 scored，evidence_gaps 必须为空数组，即使理由提到尚待补充的材料，也只能在 next_steps 建议补充，不能改成缺证点。
 next_steps 按优先级给一至三项活动，每项说明怎么做、可提交什么、能展示哪项能力。有缺证时至少一项针对缺口。
-每条给出 text 和可核实的 related_points，逐项返回 dim_id 和 point_id，不能凭空新建关联。
+每条给出 text 和可核实的 related_points，逐项返回 dim_id 和 point_id，不能凭空新建关联。其中 dim_id 必须取外层 dims[].dim_id（如 D3），point_id 取对应内层 points[].point_id（如 D3-2），严禁把 point_id 填进 dim_id。
 返回上述五个数组。没有事实依据的类别留空。全部缺证时也要给可行的下一步。学生可见文字中不写编号、分数和系统状态。
 
 human:

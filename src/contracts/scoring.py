@@ -107,8 +107,12 @@ class PointReference(BaseModel):
     """跨指标唯一的观测点引用。"""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-    dim_id: NonBlank
-    point_id: NonBlank
+    dim_id: NonBlank = Field(
+        description="所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。"
+    )
+    point_id: NonBlank = Field(
+        description="观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。"
+    )
 
 
 class FeedbackItem(BaseModel):

@@ -119,10 +119,12 @@
                     "description": "跨指标唯一的观测点引用。",
                     "properties": {
                       "dim_id": {
+                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
                         "minLength": 1,
                         "type": "string"
                       },
                       "point_id": {
+                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
                         "minLength": 1,
                         "type": "string"
                       }
@@ -160,10 +162,12 @@
                     "description": "跨指标唯一的观测点引用。",
                     "properties": {
                       "dim_id": {
+                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
                         "minLength": 1,
                         "type": "string"
                       },
                       "point_id": {
+                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
                         "minLength": 1,
                         "type": "string"
                       }
@@ -201,10 +205,12 @@
                     "description": "跨指标唯一的观测点引用。",
                     "properties": {
                       "dim_id": {
+                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
                         "minLength": 1,
                         "type": "string"
                       },
                       "point_id": {
+                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
                         "minLength": 1,
                         "type": "string"
                       }
@@ -242,10 +248,12 @@
                     "description": "跨指标唯一的观测点引用。",
                     "properties": {
                       "dim_id": {
+                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
                         "minLength": 1,
                         "type": "string"
                       },
                       "point_id": {
+                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
                         "minLength": 1,
                         "type": "string"
                       }
@@ -285,10 +293,12 @@
                     "description": "跨指标唯一的观测点引用。",
                     "properties": {
                       "dim_id": {
+                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
                         "minLength": 1,
                         "type": "string"
                       },
                       "point_id": {
+                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
                         "minLength": 1,
                         "type": "string"
                       }
