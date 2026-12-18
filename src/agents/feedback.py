@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
-from src.agents.llm_call import CallMeta, acall_structured, call_structured
+from src.agents.llm_call import CallMeta, StructuredCall, acall_structured, call_structured
 from src.agents.outputs import PointFeedbackOutput
 from src.agents.prompt_builders import PromptTarget, build_feedback_prompt
 from src.contracts.errors import (
@@ -73,9 +73,11 @@ def build_feedback_chain(
         prompt_text = build_feedback_prompt(item.target, item.decision, template)
         return call_structured(
             model,
-            prompt_text,
-            PointFeedbackOutput,
-            meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+            StructuredCall(
+                prompt=prompt_text,
+                output_type=PointFeedbackOutput,
+                meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+            ),
             config=config,
         ).feedback
 
@@ -84,9 +86,11 @@ def build_feedback_chain(
         return (
             await acall_structured(
                 model,
-                prompt_text,
-                PointFeedbackOutput,
-                meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+                StructuredCall(
+                    prompt=prompt_text,
+                    output_type=PointFeedbackOutput,
+                    meta=CallMeta(stage="feedback", point_id=item.decision.point_id),
+                ),
                 config=config,
             )
         ).feedback

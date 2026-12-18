@@ -7,6 +7,7 @@
         "additionalProperties": false,
         "properties": {
           "assessment_status": {
+            "description": "判断状态：有相关正向或负向事实时填 'scored'；完全找不到任何相关事实时才填 'insufficient_evidence'。",
             "enum": [
               "scored",
               "insufficient_evidence"
@@ -22,7 +23,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "仅当 assessment_status 为 'insufficient_evidence' 时必填（说明缺少什么证据）；当 assessment_status 为 'scored' 时必须为 null，严禁填写文字。"
           },
           "proposed_score": {
             "anyOf": [
@@ -32,13 +34,16 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "量表内的整数分；assessment_status 为 'scored' 时必填整数，为 'insufficient_evidence' 时必须为 null。"
           },
           "rationale": {
+            "description": "说明材料中的事实如何对应判据，不写分数或档位标签；若 scored 但存在不足，写在这里而不是 evidence_gap。",
             "minLength": 1,
             "type": "string"
           },
           "supporting_unit_ids": {
+            "description": "支持本次判断的单元编号整数列表（去重，只引用本次展示的编号）；'scored' 时必须非空，'insufficient_evidence' 时可为空数组。",
             "items": {
               "type": "integer"
             },
@@ -65,6 +70,7 @@
         "additionalProperties": false,
         "properties": {
           "evidence_unit_ids": {
+            "description": "候选范围内与当前观测点相关（构成事实、反例或必要上下文）的单元编号整数列表（去重，只填整数）；确实无相关材料时返回空数组。",
             "items": {
               "type": "integer"
             },
@@ -87,6 +93,7 @@
         "additionalProperties": false,
         "properties": {
           "excluded_unit_ids": {
+            "description": "明确无关且预览完整的单元编号整数列表（去重）；只能从输入 excludable_unit_ids / excludable_previews 中选取，严禁包含 locked_previews 中的已截断编号。无可排除项时返回空数组。",
             "items": {
               "type": "integer"
             },
@@ -101,44 +108,29 @@
     },
     "type": "function"
   },
-  "OverallFeedback": {
+  "OverallFeedbackOutput": {
     "function": {
-      "description": "整次评价的事实、能力、缺口和学习活动。",
-      "name": "OverallFeedback",
+      "description": "整次评价的事实、能力、缺口和学习活动（供模型提交）。",
+      "name": "OverallFeedbackOutput",
       "parameters": {
         "additionalProperties": false,
         "properties": {
           "areas_for_improvement": {
             "items": {
               "additionalProperties": false,
-              "description": "可回查到观测点的学习反馈条目。",
+              "description": "模型生成的单条整体反馈，仅用输入提供的 ref_id 关联观测点。",
               "properties": {
                 "related_points": {
+                  "description": "关联的观测点标识列表（去重），每项必须原样取自输入中 points[].ref_id（如 'D3-2'）。",
                   "items": {
-                    "additionalProperties": false,
-                    "description": "跨指标唯一的观测点引用。",
-                    "properties": {
-                      "dim_id": {
-                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "point_id": {
-                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "dim_id",
-                      "point_id"
-                    ],
-                    "type": "object"
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "minItems": 1,
                   "type": "array"
                 },
                 "text": {
+                  "description": "面向学习者的简体中文反馈正文，不写编号、分数和系统状态。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -154,34 +146,19 @@
           "demonstrated_strengths": {
             "items": {
               "additionalProperties": false,
-              "description": "可回查到观测点的学习反馈条目。",
+              "description": "模型生成的单条整体反馈，仅用输入提供的 ref_id 关联观测点。",
               "properties": {
                 "related_points": {
+                  "description": "关联的观测点标识列表（去重），每项必须原样取自输入中 points[].ref_id（如 'D3-2'）。",
                   "items": {
-                    "additionalProperties": false,
-                    "description": "跨指标唯一的观测点引用。",
-                    "properties": {
-                      "dim_id": {
-                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "point_id": {
-                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "dim_id",
-                      "point_id"
-                    ],
-                    "type": "object"
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "minItems": 1,
                   "type": "array"
                 },
                 "text": {
+                  "description": "面向学习者的简体中文反馈正文，不写编号、分数和系统状态。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -197,34 +174,19 @@
           "evidence_gaps": {
             "items": {
               "additionalProperties": false,
-              "description": "可回查到观测点的学习反馈条目。",
+              "description": "模型生成的单条整体反馈，仅用输入提供的 ref_id 关联观测点。",
               "properties": {
                 "related_points": {
+                  "description": "关联的观测点标识列表（去重），每项必须原样取自输入中 points[].ref_id（如 'D3-2'）。",
                   "items": {
-                    "additionalProperties": false,
-                    "description": "跨指标唯一的观测点引用。",
-                    "properties": {
-                      "dim_id": {
-                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "point_id": {
-                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "dim_id",
-                      "point_id"
-                    ],
-                    "type": "object"
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "minItems": 1,
                   "type": "array"
                 },
                 "text": {
+                  "description": "面向学习者的简体中文反馈正文，不写编号、分数和系统状态。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -240,34 +202,19 @@
           "next_steps": {
             "items": {
               "additionalProperties": false,
-              "description": "可回查到观测点的学习反馈条目。",
+              "description": "模型生成的单条整体反馈，仅用输入提供的 ref_id 关联观测点。",
               "properties": {
                 "related_points": {
+                  "description": "关联的观测点标识列表（去重），每项必须原样取自输入中 points[].ref_id（如 'D3-2'）。",
                   "items": {
-                    "additionalProperties": false,
-                    "description": "跨指标唯一的观测点引用。",
-                    "properties": {
-                      "dim_id": {
-                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "point_id": {
-                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "dim_id",
-                      "point_id"
-                    ],
-                    "type": "object"
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "minItems": 1,
                   "type": "array"
                 },
                 "text": {
+                  "description": "面向学习者的简体中文反馈正文，不写编号、分数和系统状态。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -285,34 +232,19 @@
           "observed_activities": {
             "items": {
               "additionalProperties": false,
-              "description": "可回查到观测点的学习反馈条目。",
+              "description": "模型生成的单条整体反馈，仅用输入提供的 ref_id 关联观测点。",
               "properties": {
                 "related_points": {
+                  "description": "关联的观测点标识列表（去重），每项必须原样取自输入中 points[].ref_id（如 'D3-2'）。",
                   "items": {
-                    "additionalProperties": false,
-                    "description": "跨指标唯一的观测点引用。",
-                    "properties": {
-                      "dim_id": {
-                        "description": "所属二级指标 ID，必须取自输入 dims[].dim_id（如 D3），不要填观测点 ID。",
-                        "minLength": 1,
-                        "type": "string"
-                      },
-                      "point_id": {
-                        "description": "观测点 ID，必须取自对应指标的 points[].point_id（如 D3-2）。",
-                        "minLength": 1,
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "dim_id",
-                      "point_id"
-                    ],
-                    "type": "object"
+                    "minLength": 1,
+                    "type": "string"
                   },
                   "minItems": 1,
                   "type": "array"
                 },
                 "text": {
+                  "description": "面向学习者的简体中文反馈正文，不写编号、分数和系统状态。",
                   "minLength": 1,
                   "type": "string"
                 }
@@ -346,6 +278,7 @@
         "additionalProperties": false,
         "properties": {
           "feedback": {
+            "description": "面向学习者的简体中文反馈文本。",
             "minLength": 1,
             "type": "string"
           }
@@ -366,6 +299,7 @@
         "additionalProperties": false,
         "properties": {
           "assessment_status": {
+            "description": "判断状态：有相关正向或负向事实时填 'scored'；完全找不到任何相关事实时才填 'insufficient_evidence'。",
             "enum": [
               "scored",
               "insufficient_evidence"
@@ -381,7 +315,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "仅当 assessment_status 为 'insufficient_evidence' 时必填（说明缺少什么证据）；当 assessment_status 为 'scored' 时必须为 null，严禁填写文字。"
           },
           "proposed_score": {
             "anyOf": [
@@ -391,13 +326,16 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "量表内的整数分；assessment_status 为 'scored' 时必填整数，为 'insufficient_evidence' 时必须为 null。"
           },
           "rationale": {
+            "description": "说明材料中的事实如何对应判据，不写分数或档位标签；若 scored 但存在不足，写在这里而不是 evidence_gap。",
             "minLength": 1,
             "type": "string"
           },
           "supporting_unit_ids": {
+            "description": "支持本次判断的单元编号整数列表（去重，只引用本次展示的编号）；'scored' 时必须非空，'insufficient_evidence' 时可为空数组。",
             "items": {
               "type": "integer"
             },

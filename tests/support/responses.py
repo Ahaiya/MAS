@@ -12,7 +12,7 @@ def overall_response(call: LLMCall) -> dict[str, Any]:
     gaps = []
     for dim in payload["dims"]:
         for point in dim["points"]:
-            ref = {"dim_id": dim["dim_id"], "point_id": point["point_id"]}
+            ref = point["ref_id"]
             refs.append(ref)
             if point["assessment_status"] == "insufficient_evidence":
                 gaps.append(ref)

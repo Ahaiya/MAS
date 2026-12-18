@@ -185,7 +185,7 @@ def test_overall_invalid_semantics_preserves_point_results(fault: str) -> None:
             return responder(call)
         output = overall_response(call)
         if fault == "unknown":
-            output["next_steps"][0]["related_points"][0]["dim_id"] = "unknown"
+            output["next_steps"][0]["related_points"][0] = "unknown"
         elif fault == "missing_gap":
             output["evidence_gaps"] = []
         elif fault == "gap_as_weakness":
@@ -251,7 +251,9 @@ def test_long_material_cannot_be_excluded_from_truncated_preview(tmp_path: Path)
 
     def respond(call: LLMCall):
         assert call.stage == "select"
-        assert json.loads(call.prompt)["previews"][0]["truncated"] is True
+        payload = json.loads(call.prompt)
+        assert payload["excludable_unit_ids"] == []
+        assert payload["locked_previews"][0]["truncated"] is True
         return {"excluded_unit_ids": [0]}
 
     result = Engine.from_configs(config, models=scripted_models(respond, log)).run(
@@ -349,3 +351,103 @@ def test_successful_chain_is_retained_when_the_other_fails() -> None:
     retained = [c for c in dim.audit.rater_chains if c.point_id == "W1-2"]
     assert [c.rater_id for c in retained] == ["rater_2"]
     assert dim.failed_points[0].point_id == "W1-2"
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_validation_retry_recovers_on_second_attempt_and_records_calls(async_mode: bool) -> None:
+    attempts = {"score": 0, "overall": 0}
+    log = CallLog()
+
+    def respond(call: LLMCall):
+        if call.stage == "score" and call.point_id == "W1-1" and call.rater == "rater_1":
+            attempts["score"] += 1
+            if attempts["score"] == 1:
+                return {**assessment(2), "evidence_gap": "不该填的缺口"}
+            assert "上次输出未通过校验" in call.messages[0][1]
+            return assessment(2)
+        if call.stage == "overall_feedback":
+            attempts["overall"] += 1
+            out = overall_response(call)
+            if attempts["overall"] == 1:
+                out["next_steps"][0]["related_points"] = ["nonexistent"]
+                return out
+            assert "nonexistent" in call.messages[0][1]
+            return out
+        return responder(call)
+
+    engine = Engine.from_configs(
+        "configs",
+        models=scripted_models(
+            respond,
+            log,
+            tokens={"extract": 10, "score": 20, "feedback": 5, "overall_feedback": 30},
+        ),
+    )
+    result = asyncio.run(engine.arun(request())) if async_mode else engine.run(request())
+    assert result.status == "completed"
+    assert attempts == {"score": 2, "overall": 2}
+    score_trace = next(
+        t
+        for t in result.dims["W1"].trace.stage_traces
+        if t.stage == "score" and t.point_id == "W1-1" and t.rater == "rater_1"
+    )
+    assert score_trace.status == "completed"
+    assert score_trace.llm_calls == 2
+    assert score_trace.tokens == 40
+    assert result.stage_traces[0].status == "completed"
+    assert result.stage_traces[0].llm_calls == 2
+    assert result.stage_traces[0].tokens == 60
+    assert result.overall_feedback is not None
+
+
+def test_validation_retries_zero_disables_retry(tmp_path: Path) -> None:
+    import shutil
+
+    config = tmp_path / "configs"
+    shutil.copytree("configs", config)
+    (config / "model_config.yaml").write_text("runtime:\n  validation_retries: 0\n")
+    attempts = 0
+
+    def respond(call: LLMCall):
+        nonlocal attempts
+        if call.stage == "score" and call.point_id == "W1-1" and call.rater == "rater_1":
+            attempts += 1
+            return {**assessment(2), "evidence_gap": "不该填的缺口"}
+        return responder(call)
+
+    result = Engine.from_configs(config, models=scripted_models(respond, CallLog())).run(request())
+    assert attempts == 1
+    assert result.status == "partial"
+    assert result.dims["W1"].failed_points[0].point_id == "W1-1"
+
+
+def test_overall_feedback_disambiguates_duplicate_point_ids_across_dims() -> None:
+    body = request().model_dump(mode="json")
+    dim1 = body["rubric"]["domains"][0]["dims"][0]
+    dim1["points"] = [
+        {**dim1["points"][0], "id": "P1", "weight": 1.0},
+    ]
+    dim2 = {
+        **dim1,
+        "id": "W2",
+        "name": "表达",
+        "points": [{**dim1["points"][0], "id": "P1", "weight": 1.0}],
+    }
+    body["rubric"]["domains"][0]["dims"] = [dim1, dim2]
+    req = EvaluationRequest.model_validate(body)
+
+    def respond(call: LLMCall):
+        if call.stage == "score":
+            return assessment(2)
+        if call.stage == "overall_feedback":
+            payload = json.loads(call.prompt)
+            refs = [p["ref_id"] for d in payload["dims"] for p in d["points"]]
+            assert refs == ["W1/P1", "W2/P1"]
+            return overall_response(call)
+        return responder(call)
+
+    result = Engine.from_configs("configs", models=scripted_models(respond, CallLog())).run(req)
+    assert result.status == "completed"
+    assert result.overall_feedback is not None
+    ref = result.overall_feedback.next_steps[0].related_points[0]
+    assert (ref.dim_id, ref.point_id) == ("W1", "P1")

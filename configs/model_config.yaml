@@ -61,8 +61,9 @@ runtime:
   max_workers: 8
   timeout_seconds: 60       # 单次 LLM 调用的挂钟超时
   max_retries: 3            # 首次失败后的额外重试次数；只重试连接错误、429、5xx
+  validation_retries: 1     # 结构化/领域校验失败时的纠错重试次数（0 表示不重试）
   context_budget_tokens: 48000  # 数据包估算 token 数的准入上限，超限直接拒绝（不截断）
   max_units: 2000               # 单份数据包允许的最大单元数，超限直接拒绝
-  select_skip_tokens: 8000      # 短包直接取证，0 表示总是调用 Select
+  select_skip_tokens: 24000     # 中短包直接取证，0 表示总是调用 Select
   select_preview_bytes: 400     # 预览截断后不可据此排除单元
   output_reserve_tokens: 4096   # 各阶段上下文检查预留输出空间

@@ -13,7 +13,7 @@ target 为 performance 时，区分学生行为、平台结果、AI 建议和教
 明确的错误、失败表现、薄弱论证或尚未展开实施的初步计划，应结合量规对应档位如实评分；不能从缺少记录推断故意隐瞒或学术不端。
 仅当 whole_artifact_visible 为真且档位直接评价作品的内容缺项时，才可用完整作品证明该缺项。引用可复核这一范围的材料。
 证据相互冲突时核对先后、适用对象和修订，综合主次事实选择最匹配的档位；确无任何相关正向或负向事实时，才返回 insufficient_evidence。
-能评分时返回 scored、量表内的 proposed_score、非空 supporting_unit_ids 和 rationale，evidence_gap 为 null。
+能评分时返回 scored、量表内的 proposed_score、非空 supporting_unit_ids 和 rationale，且 evidence_gap 必须为 null（不得把不足或缺失项填进 evidence_gap，应写在 rationale 中）。
 缺证时 proposed_score 为 null，写清已知事实和缺什么证据。可引用部分事实，没有相关事实时引用为空数组。
 rationale 说明材料中的事实如何对应判据，不写分数、档位标签或自报把握程度。保留必要的原始数值、单位和条件。
 只引用本次展示的编号。所有五个键必须出现，不添加其他字段。

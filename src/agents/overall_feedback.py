@@ -1,5 +1,8 @@
 """所有指标结束后生成一次可追溯的整体反馈。"""
 
+from __future__ import annotations
+
+from collections import Counter
 from dataclasses import dataclass
 
 from langchain_core.language_models import BaseChatModel
@@ -7,12 +10,21 @@ from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
-from src.agents.llm_call import CallMeta, acall_structured, call_structured, validation_trace
+from src.agents.llm_call import CallMeta, StructuredCall, acall_structured, call_structured
+from src.agents.outputs import OverallFeedbackOutput
 from src.agents.prompt_builders import model_context, render_payload
 from src.contracts.errors import EvidenceOutOfBoundsError, StructuredOutputError
 from src.contracts.evaluation import DimResult
 from src.contracts.package import DataPackage
-from src.contracts.scoring import OverallFeedback
+from src.contracts.scoring import FeedbackItem, OverallFeedback, PointReference
+
+_CATEGORIES = (
+    "observed_activities",
+    "demonstrated_strengths",
+    "areas_for_improvement",
+    "evidence_gaps",
+    "next_steps",
+)
 
 
 @dataclass(frozen=True)
@@ -23,16 +35,44 @@ class OverallFeedbackInput:
     dims: dict[str, DimResult]
 
 
-def _validate(output: OverallFeedback, request: OverallFeedbackInput) -> OverallFeedback:
+def _build_ref_map(
+    request: OverallFeedbackInput,
+) -> tuple[dict[tuple[str, str], str], dict[str, tuple[str, str]]]:
+    """为每个有效观测点分配本次请求内唯一的 ref_id。
+
+    跨指标唯一时直接使用 point_id（如 'D3-2'），存在跨指标重名时加指标前缀消歧。
+    """
+    counts = Counter(pid for dim in request.dims.values() for pid in dim.points)
+    key_to_ref: dict[tuple[str, str], str] = {}
+    ref_to_key: dict[str, tuple[str, str]] = {}
+    for dim_id, dim in request.dims.items():
+        for point_id in dim.points:
+            candidate = point_id if counts[point_id] == 1 else f"{dim_id}/{point_id}"
+            if candidate in ref_to_key:
+                candidate = f"{dim_id}::{point_id}"
+            key_to_ref[(dim_id, point_id)] = candidate
+            ref_to_key[candidate] = (dim_id, point_id)
+    return key_to_ref, ref_to_key
+
+
+def _validate(output: OverallFeedbackOutput, request: OverallFeedbackInput) -> OverallFeedback:
+    key_to_ref, ref_to_key = _build_ref_map(request)
     points = {(did, pid): p for did, dim in request.dims.items() for pid, p in dim.points.items()}
-    covered = set()
-    next_gaps = set()
-    for category in type(output).model_fields:
+    covered: set[tuple[str, str]] = set()
+    next_gaps: set[tuple[str, str]] = set()
+    resolved_categories: dict[str, list[FeedbackItem]] = {}
+
+    for category in _CATEGORIES:
+        resolved_items: list[FeedbackItem] = []
         for item in getattr(output, category):
-            for ref in item.related_points:
-                key = (ref.dim_id, ref.point_id)
-                if key not in points:
-                    raise EvidenceOutOfBoundsError("整体反馈关联了无有效决定的观测点")
+            resolved_refs: list[PointReference] = []
+            for ref_id in item.related_points:
+                key = ref_to_key.get(ref_id)
+                if key is None:
+                    raise EvidenceOutOfBoundsError(
+                        f"整体反馈关联了无有效决定的观测点：{ref_id}，"
+                        "请仅使用输入中的 points[].ref_id。"
+                    )
                 point = points[key]
                 if category == "observed_activities" and not point.unit_ids:
                     raise StructuredOutputError("活动陈述必须关联实际引用材料")
@@ -47,16 +87,32 @@ def _validate(output: OverallFeedback, request: OverallFeedbackInput) -> Overall
                     covered.add(key)
                 if category == "next_steps" and point.assessment_status == "insufficient_evidence":
                     next_gaps.add(key)
+                resolved_refs.append(PointReference(dim_id=key[0], point_id=key[1]))
+            resolved_items.append(FeedbackItem(text=item.text, related_points=resolved_refs))
+        resolved_categories[category] = resolved_items
+
     gaps = {key for key, p in points.items() if p.assessment_status == "insufficient_evidence"}
-    if covered != gaps or (gaps and not next_gaps):
-        raise StructuredOutputError("整体反馈必须覆盖所有证据缺口并提出补证活动")
-    return output
+    if covered != gaps:
+        missing = sorted(key_to_ref[k] for k in gaps - covered)
+        raise StructuredOutputError(
+            f"整体反馈的 evidence_gaps 必须覆盖所有证据缺口（遗漏：{missing}）"
+        )
+    if gaps and not next_gaps:
+        raise StructuredOutputError("存在证据缺口时，next_steps 必须至少包含一项针对缺口的补证活动")
+    return OverallFeedback(
+        observed_activities=resolved_categories["observed_activities"],
+        demonstrated_strengths=resolved_categories["demonstrated_strengths"],
+        areas_for_improvement=resolved_categories["areas_for_improvement"],
+        evidence_gaps=resolved_categories["evidence_gaps"],
+        next_steps=resolved_categories["next_steps"],
+    )
 
 
 def build_overall_feedback_prompt(
     request: OverallFeedbackInput, template: ChatPromptTemplate
 ) -> ChatPromptValue:
     """渲染仅含最终判断的请求级反馈消息。"""
+    key_to_ref, _ = _build_ref_map(request)
     return render_payload(
         template,
         {
@@ -67,18 +123,20 @@ def build_overall_feedback_prompt(
                     "dim_name": dim.dim_name,
                     "evidence_coverage": dim.evidence_coverage,
                     "points": [
-                        p.model_dump(
-                            mode="json",
-                            include={
-                                "point_id",
-                                "point_name",
-                                "assessment_status",
-                                "rationale",
-                                "evidence_gap",
-                                "unit_ids",
-                                "feedback",
-                            },
-                        )
+                        {
+                            "ref_id": key_to_ref[(dim.dim_id, p.point_id)],
+                            **p.model_dump(
+                                mode="json",
+                                include={
+                                    "point_name",
+                                    "assessment_status",
+                                    "rationale",
+                                    "evidence_gap",
+                                    "unit_ids",
+                                    "feedback",
+                                },
+                            ),
+                        }
                         for p in dim.points.values()
                     ],
                 }
@@ -96,29 +154,27 @@ def build_overall_feedback_chain(
     """构建请求级反馈 Runnable，共用同步和异步校验。"""
 
     def run(request: OverallFeedbackInput, config: RunnableConfig) -> OverallFeedback:
-        output = call_structured(
+        return call_structured(
             model,
-            build_overall_feedback_prompt(request, template),
-            OverallFeedback,
-            meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
+            StructuredCall(
+                prompt=build_overall_feedback_prompt(request, template),
+                output_type=OverallFeedbackOutput,
+                meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
+                validate=lambda output: _validate(output, request),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback")
-        ):
-            return _validate(output, request)
 
     async def arun(request: OverallFeedbackInput, config: RunnableConfig) -> OverallFeedback:
-        output = await acall_structured(
+        return await acall_structured(
             model,
-            build_overall_feedback_prompt(request, template),
-            OverallFeedback,
-            meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
+            StructuredCall(
+                prompt=build_overall_feedback_prompt(request, template),
+                output_type=OverallFeedbackOutput,
+                meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
+                validate=lambda output: _validate(output, request),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback")
-        ):
-            return _validate(output, request)
 
     return RunnableLambda(run, afunc=arun)

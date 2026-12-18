@@ -1,4 +1,4 @@
-"""模型调用的共用管道（结构化输出与文本生成）、全局并发闸门，以及单元编号校验。
+"""模型调用的共用管道（结构化输出、校验纠错重试）、全局并发闸门，以及单元编号校验。
 
 六个评价阶段全部经本模块调用模型：
 - 统一透传追踪 metadata 与回调；
@@ -6,21 +6,24 @@
   检查取消令牌和整体截止时间；
 - 若 `config["configurable"]` 携带 `ConcurrencyGate`，在真正发起模型调用前获取槽位，
   保证同一进程级 Engine 上所有请求共享同一个全局并发上限；
-- 通过 function calling 取回 Pydantic 对象，并验证原始工具调用数量与名称。
+- 通过 function calling 取回 Pydantic 对象，验证原始工具调用数量与名称，并在发生
+  结构化或领域校验失败时按配置进行有限次带错误说明的纠错重试（不静默降级）。
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
-from collections.abc import AsyncIterator, Awaitable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import TypeVar
+from typing import Generic, TypeVar
 
 from langchain_core.exceptions import OutputParserException
 from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import SystemMessage
 from langchain_core.prompt_values import ChatPromptValue
 from langchain_core.runnables import RunnableConfig
 from langchain_core.runnables.config import merge_configs
@@ -40,11 +43,18 @@ from src.contracts.errors import (
 from src.contracts.hooks import ExecutionControl
 from src.policies.admission import estimate_text_tokens
 
+_LOG = logging.getLogger("src.agents.llm_call")
+
 _Output = TypeVar("_Output", bound=BaseModel)
+_Validated = TypeVar("_Validated")
 _T = TypeVar("_T")
 
 CONCURRENCY_GATE_KEY = "mas_concurrency_gate"
 EXECUTION_CONTROL_KEY = "mas_execution_control"
+VALIDATION_RETRIES_KEY = "mas_validation_retries"
+
+_DEFAULT_VALIDATION_RETRIES = 1
+_RETRYABLE_VALIDATION_ERRORS = (StructuredOutputError, EvidenceOutOfBoundsError)
 
 
 class ConcurrencyGate:
@@ -99,6 +109,16 @@ class CallMeta:
     rater_id: str | None = None
 
 
+@dataclass(frozen=True)
+class StructuredCall(Generic[_Output, _Validated]):
+    """一次结构化模型调用及其可选领域后置校验。"""
+
+    prompt: str | ChatPromptValue
+    output_type: type[_Output]
+    meta: CallMeta
+    validate: Callable[[_Output], _Validated] | None = None
+
+
 def _configurable_value(config: RunnableConfig | None, key: str) -> object:
     if not config:
         return None
@@ -116,6 +136,13 @@ def _gate_from_config(config: RunnableConfig | None) -> ConcurrencyGate | None:
 def _control_from_config(config: RunnableConfig | None) -> ExecutionControl | None:
     control = _configurable_value(config, EXECUTION_CONTROL_KEY)
     return control if isinstance(control, ExecutionControl) else None
+
+
+def _validation_retries(config: RunnableConfig | None) -> int:
+    value = _configurable_value(config, VALIDATION_RETRIES_KEY)
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return _DEFAULT_VALIDATION_RETRIES
 
 
 def _check_control(control: ExecutionControl | None) -> None:
@@ -142,6 +169,18 @@ def _call_config(meta: CallMeta, config: RunnableConfig | None) -> RunnableConfi
             metadata=call_metadata(stage=meta.stage, point_id=meta.point_id, rater=meta.rater_id)
         ),
     )
+
+
+def _with_retry_feedback(prompt: str | ChatPromptValue, reason: str) -> str | ChatPromptValue:
+    """将本方领域校验错误追加到系统提示中，保持人类消息 JSON 不变以便重试。"""
+    note = f"\n\n【上次输出未通过校验，请修正后重新调用工具】{reason}"
+    if isinstance(prompt, ChatPromptValue):
+        messages = list(prompt.messages)
+        if messages and isinstance(messages[0], SystemMessage):
+            messages[0] = SystemMessage(content=f"{messages[0].content}{note}")
+            return ChatPromptValue(messages=messages)
+        return ChatPromptValue(messages=[SystemMessage(content=note.strip()), *messages])
+    return f"{prompt}{note}"
 
 
 def _format_validation_error(
@@ -195,106 +234,162 @@ def validate_call_budget(
         raise InputRejectedError("消息与工具定义加输出预留超过上下文预算")
 
 
-def call_structured(
-    model: BaseChatModel,
-    prompt_text: str | ChatPromptValue,
-    output_type: type[_Output],
-    *,
-    meta: CallMeta,
-    config: RunnableConfig | None = None,
-) -> _Output:
-    """以 function calling 方式同步调用模型，返回 `output_type` 实例。
-
-    Raises:
-        StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
-    """
-    control = _control_from_config(config)
-    _check_control(control)
+def _check_budget_if_configured(
+    prompt: str | ChatPromptValue, output_type: type[BaseModel], config: RunnableConfig | None
+) -> None:
     budget = _configurable_value(config, "mas_context_budget")
     if isinstance(budget, int):
         reserve = _configurable_value(config, "mas_output_reserve")
         validate_call_budget(
-            prompt_text,
+            prompt,
             output_type,
             budget,
             output_reserve=reserve if isinstance(reserve, int) else 4096,
         )
-    runnable = model.with_structured_output(
-        output_type, method="function_calling", include_raw=True
+
+
+def _log_validation_retry(
+    meta: CallMeta,
+    exc: EvaluationError,
+    *,
+    attempt: int,
+    max_attempts: int,
+) -> None:
+    _LOG.warning(
+        "validation_failure stage=%s point_id=%s rater=%s code=%s attempt=%d/%d reason=%s",
+        meta.stage,
+        meta.point_id,
+        meta.rater_id,
+        exc.code,
+        attempt,
+        max_attempts,
+        str(exc),
+        extra={"code": str(exc.code)},
     )
-    call_cfg = _call_config(meta, config)
+
+
+def _apply_validate(
+    parsed: _Output, validate: Callable[[_Output], _Validated] | None
+) -> _Validated:
+    if validate is not None:
+        return validate(parsed)
+    return parsed  # type: ignore[return-value]
+
+
+def call_structured(
+    model: BaseChatModel,
+    request: StructuredCall[_Output, _Validated],
+    *,
+    config: RunnableConfig | None = None,
+) -> _Validated:
+    """以 function calling 方式同步调用模型并执行领域校验，支持有限次纠错重试。
+
+    Raises:
+        StructuredOutputError: 模型未按契约调用工具，或返回字段/规则不合法。
+        EvidenceOutOfBoundsError: 模型引用了未展示给它的编号或无效观测点。
+    """
+    control = _control_from_config(config)
+    runnable = model.with_structured_output(
+        request.output_type, method="function_calling", include_raw=True
+    )
+    call_cfg = _call_config(request.meta, config)
     gate = _gate_from_config(config)
-    try:
-        if gate is not None:
-            with gate.sync_slot(control):
-                _check_control(control)
-                result = runnable.invoke(prompt_text, config=call_cfg)
-        else:
-            result = runnable.invoke(prompt_text, config=call_cfg)
-    except ValidationError as exc:
-        mark_validation_failed(config, meta)
-        raise StructuredOutputError(_format_validation_error(meta, output_type, exc)) from exc
-    except OutputParserException as exc:
-        mark_validation_failed(config, meta)
-        raise StructuredOutputError(
-            f"rater '{meta.rater_id}' {meta.stage}: "
-            f"无法解析模型返回的 {output_type.__name__}（{exc}）。"
-        ) from exc
-    with validation_trace(config, meta):
-        return _check_result(result, output_type, meta)
+    retries = _validation_retries(config)
+    max_attempts = retries + 1
+    current_prompt = request.prompt
+
+    for attempt in range(1, max_attempts + 1):
+        _check_control(control)
+        _check_budget_if_configured(current_prompt, request.output_type, config)
+        try:
+            try:
+                if gate is not None:
+                    with gate.sync_slot(control):
+                        _check_control(control)
+                        result = runnable.invoke(current_prompt, config=call_cfg)
+                else:
+                    result = runnable.invoke(current_prompt, config=call_cfg)
+            except ValidationError as exc:
+                mark_validation_failed(config, request.meta)
+                raise StructuredOutputError(
+                    _format_validation_error(request.meta, request.output_type, exc)
+                ) from exc
+            except OutputParserException as exc:
+                mark_validation_failed(config, request.meta)
+                raise StructuredOutputError(
+                    f"rater '{request.meta.rater_id}' {request.meta.stage}: "
+                    f"无法解析模型返回的 {request.output_type.__name__}（{exc}）。"
+                ) from exc
+            with validation_trace(config, request.meta):
+                parsed = _check_result(result, request.output_type, request.meta)
+                return _apply_validate(parsed, request.validate)
+        except _RETRYABLE_VALIDATION_ERRORS as exc:
+            _log_validation_retry(request.meta, exc, attempt=attempt, max_attempts=max_attempts)
+            if attempt >= max_attempts:
+                raise
+            current_prompt = _with_retry_feedback(request.prompt, str(exc))
+
+    raise AssertionError("unreachable")
 
 
 async def acall_structured(
     model: BaseChatModel,
-    prompt_text: str | ChatPromptValue,
-    output_type: type[_Output],
+    request: StructuredCall[_Output, _Validated],
     *,
-    meta: CallMeta,
     config: RunnableConfig | None = None,
-) -> _Output:
-    """以 function calling 方式异步调用模型，返回 `output_type` 实例。
+) -> _Validated:
+    """以 function calling 方式异步调用模型并执行领域校验，支持有限次纠错重试。
 
     Raises:
-        StructuredOutputError: 模型没有调用工具，或返回的字段不合法（如漏了分数）。
+        StructuredOutputError: 模型未按契约调用工具，或返回字段/规则不合法。
+        EvidenceOutOfBoundsError: 模型引用了未展示给它的编号或无效观测点。
     """
     control = _control_from_config(config)
-    _check_control(control)
-    budget = _configurable_value(config, "mas_context_budget")
-    if isinstance(budget, int):
-        reserve = _configurable_value(config, "mas_output_reserve")
-        validate_call_budget(
-            prompt_text,
-            output_type,
-            budget,
-            output_reserve=reserve if isinstance(reserve, int) else 4096,
-        )
     runnable = model.with_structured_output(
-        output_type, method="function_calling", include_raw=True
+        request.output_type, method="function_calling", include_raw=True
     )
-    call_cfg = _call_config(meta, config)
+    call_cfg = _call_config(request.meta, config)
     gate = _gate_from_config(config)
-    try:
-        if gate is not None:
-            async with gate.async_slot(control):
-                _check_control(control)
-                result = await _await_with_control(
-                    runnable.ainvoke(prompt_text, config=call_cfg), control
-                )
-        else:
-            result = await _await_with_control(
-                runnable.ainvoke(prompt_text, config=call_cfg), control
-            )
-    except ValidationError as exc:
-        mark_validation_failed(config, meta)
-        raise StructuredOutputError(_format_validation_error(meta, output_type, exc)) from exc
-    except OutputParserException as exc:
-        mark_validation_failed(config, meta)
-        raise StructuredOutputError(
-            f"rater '{meta.rater_id}' {meta.stage}: "
-            f"无法解析模型返回的 {output_type.__name__}（{exc}）。"
-        ) from exc
-    with validation_trace(config, meta):
-        return _check_result(result, output_type, meta)
+    retries = _validation_retries(config)
+    max_attempts = retries + 1
+    current_prompt = request.prompt
+
+    for attempt in range(1, max_attempts + 1):
+        _check_control(control)
+        _check_budget_if_configured(current_prompt, request.output_type, config)
+        try:
+            try:
+                if gate is not None:
+                    async with gate.async_slot(control):
+                        _check_control(control)
+                        result = await _await_with_control(
+                            runnable.ainvoke(current_prompt, config=call_cfg), control
+                        )
+                else:
+                    result = await _await_with_control(
+                        runnable.ainvoke(current_prompt, config=call_cfg), control
+                    )
+            except ValidationError as exc:
+                mark_validation_failed(config, request.meta)
+                raise StructuredOutputError(
+                    _format_validation_error(request.meta, request.output_type, exc)
+                ) from exc
+            except OutputParserException as exc:
+                mark_validation_failed(config, request.meta)
+                raise StructuredOutputError(
+                    f"rater '{request.meta.rater_id}' {request.meta.stage}: "
+                    f"无法解析模型返回的 {request.output_type.__name__}（{exc}）。"
+                ) from exc
+            with validation_trace(config, request.meta):
+                parsed = _check_result(result, request.output_type, request.meta)
+                return _apply_validate(parsed, request.validate)
+        except _RETRYABLE_VALIDATION_ERRORS as exc:
+            _log_validation_retry(request.meta, exc, attempt=attempt, max_attempts=max_attempts)
+            if attempt >= max_attempts:
+                raise
+            current_prompt = _with_retry_feedback(request.prompt, str(exc))
+
+    raise AssertionError("unreachable")
 
 
 def reject_out_of_bounds(ids: list[int], valid_ids: set[int], *, rater_id: str, stage: str) -> None:

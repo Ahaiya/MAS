@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException
 
 from src.api.errors import evaluation_error, public_result
-from src.api.logging import LogContext
+from src.api.logging import LogContext, log_partial_failures
 from src.api.schemas import ErrorDetail
 from src.api.store import Job, JobStore
 from src.contracts.errors import EvaluationCancelledError, MasError
@@ -77,9 +77,9 @@ class JobRunner:
         token = CancelToken()
         self._sync_tokens.add(token)
         try:
-            return public_result(
-                await self.engine.arun(payload, cancel_token=token, timeout_seconds=timeout)
-            )
+            result = await self.engine.arun(payload, cancel_token=token, timeout_seconds=timeout)
+            log_partial_failures(result)
+            return public_result(result)
         finally:
             self._sync_tokens.remove(token)
 
@@ -106,6 +106,7 @@ class JobRunner:
                 payload, hooks=job.hooks(), cancel_token=job.token, timeout_seconds=timeout
             )
             job.token.check()
+            log_partial_failures(result)
             result = public_result(result)
         except asyncio.CancelledError:
             job.fail(evaluation_error(EvaluationCancelledError("服务正在关闭"), payload.request_id))

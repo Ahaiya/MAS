@@ -11,10 +11,10 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
 from src.agents.llm_call import (
     CallMeta,
+    StructuredCall,
     acall_structured,
     call_structured,
     reject_out_of_bounds,
-    validation_trace,
 )
 from src.agents.outputs import AdjudicatedScore
 from src.agents.prompt_builders import PromptTarget, build_adjudication_prompt
@@ -75,30 +75,28 @@ def build_adjudicator_chain(
     """构建 Rater3 复议 LCEL Runnable，同时支持同步 `.batch` 与异步 `.abatch`。"""
 
     def _run(request: AdjudicationInput, config: RunnableConfig) -> PointScore:
-        output = call_structured(
+        return call_structured(
             model,
-            _prompt_text(request, template),
-            AdjudicatedScore,
-            meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_prompt_text(request, template),
+                output_type=AdjudicatedScore,
+                meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
+                validate=lambda output: _validate_and_build(request, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id)
-        ):
-            return _validate_and_build(request, output, rater_id=rater_id)
 
     async def _arun(request: AdjudicationInput, config: RunnableConfig) -> PointScore:
-        output = await acall_structured(
+        return await acall_structured(
             model,
-            _prompt_text(request, template),
-            AdjudicatedScore,
-            meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_prompt_text(request, template),
+                output_type=AdjudicatedScore,
+                meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
+                validate=lambda output: _validate_and_build(request, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id)
-        ):
-            return _validate_and_build(request, output, rater_id=rater_id)
 
     return RunnableLambda(_run, afunc=_arun)
 

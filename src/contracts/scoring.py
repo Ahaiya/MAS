@@ -47,11 +47,36 @@ class PointScore(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    assessment_status: AssessmentStatus
-    proposed_score: StrictInt | None
-    supporting_unit_ids: list[StrictInt]
-    rationale: NonBlank
-    evidence_gap: NonBlank | None
+    assessment_status: AssessmentStatus = Field(
+        description=(
+            "判断状态：有相关正向或负向事实时填 'scored'；"
+            "完全找不到任何相关事实时才填 'insufficient_evidence'。"
+        )
+    )
+    proposed_score: StrictInt | None = Field(
+        description=(
+            "量表内的整数分；assessment_status 为 'scored' 时必填整数，"
+            "为 'insufficient_evidence' 时必须为 null。"
+        )
+    )
+    supporting_unit_ids: list[StrictInt] = Field(
+        description=(
+            "支持本次判断的单元编号整数列表（去重，只引用本次展示的编号）；"
+            "'scored' 时必须非空，'insufficient_evidence' 时可为空数组。"
+        )
+    )
+    rationale: NonBlank = Field(
+        description=(
+            "说明材料中的事实如何对应判据，不写分数或档位标签；"
+            "若 scored 但存在不足，写在这里而不是 evidence_gap。"
+        )
+    )
+    evidence_gap: NonBlank | None = Field(
+        description=(
+            "仅当 assessment_status 为 'insufficient_evidence' 时必填（说明缺少什么证据）；"
+            "当 assessment_status 为 'scored' 时必须为 null，严禁填写文字。"
+        )
+    )
 
     @model_validator(mode="after")
     def _consistent(self) -> PointScore:

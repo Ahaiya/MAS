@@ -79,20 +79,27 @@ def build_rater_select_prompt(
     guidance: str,
     preview_bytes: int = 400,
 ) -> ChatPromptValue:
-    """提供带截断标记的全文预览，供排除明确无关项。"""
+    """将完整预览与截断预览分栏提供，只允许从完整预览中排除明确无关项。"""
     payload = _payload(target, [])
     payload.pop("units")
     payload.update(dim_description=dim_description, guidance=guidance)
-    previews = []
+    excludable_previews = []
+    locked_previews = []
     for unit in target.package.units:
         data = visible_unit(unit)
         body = data.pop("markdown").encode("utf-8")
+        truncated = len(body) > preview_bytes
         data.update(
             preview=body[:preview_bytes].decode("utf-8", errors="ignore"),
-            truncated=len(body) > preview_bytes,
+            truncated=truncated,
         )
-        previews.append(data)
-    payload["previews"] = previews
+        if truncated:
+            locked_previews.append(data)
+        else:
+            excludable_previews.append(data)
+    payload["excludable_unit_ids"] = [item["id"] for item in excludable_previews]
+    payload["excludable_previews"] = excludable_previews
+    payload["locked_previews"] = locked_previews
     return render_payload(template, payload)
 
 

@@ -19,11 +19,11 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 
 from src.agents.llm_call import (
     CallMeta,
+    StructuredCall,
     acall_structured,
     call_structured,
     mark_skipped,
     reject_out_of_bounds,
-    validation_trace,
 )
 from src.agents.outputs import EvidenceUnits, ExcludedUnits, RaterScore
 from src.agents.prompt_builders import (
@@ -63,7 +63,7 @@ class RaterInput:
     scale: Scale
     guidance: str
     preview_bytes: int = DEFAULT_SELECT_PREVIEW_BYTES
-    select_skip_tokens: int = 8000
+    select_skip_tokens: int = 24000
 
 
 @dataclass(frozen=True)
@@ -126,12 +126,15 @@ def _filter_selected(state: _ChainState, output: ExcludedUnits) -> _ChainState:
     reject_out_of_bounds(
         output.excluded_unit_ids, {u.id for u in package.units}, rater_id="select", stage="select"
     )
-    if any(
-        len(u.markdown.encode("utf-8")) > state.request.preview_bytes
+    truncated_excluded = [
+        u.id
         for u in package.units
-        if u.id in excluded
-    ):
-        raise StructuredOutputError("不能排除预览已截断的单元")
+        if u.id in excluded and len(u.markdown.encode("utf-8")) > state.request.preview_bytes
+    ]
+    if truncated_excluded:
+        raise StructuredOutputError(
+            f"不能排除预览已截断的单元：{truncated_excluded}，只能从 excludable_unit_ids 中排除。"
+        )
     return replace(
         state,
         selection_mode="exclude",
@@ -203,33 +206,31 @@ def build_rater_chain(
         if _skip_select(state, templates):
             mark_skipped(config, stage="select", point_id=state.request.point_id, rater_id=rater_id)
             return _all_candidate_state(state)
-        output = call_structured(
+        return call_structured(
             model,
-            _select_prompt(state, templates),
-            ExcludedUnits,
-            meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_select_prompt(state, templates),
+                output_type=ExcludedUnits,
+                meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _filter_selected(state, output),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _filter_selected(state, output)
 
     async def aselect_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
         if _skip_select(state, templates):
             mark_skipped(config, stage="select", point_id=state.request.point_id, rater_id=rater_id)
             return _all_candidate_state(state)
-        output = await acall_structured(
+        return await acall_structured(
             model,
-            _select_prompt(state, templates),
-            ExcludedUnits,
-            meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_select_prompt(state, templates),
+                output_type=ExcludedUnits,
+                meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _filter_selected(state, output),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _filter_selected(state, output)
 
     def extract_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
         if not state.selected_unit_ids:
@@ -237,17 +238,16 @@ def build_rater_chain(
                 config, stage="extract", point_id=state.request.point_id, rater_id=rater_id
             )
             return state
-        output = call_structured(
+        return call_structured(
             model,
-            _extract_prompt(state, templates),
-            EvidenceUnits,
-            meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_extract_prompt(state, templates),
+                output_type=EvidenceUnits,
+                meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _validate_evidence(state, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _validate_evidence(state, output, rater_id=rater_id)
 
     async def aextract_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
         if not state.selected_unit_ids:
@@ -255,17 +255,16 @@ def build_rater_chain(
                 config, stage="extract", point_id=state.request.point_id, rater_id=rater_id
             )
             return state
-        output = await acall_structured(
+        return await acall_structured(
             model,
-            _extract_prompt(state, templates),
-            EvidenceUnits,
-            meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_extract_prompt(state, templates),
+                output_type=EvidenceUnits,
+                meta=CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _validate_evidence(state, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="extract", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _validate_evidence(state, output, rater_id=rater_id)
 
     def score_step(state: _ChainState, config: RunnableConfig) -> RaterChainResult:
         if not state.evidence_unit_ids:
@@ -281,17 +280,16 @@ def build_rater_chain(
                 ),
                 rater_id=rater_id,
             )
-        output = call_structured(
+        return call_structured(
             model,
-            _score_prompt(state, templates),
-            RaterScore,
-            meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_score_prompt(state, templates),
+                output_type=RaterScore,
+                meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _build_chain_result(state, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _build_chain_result(state, output, rater_id=rater_id)
 
     async def ascore_step(state: _ChainState, config: RunnableConfig) -> RaterChainResult:
         if not state.evidence_unit_ids:
@@ -307,17 +305,16 @@ def build_rater_chain(
                 ),
                 rater_id=rater_id,
             )
-        output = await acall_structured(
+        return await acall_structured(
             model,
-            _score_prompt(state, templates),
-            RaterScore,
-            meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
+            StructuredCall(
+                prompt=_score_prompt(state, templates),
+                output_type=RaterScore,
+                meta=CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id),
+                validate=lambda output: _build_chain_result(state, output, rater_id=rater_id),
+            ),
             config=config,
         )
-        with validation_trace(
-            config, CallMeta(stage="score", point_id=state.request.point_id, rater_id=rater_id)
-        ):
-            return _build_chain_result(state, output, rater_id=rater_id)
 
     return (
         RunnableLambda(_resolve_state)

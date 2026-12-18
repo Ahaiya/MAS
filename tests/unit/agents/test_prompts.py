@@ -346,6 +346,8 @@ def test_subset_and_preview_boundaries() -> None:
         .content
     )
     assert preview["context"]["whole_artifact_visible"] is False
-    assert preview["previews"][0]["truncated"] is True
-    assert preview["previews"][0]["preview"] == "学"
-    assert "markdown" not in preview["previews"][0]
+    assert preview["excludable_unit_ids"] == []
+    assert preview["excludable_previews"] == []
+    assert preview["locked_previews"][0]["truncated"] is True
+    assert preview["locked_previews"][0]["preview"] == "学"
+    assert "markdown" not in preview["locked_previews"][0]

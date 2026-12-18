@@ -195,7 +195,7 @@ def test_bound_tools_snapshot(evaluated: tuple[Path, CallLog], snapshot: Snapsho
         "RaterScore",
         "AdjudicatedScore",
         "PointFeedbackOutput",
-        "OverallFeedback",
+        "OverallFeedbackOutput",
     }
     assert json.dumps(
         log.tool_schemas, ensure_ascii=False, sort_keys=True, indent=2

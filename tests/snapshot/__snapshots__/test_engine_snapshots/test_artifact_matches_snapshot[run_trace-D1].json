@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "run_id": "<run_id>",
-  "configs_ref": "43d340ec7e46db28",
+  "configs_ref": "2418496d07d05c05",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
@@ -11,15 +11,15 @@
     "rater_3": "scripted"
   },
   "prompt_fingerprints": {
-    "adjudication": "eedd727ed23ee350",
-    "extraction": "4fa0f937aa7bb1b8",
-    "feedback": "9326daa90562b24b",
-    "overall_feedback": "ea28484880bd258a",
-    "scoring": "d1210268553492f7",
-    "select": "9e4215d66b208edc"
+    "adjudication": "836e6d43082ac1c1",
+    "extraction": "f4c4596ed9bae091",
+    "feedback": "ab7a314863221391",
+    "overall_feedback": "0965bd03b5691cf1",
+    "scoring": "56e8dd26165ffdd2",
+    "select": "f688de7cdfc2f85b"
   },
   "dim_id": "D1",
-  "total_tokens": 2900,
+  "total_tokens": 2980,
   "total_ms": "<ms>",
   "adjudicated_points": [
     "D1-2",
@@ -329,8 +329,8 @@
       "stage": "extract",
       "rater": "rater_1",
       "point_id": "D1-5",
-      "llm_calls": 1,
-      "tokens": 80,
+      "llm_calls": 2,
+      "tokens": 160,
       "ms": "<ms>"
     },
     {

@@ -28,7 +28,11 @@
         },
         "dim_description": "",
         "guidance": "",
-        "previews": [
+        "excludable_unit_ids": [
+          0,
+          8
+        ],
+        "excludable_previews": [
           {
             "id": 0,
             "type": "text",
@@ -47,7 +51,8 @@
             "preview": "— 第 1 页 —",
             "truncated": false
           }
-        ]
+        ],
+        "locked_previews": []
       },
       "expected_args": {
         "excluded_unit_ids": [
@@ -242,7 +247,7 @@
     },
     {
       "stage": "overall_feedback",
-      "tool": "OverallFeedback",
+      "tool": "OverallFeedbackOutput",
       "human": {
         "context": {
           "target": "artifact",
@@ -257,7 +262,7 @@
             "evidence_coverage": 0.6,
             "points": [
               {
-                "point_id": "W1-1",
+                "ref_id": "W1-1",
                 "point_name": "观点与依据的关联",
                 "assessment_status": "scored",
                 "evidence_gap": null,
@@ -268,7 +273,7 @@
                 "feedback": "你提出了周五延长开放一小时的建议，用闭馆时仍有12人排队的细节说明需求，又解释了延时能让排队者入馆阅读。可以再补一句为什么选择一小时，例如结合排队者预计需要的阅读时间来说明。"
               },
               {
-                "point_id": "W1-2",
+                "ref_id": "W1-2",
                 "point_name": "信息来源的交叉核验",
                 "assessment_status": "insufficient_evidence",
                 "evidence_gap": "缺少另一份独立记录及两份记录的核对过程。",
@@ -287,10 +292,7 @@
           {
             "text": "短文提出延长开放的建议，并给出闭馆时的排队人数。",
             "related_points": [
-              {
-                "dim_id": "W1",
-                "point_id": "W1-1"
-              }
+              "W1-1"
             ]
           }
         ],
@@ -298,10 +300,7 @@
           {
             "text": "能用具体的需求说明延长开放的理由。",
             "related_points": [
-              {
-                "dim_id": "W1",
-                "point_id": "W1-1"
-              }
+              "W1-1"
             ]
           }
         ],
@@ -310,10 +309,7 @@
           {
             "text": "暂时看不出排队人数是否经过独立来源核验。",
             "related_points": [
-              {
-                "dim_id": "W1",
-                "point_id": "W1-2"
-              }
+              "W1-2"
             ]
           }
         ],
@@ -321,10 +317,7 @@
           {
             "text": "找一份同一时段的独立记录，做一张对照表，写明两边统计的对象、时间和差异。",
             "related_points": [
-              {
-                "dim_id": "W1",
-                "point_id": "W1-2"
-              }
+              "W1-2"
             ]
           }
         ]

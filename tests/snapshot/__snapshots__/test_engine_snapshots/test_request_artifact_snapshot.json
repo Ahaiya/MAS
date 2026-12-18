@@ -387,7 +387,7 @@
       },
       "trace": {
         "run_id": "<run_id>",
-        "total_tokens": 2900,
+        "total_tokens": 2980,
         "total_ms": "<ms>",
         "guidance": "本轮实验是单摆测重力加速度。\n\n重点看变量控制是否落到操作层面。",
         "stage_traces": [
@@ -693,8 +693,8 @@
             "stage": "extract",
             "rater": "rater_1",
             "point_id": "D1-5",
-            "llm_calls": 1,
-            "tokens": 80,
+            "llm_calls": 2,
+            "tokens": 160,
             "ms": "<ms>"
           },
           {
@@ -778,7 +778,7 @@
       },
       "trace": {
         "run_id": "<run_id>",
-        "total_tokens": 480,
+        "total_tokens": 540,
         "total_ms": "<ms>",
         "guidance": "本轮实验是单摆测重力加速度。",
         "stage_traces": [
@@ -823,8 +823,8 @@
             "stage": "score",
             "rater": "rater_1",
             "point_id": "D2-1",
-            "llm_calls": 1,
-            "tokens": 60,
+            "llm_calls": 2,
+            "tokens": 120,
             "ms": "<ms>"
           },
           {
@@ -878,12 +878,12 @@
     "completed_dims": 0,
     "partial_dims": 1,
     "failed_dims": 1,
-    "total_tokens": 3380,
+    "total_tokens": 3520,
     "total_ms": "<ms>"
   },
   "meta": {
     "engine_version": "0.0.1",
-    "configs_fingerprint": "43d340ec7e46db28",
+    "configs_fingerprint": "2418496d07d05c05",
     "models": {
       "feedback": "scripted",
       "overall_feedback": "scripted",
@@ -892,12 +892,12 @@
       "rater_3": "scripted"
     },
     "prompt_fingerprints": {
-      "adjudication": "eedd727ed23ee350",
-      "extraction": "4fa0f937aa7bb1b8",
-      "feedback": "9326daa90562b24b",
-      "overall_feedback": "ea28484880bd258a",
-      "scoring": "d1210268553492f7",
-      "select": "9e4215d66b208edc"
+      "adjudication": "836e6d43082ac1c1",
+      "extraction": "f4c4596ed9bae091",
+      "feedback": "ab7a314863221391",
+      "overall_feedback": "0965bd03b5691cf1",
+      "scoring": "56e8dd26165ffdd2",
+      "select": "f688de7cdfc2f85b"
     }
   }
 }

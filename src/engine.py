@@ -49,6 +49,7 @@ from src.agents.feedback import FeedbackInput
 from src.agents.llm_call import (
     CONCURRENCY_GATE_KEY,
     EXECUTION_CONTROL_KEY,
+    VALIDATION_RETRIES_KEY,
     ConcurrencyGate,
     validate_call_budget,
 )
@@ -56,6 +57,7 @@ from src.agents.outputs import (
     AdjudicatedScore,
     EvidenceUnits,
     ExcludedUnits,
+    OverallFeedbackOutput,
     PointFeedbackOutput,
     RaterScore,
 )
@@ -183,7 +185,7 @@ class Engine:
             "scoring": RaterScore,
             "adjudication": AdjudicatedScore,
             "feedback": PointFeedbackOutput,
-            "overall_feedback": OverallFeedback,
+            "overall_feedback": OverallFeedbackOutput,
         }
         self._prompt_fingerprints = {
             stage: prompt_fingerprint(template, tool_schema=output_types[stage].model_json_schema())
@@ -216,7 +218,7 @@ class Engine:
                     RaterScore,
                     AdjudicatedScore,
                     PointFeedbackOutput,
-                    OverallFeedback,
+                    OverallFeedbackOutput,
                 )
             },
         )
@@ -335,6 +337,7 @@ class Engine:
             "mas_trace_collector": collector,
             "mas_context_budget": self._runtime.context_budget_tokens,
             "mas_output_reserve": self._runtime.output_reserve_tokens,
+            VALIDATION_RETRIES_KEY: self._runtime.validation_retries,
         }
         if control is not None:
             configurable[EXECUTION_CONTROL_KEY] = control

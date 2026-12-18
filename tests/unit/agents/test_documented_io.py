@@ -15,7 +15,7 @@ from src.agents.prompt_builders import (
 )
 from src.contracts.evaluation import EvaluationRequest, EvaluationResult
 from src.contracts.package import Unit
-from src.contracts.scoring import OverallFeedback, PointScore, RaterChainResult
+from src.contracts.scoring import PointScore, RaterChainResult
 from src.providers.prompt_loader import load_prompt
 
 
@@ -66,11 +66,7 @@ def test_documented_six_stage_inputs_and_outputs_match_implementation() -> None:
     }
     for stage, prompt in prompts.items():
         assert json.loads(prompt.messages[-1].content) == cases[stage]["human"]
-        model = (
-            OverallFeedback
-            if stage == "overall_feedback"
-            else getattr(outputs, cases[stage]["tool"])
-        )
+        model = getattr(outputs, cases[stage]["tool"])
         assert (
             model.model_validate(cases[stage]["expected_args"]).model_dump(mode="json")
             == cases[stage]["expected_args"]

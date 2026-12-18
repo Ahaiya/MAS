@@ -382,6 +382,40 @@ def _check_audit_score(result: dict[str, Any]) -> None:
     assert score["rationale"] == "ok"
 
 
+async def test_partial_failures_log_validation_reason_without_provider_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def mixed_fail(call: LLMCall) -> dict[str, object] | str | Exception:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "score" and call.point_id == "D1-1" and call.rater == "rater_1":
+            return {
+                "assessment_status": "scored",
+                "proposed_score": 2,
+                "supporting_unit_ids": [0],
+                "rationale": "有理有据。",
+                "evidence_gap": "误填缺口",
+            }
+        if call.stage == "extract" and call.point_id == "D1-2" and call.rater == "rater_1":
+            return RuntimeError("secret-provider-leak")
+        return respond(call)
+
+    caplog.set_level("WARNING", logger="src.api")
+    async with client_for(build_engine(CallLog(), responder=mixed_fail)) as client:
+        handle = (await client.post(BASE, json=BODY, headers=AUTH)).json()
+        state = await poll(client, handle["poll_url"])
+        assert state["status"] == "partial"
+        assert "secret-provider-leak" not in json.dumps(state) + caplog.text
+        partial_logs = [
+            rec.getMessage()
+            for rec in caplog.records
+            if rec.getMessage().startswith("evaluation_partial_failures ")
+        ]
+        assert len(partial_logs) == 1
+        assert "STRUCTURED_OUTPUT_INVALID" in partial_logs[0]
+        assert "evidence_gap" in partial_logs[0]
+
+
 async def test_authentication_precedes_json_parsing() -> None:
     async with client_for(build_engine(CallLog())) as client:
         response = await client.post(

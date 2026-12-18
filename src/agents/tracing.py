@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -80,17 +80,35 @@ class CallTraceCollector(BaseCallbackHandler):
     def _record(self, run_id: UUID, *, tokens: int, failed: bool = False) -> None:
         with self._lock:
             metadata, started = self._started.pop(run_id)
-        trace = StageTrace(
-            status="failed" if failed else "completed",
-            stage=str(metadata.get("stage") or "unknown"),
-            rater=_optional_str(metadata.get("rater")),
-            point_id=_optional_str(metadata.get("point_id")),
-            llm_calls=1,
-            tokens=tokens,
-            ms=(time.perf_counter() - started) * 1000,
-        )
+        stage = str(metadata.get("stage") or "unknown")
+        rater = _optional_str(metadata.get("rater"))
+        point_id = _optional_str(metadata.get("point_id"))
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        status: Literal["completed", "failed"] = "failed" if failed else "completed"
         with self._lock:
-            self._traces.append(trace)
+            for index in range(len(self._traces) - 1, -1, -1):
+                prev = self._traces[index]
+                if (prev.stage, prev.point_id, prev.rater) == (stage, point_id, rater):
+                    self._traces[index] = prev.model_copy(
+                        update={
+                            "status": status,
+                            "llm_calls": prev.llm_calls + 1,
+                            "tokens": prev.tokens + tokens,
+                            "ms": prev.ms + elapsed_ms,
+                        }
+                    )
+                    return
+            self._traces.append(
+                StageTrace(
+                    status=status,
+                    stage=stage,
+                    rater=rater,
+                    point_id=point_id,
+                    llm_calls=1,
+                    tokens=tokens,
+                    ms=elapsed_ms,
+                )
+            )
 
     def record_skip(self, *, stage: str, point_id: str, rater: str) -> None:
         """记录确定性的阶段短路，无模型调用。"""
