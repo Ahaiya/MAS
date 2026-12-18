@@ -76,11 +76,21 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 
 | 文件 | 内容 |
 |---|---|
 | `.env` | 厂商密钥（如 `DEEPSEEK_API_KEY`）和 HTTP 进程配置（`MAS_API_*`） |
-| `configs/model_config.yaml` | 各角色使用的 LangChain 集成（`client`）、模型、接口地址、密钥变量名、模型参数；`runtime` 段配置全局并发上限、超时、重试、准入预算（`context_budget_tokens`、`max_units`），短包跳过筛选的 `select_skip_tokens`（默认 8000，0 表示始终筛选） |
+| `configs/model_config.yaml` | 必需的五个角色（`rater_1`、`rater_2`、`rater_3`、`feedback`、`overall_feedback`）的模型端点配置与 `runtime` 运行参数；密钥值不进入结果或指纹 |
 | `configs/adjudication.yaml` | 仲裁模式 `mode: any_disagreement`，任意分差或状态分歧均仲裁 |
 | `configs/prompts/<stage>.yaml` | select、extraction、scoring、adjudication、feedback、overall_feedback 六个阶段的提示词 |
 | `configs/tasks/<task>/rubric.yaml` | 量规，一个任务一份，结构为 `rubric → domain → dim → point` |
 | `configs/tasks/<task>/guidance.yaml` | 评阅指引，可以不写；`by_dim` 键使用原文 `dim_id` |
+
+`configs/model_config.yaml` 的 `runtime` 常用项：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `max_workers`、`timeout_seconds`、`max_retries` | `8`、`60`、`3` | 全局并发上限、单次调用超时与网络层重试（连接错误/429/5xx） |
+| `validation_retries` | `1` | 结构化或领域校验失败时的纠错重试次数；非零时 `overall_feedback` 最多重试 2 次，`0` 表示关闭 |
+| `single_rater_fallback` | `true` | 单条评委链失败时是否交由 `rater_3` 补位复核并在审计链留痕，见 [ADR-0013](docs/adr/0013-explicit-resilience-fallback.md) |
+| `select_skip_tokens`、`select_preview_bytes` | `24000`、`400` | 中短包跳过 `select` 直通 `extract`（`0` 表示始终筛选）；截断预览单元不可被排除 |
+| `context_budget_tokens`、`output_reserve_tokens`、`max_units` | `48000`、`4096`、`2000` | 输入准入预算、输出预留（同时作为默认 `max_tokens` 上限，显式配置不得超过它）与最大单元数 |
 
 ## 产物
 
@@ -93,7 +103,7 @@ artifacts/{task}/{submission}/
     └── run_trace.json       # 每次 LLM 调用的耗时与 token、失败的观测点（failed_points）、指纹
 ```
 
-`packages/`、`artifacts/`、`data/` 含有学生材料，不进版本库。
+`packages/`、`artifacts/`、`data/`、`tmp/` 含有学生材料或本地临时数据，不进版本库。
 
 ## API 契约
 
@@ -107,6 +117,4 @@ artifacts/{task}/{submission}/
 - 出参 Schema：[docs/schemas/evaluation_result.schema.json](docs/schemas/evaluation_result.schema.json)
 - 请求与结果样例：[docs/examples/](docs/examples/)
 
-当前正文契约为 `schema_version: 4`，HTTP 路由仍为 `/api/v1`。缺证评分与两级反馈决策见 [ADR-0011](docs/adr/0011-evidence-based-assessment.md) 和 [ADR-0012](docs/adr/0012-v4-contract-boundary.md)。`runtime.select_preview_bytes`（默认 400）控制预览长度，`output_reserve_tokens`（默认 4096）用于消息、工具 Schema 与输出空间的预算检查，并作为模型默认 `max_tokens` 上限；显式模型上限不得超过预留。
-
-模型配置必须包含 `rater_1`、`rater_2`、`rater_3`、`feedback`、`overall_feedback` 五个角色；密钥不进入结果或指纹。
+当前正文契约为 `schema_version: 4`，HTTP 路由为 `/api/v1`。缺证评分、两级反馈与显式容错边界见 [ADR-0011](docs/adr/0011-evidence-based-assessment.md)、[ADR-0012](docs/adr/0012-v4-contract-boundary.md) 和 [ADR-0013](docs/adr/0013-explicit-resilience-fallback.md)。

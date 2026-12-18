@@ -19,22 +19,22 @@
 - 开箱即可被调用方通过 HTTP + JSON + Bearer Token 正式联调，并通过仓库全部五项提交前检查。
 
 ### 非目标
-- **不在 HTTP 层写评价规则**：评分、仲裁、准入与提示词编排全部留在引擎层，HTTP 层只做协议适配。
-- **不维护多版本契约兼容**：直接复用 `EvaluationRequest` 与 `EvaluationResult`（`schema_version: 4`），与 `docs/schemas/*.schema.json` 严格同步，见 [ADR-0012](adr/0012-v4-contract-boundary.md)。
-- **不做业务方数据打包**：业务平台自行按 [api-integration.md](api-integration.md) 与 [data-packaging.md](data-packaging.md) 组装标准 `DataPackage`。
-- **不引入重框架与外部存储**：不使用 LangServe 或 LangGraph；任务状态采用进程内可替换的 `JobStore` 协议，不强制引入 Redis/数据库。
+- 不在 HTTP 层写评价规则：评分、仲裁、准入与提示词编排全部留在引擎层，HTTP 层只做协议适配。
+- 不维护多版本契约兼容：直接复用 `EvaluationRequest` 与 `EvaluationResult`（`schema_version: 4`），与 `docs/schemas/*.schema.json` 严格同步，见 [ADR-0012](adr/0012-v4-contract-boundary.md)。
+- 不做业务方数据打包：业务平台自行按 [api-integration.md](api-integration.md) 与 [data-packaging.md](data-packaging.md) 组装标准 `DataPackage`。
+- 不引入重框架与外部存储：不使用 LangServe 或 LangGraph；任务状态采用进程内可替换的 `JobStore` 协议，不强制引入 Redis/数据库。
 
 ---
 
 ## 2. 依赖、分层与目录布局
 
 ### 运行与测试依赖（`pyproject.toml`）
-- `dependencies` 新增：`fastapi`、`uvicorn[standard]`。
-- `[dependency-groups] dev` 新增：`httpx`（用于 `TestClient` / `AsyncClient` 路由测试）。
+- 运行依赖：`fastapi`、`uvicorn[standard]`。
+- 测试依赖（`[dependency-groups] dev`）：`httpx`（用于 `AsyncClient` 路由测试）。
 
 ### 分层约束（`pyproject.toml` `tool.importlinter`）
 - 层级契约将 `src.api` 与 `scripts.cli` 放在同一最外层（`src.engine` 之上）：`"scripts.cli | src.api"`。
-- `providers 不知道任何领域概念` 的 `forbidden_modules` 补充 `"src.api"`。
+- `providers 不知道任何领域概念` 的 `forbidden_modules` 包含 `"src.api"`。
 - `src.api` 只做 HTTP 协议适配、鉴权、任务调度与错误码映射，不写任何评分、仲裁或准入业务规则。
 
 ### 目录布局
@@ -67,7 +67,7 @@
 - 所有评价都走 `engine.arun`。异步任务先通过 `engine.validate_request`，再对规范化请求做幂等判断、检查在途上限并注册任务。以上操作在事件循环中连续完成，无异步等待点。
 - LangChain 线程池回调通过 `call_soon_threadsafe` 交给服务事件循环。连接队列和近期事件各保留最多 256 条，终态后只回放 `done`。
 - HTTP、进程级引擎和请求级文件共用 v4 Schema，评委链使用嵌套的 `decision: PointScore`。厂商错误文本在 HTTP 结果和阶段事件中脱敏，保留错误位置。逐指标离线文件为版本 3，另写请求级 `evaluation_result.json`（版本 4）。HTTP 不自动落盘。
-- 请求和任务日志仅记录标识、状态、错误码、指标、耗时以及未预期异常的栈帧，不记录凭证、异常原文或数据包正文。
+- 请求和任务日志仅记录标识、状态、错误码、指标、耗时及未预期异常栈帧；出现部分失败时在对外脱敏前额外记录失败点摘要（仅对 `STRUCTURED_OUTPUT_INVALID`、`EVIDENCE_OUT_OF_BOUNDS`、`ADJUDICATION_ERROR` 输出本方校验原因），不记录第三方异常原文、凭证或数据包正文。
 
 ## 4. 对外契约
 
@@ -87,9 +87,4 @@
 7. SSE 事件流：实时收到 `dim_start`、`stage_*`、`dim_end`、`done`；任务完成后再订阅立即收到 `done` 并关闭流。
 8. 取消与超时：对带延迟的假模型调用 `/cancel` 后进入 `cancelled`；超时后异步任务进入 `timeout`、同步端点 `:sync` 返回 `504`。
 9. 并发闸门：多个并发 HTTP 请求同时运行时，验证 `CallLog.max_in_flight <= runtime.max_workers`。
-10. 全仓五项提交前检查全绿：
-    - `uv run pytest`（覆盖率不低于 85%，现有快照零意外改动）
-    - `uv run ruff check . && uv run ruff format --check .`
-    - `uv run mypy src`
-    - `uv run lint-imports`
-    - `uv run scripts/cli.py config validate --task experiment`
+10. 全仓五项提交前检查全绿，命令见 [AGENTS.md](../AGENTS.md#常用命令)。

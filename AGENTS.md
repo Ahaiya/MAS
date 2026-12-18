@@ -1,16 +1,16 @@
 # AGENTS.md
 
-领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)，API 契约与对接规范见 [docs/api-integration.md](docs/api-integration.md)（HTTP 服务规格见 [docs/api-service-spec.md](docs/api-service-spec.md)）。
+领域术语见 [CONTEXT.md](CONTEXT.md)，设计决策见 [docs/adr/](docs/adr/)，API 契约与对接规范见 [docs/api-integration.md](docs/api-integration.md)（业务打包见 [docs/data-packaging.md](docs/data-packaging.md)，HTTP 服务规格见 [docs/api-service-spec.md](docs/api-service-spec.md)）。
 
 ## 项目
 
-MAS 是一个量规化的评价引擎：输入「数据包（DataPackage）+（可选）量规」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。数据包由外部文档解析服务或业务平台产出，不在本仓库范围内。
+MAS 是一个量规化的评价引擎：输入「数据包（`DataPackage`）+（可选）量规」，由双评委独立评分，分歧时仲裁，输出分数、证据编号和反馈。数据包由外部文档解析服务或业务平台产出，不在本仓库范围内。
 
 | 路径 | 内容 |
 |---|---|
 | `src/contracts/` | 跨阶段与 API 边界数据结构（`EvaluationRequest` / `EvaluationResult` / `Rubric` / `DataPackage` / `MasError`） |
 | `src/policies/` | 纯领域规则：仲裁触发、加权聚合、输入准入检查 |
-| `src/agents/` | 各阶段的 LLM 调用与并发编排：select / extract / score / adjudicate / feedback / overall_feedback |
+| `src/agents/` | 各阶段的 LLM 调用与并发编排：`select` / `extract` / `score` / `adjudicate` / `feedback` / `overall_feedback` |
 | `src/providers/` | 模型接入：按 provider 条目建 LangChain ChatModel、加载提示词；不含领域概念 |
 | `src/config/`、`src/engine_config.py` | 配置加载与校验 |
 | `src/artifacts.py` | 逐指标三文件与请求级结果原子落盘（`ArtifactSink`） |
@@ -61,8 +61,8 @@ uv run python -m tests.bench.bench_engine              # 性能基准（验证�
 - **数据模型**：跨边界的数据（输入、输出、配置、产物）用 pydantic `BaseModel(frozen=True)`；纯内部的值对象用 `@dataclass(frozen=True)`。
 - **格式**：只用 ruff 做 format 和 lint，行宽 100。
 - **函数签名**：超过 3 个参数时，后面的参数改成仅限关键字（`*`）；超过 5 个参数就改用参数对象；不允许可变默认值。
-- **命名**：标识符用英文，并遵循 CONTEXT.md 里「术语 ↔ 标识符」的映射；除约定好的缩写外，不随意缩写。
-- **错误处理**：不静默降级，见 [ADR-0001](docs/adr/0001-no-silent-fallback.md)。所有异常继承统一基类并带错误码；`except Exception` 只允许出现在失败隔离的边界，并且要注明原因。配置错误统一包装成中文，说明「文件 + 字段 + 原因」。
+- 命名：标识符用英文，并遵循 [CONTEXT.md](CONTEXT.md) 里「术语 ↔ 标识符」的映射；除约定好的缩写外，不随意缩写。
+- 错误处理：不静默降级，见 [ADR-0001](docs/adr/0001-no-silent-fallback.md)；可审计的显式容错回退边界见 [ADR-0013](docs/adr/0013-explicit-resilience-fallback.md)。所有异常继承统一基类并带错误码；`except Exception` 只允许出现在失败隔离或显式回退边界，并且要注明原因。配置错误统一包装成中文，说明「文件 + 字段 + 原因」。
 - **分层**：`contracts ← policies ← agents ← engine ← cli / api`；`providers` 不知道任何领域概念。由 import-linter 强制检查。
 - **同步与异步**：流水线写成 Runnable，同一套代码同时提供同步和异步接口；CLI 用同步，API 用异步。
 - **日志**：用标准库 `logging`，日志上下文带 `run_id`、`dim`、`code`；库代码里不 `print`。
