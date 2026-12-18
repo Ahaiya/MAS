@@ -102,7 +102,7 @@
         {
           "point_id": "D1-5",
           "code": "EVIDENCE_OUT_OF_BOUNDS",
-          "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+          "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。；rater_3 补位复核失败：'D1-5'"
         }
       ],
       "fingerprints": {
@@ -114,7 +114,8 @@
         "adjudicated_points": [
           "D1-2",
           "D1-3",
-          "D1-4"
+          "D1-4",
+          "D1-5"
         ],
         "rater_chains": [
           {
@@ -714,6 +715,15 @@
             "llm_calls": 1,
             "tokens": 60,
             "ms": "<ms>"
+          },
+          {
+            "status": "failed",
+            "stage": "adjudicate",
+            "rater": "rater_3",
+            "point_id": "D1-5",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": "<ms>"
           }
         ]
       }
@@ -733,7 +743,7 @@
         {
           "point_id": "D2-1",
           "code": "EVIDENCE_OUT_OF_BOUNDS",
-          "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+          "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。；rater_3 补位复核失败：'D2-1'"
         }
       ],
       "fingerprints": {
@@ -742,7 +752,9 @@
         "guidance": "7b75e49007807aa2"
       },
       "audit": {
-        "adjudicated_points": [],
+        "adjudicated_points": [
+          "D2-1"
+        ],
         "rater_chains": [
           {
             "rater_id": "rater_2",
@@ -835,6 +847,15 @@
             "llm_calls": 1,
             "tokens": 60,
             "ms": "<ms>"
+          },
+          {
+            "status": "failed",
+            "stage": "adjudicate",
+            "rater": "rater_3",
+            "point_id": "D2-1",
+            "llm_calls": 1,
+            "tokens": 0,
+            "ms": "<ms>"
           }
         ]
       }
@@ -883,7 +904,7 @@
   },
   "meta": {
     "engine_version": "0.0.1",
-    "configs_fingerprint": "2418496d07d05c05",
+    "configs_fingerprint": "3b5046040143c7ab",
     "models": {
       "feedback": "scripted",
       "overall_feedback": "scripted",

@@ -100,7 +100,7 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
         if call.stage == "extract":
             if call.point_id == "D1-4" and call.rater == "rater_1":
                 return RuntimeError("rate failed on D1-4")
-            if call.point_id == "D2-1" and call.rater == "rater_1":
+            if call.point_id == "D2-1":
                 return RuntimeError("all rate failed on D2")
             return {"evidence_unit_ids": [0, 1]}
         if call.stage == "score":
@@ -156,9 +156,13 @@ def test_async_arun_matches_sync_run_across_all_scenarios(tmp_path: Path) -> Non
         assert a_dim.fingerprints == s_dim.fingerprints
         assert a_dim.audit == s_dim.audit
 
-    # 抽检关键断言：D1-3 仲裁失败隔离、D1-5 反馈失败保留分、D2/D3 全失败返回 score=None
+    # 抽检关键断言：D1-3 仲裁失败隔离、D1-4 单链由 rater_3 补位复核、
+    # D1-5 反馈失败保留分、D2/D3 全失败返回 score=None
     d1 = async_res.dims["D1"]
-    assert {f.point_id for f in d1.failed_points} == {"D1-3", "D1-4"}
+    assert {f.point_id for f in d1.failed_points} == {"D1-3"}
+    assert d1.points["D1-4"].score == 3
+    assert d1.points["D1-4"].source == "adjudicated"
+    assert [c.rater_id for c in d1.audit.rater_chains if c.point_id == "D1-4"] == ["rater_2"]
     assert d1.points["D1-5"].score == 4
     assert d1.points["D1-5"].feedback is None
     assert d1.points["D1-5"].feedback_error is not None

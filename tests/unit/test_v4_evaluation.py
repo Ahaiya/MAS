@@ -207,7 +207,7 @@ def test_overall_invalid_semantics_preserves_point_results(fault: str) -> None:
     assert result.stage_traces[0].status == "failed"
 
 
-@pytest.mark.parametrize("fault", ["fraction", "string", "bool", "outside", "duplicate", "extra"])
+@pytest.mark.parametrize("fault", ["fraction", "string", "bool", "outside", "extra"])
 def test_invalid_judgment_is_failure_not_missing_evidence(fault: str) -> None:
     def respond(call: LLMCall):
         if call.stage != "score" or call.point_id != "W1-2":
@@ -217,8 +217,6 @@ def test_invalid_judgment_is_failure_not_missing_evidence(fault: str) -> None:
             output["proposed_score"] = {"fraction": 1.5, "string": "2", "bool": True, "outside": 3}[
                 fault
             ]
-        elif fault == "duplicate":
-            output["supporting_unit_ids"] = [0, 0]
         else:
             output["confidence"] = 0.9
         return output
@@ -250,19 +248,27 @@ def test_long_material_cannot_be_excluded_from_truncated_preview(tmp_path: Path)
     log = CallLog()
 
     def respond(call: LLMCall):
-        assert call.stage == "select"
-        payload = json.loads(call.prompt)
-        assert payload["excludable_unit_ids"] == []
-        assert payload["locked_previews"][0]["truncated"] is True
-        return {"excluded_unit_ids": [0]}
+        if call.stage == "select":
+            payload = json.loads(call.prompt)
+            assert payload["excludable_unit_ids"] == []
+            assert payload["locked_previews"][0]["truncated"] is True
+            return {"excluded_unit_ids": [0]}
+        if call.stage == "extract":
+            assert "末尾反证不能被删除。" in call.prompt
+            return {"evidence_unit_ids": [0]}
+        return responder(call)
 
     result = Engine.from_configs(config, models=scripted_models(respond, log)).run(
         EvaluationRequest.model_validate(body)
     )
-    assert result.status == "failed"
-    assert result.summary.failed_points == 2
-    assert all(t.status == "failed" for t in result.dims["W1"].trace.stage_traces)
-    assert all(r.call.stage == "select" for r in log.records)
+    assert result.status == "completed"
+    select_traces = [t for t in result.dims["W1"].trace.stage_traces if t.stage == "select"]
+    assert len(select_traces) == 4
+    assert all(t.status == "failed" and t.llm_calls == 2 for t in select_traces)
+    assert all(
+        c.selection_mode == "all" and c.excluded_unit_ids == []
+        for c in result.dims["W1"].audit.rater_chains
+    )
 
 
 def test_full_messages_keep_untrusted_text_in_human_message() -> None:
@@ -451,3 +457,108 @@ def test_overall_feedback_disambiguates_duplicate_point_ids_across_dims() -> Non
     assert result.overall_feedback is not None
     ref = result.overall_feedback.next_steps[0].related_points[0]
     assert (ref.dim_id, ref.point_id) == ("W1", "P1")
+
+
+def test_llm_output_harmless_normalization_preserves_scoring_redlines() -> None:
+    def respond(call: LLMCall):
+        if call.stage == "extract":
+            return {"evidence_unit_ids": ["0", 0, " 0 "]}
+        if call.stage == "score":
+            if call.point_id == "W1-1":
+                return {
+                    "assessment_status": "scored",
+                    "proposed_score": 2,
+                    "supporting_unit_ids": ["0", 0],
+                    "rationale": "有效证据。",
+                    "evidence_gap": "   ",
+                }
+            return assessment(None)
+        if call.stage == "overall_feedback":
+            out = overall_response(call)
+            out["evidence_gaps"][0]["related_points"] = ["W1-2", " W1-2 "]
+            out["next_steps"] = [
+                {"text": f"步骤 {i}", "related_points": ["W1-2", "W1-2"]} for i in range(5)
+            ]
+            return out
+        return responder(call)
+
+    result = Engine.from_configs("configs", models=scripted_models(respond, CallLog())).run(
+        request()
+    )
+    assert result.status == "completed"
+    assert result.dims["W1"].points["W1-1"].unit_ids == [0]
+    assert result.overall_feedback is not None
+    assert len(result.overall_feedback.next_steps) == 3
+    assert len(result.overall_feedback.evidence_gaps[0].related_points) == 1
+
+
+@pytest.mark.parametrize("async_mode", [False, True])
+def test_single_chain_failure_recovers_via_rater_3_with_audit_trail(async_mode: bool) -> None:
+    def respond(call: LLMCall):
+        if call.stage == "extract" and call.rater == "rater_1" and call.point_id == "W1-2":
+            return RuntimeError("rater_1 transient failure")
+        if call.stage == "adjudicate":
+            payload = json.loads(call.prompt)
+            assert payload["cited_unit_ids"] == [0]
+            return assessment(2)
+        return responder(call)
+
+    engine = Engine.from_configs("configs", models=scripted_models(respond, CallLog()))
+    result = asyncio.run(engine.arun(request())) if async_mode else engine.run(request())
+    assert result.status == "completed"
+    dim = result.dims["W1"]
+    assert dim.failed_points == []
+    assert dim.points["W1-2"].score == 2
+    assert dim.points["W1-2"].source == "adjudicated"
+    assert [c.rater_id for c in dim.audit.rater_chains if c.point_id == "W1-2"] == ["rater_2"]
+    assert "W1-2" in dim.audit.adjudicated_points
+    assert any(
+        t.stage == "extract"
+        and t.point_id == "W1-2"
+        and t.rater == "rater_1"
+        and t.status == "failed"
+        for t in dim.trace.stage_traces
+    )
+
+
+def test_single_rater_fallback_disabled_keeps_point_failed(tmp_path: Path) -> None:
+    import shutil
+
+    config = tmp_path / "configs"
+    shutil.copytree("configs", config)
+    (config / "model_config.yaml").write_text("runtime:\n  single_rater_fallback: false\n")
+    log = CallLog()
+
+    def respond(call: LLMCall):
+        if call.stage == "extract" and call.rater == "rater_1" and call.point_id == "W1-2":
+            return RuntimeError("rater_1 down")
+        if call.stage == "adjudicate":
+            raise AssertionError("single_rater_fallback=false 时不应触发 rater_3")
+        return responder(call)
+
+    result = Engine.from_configs(config, models=scripted_models(respond, log)).run(request())
+    assert result.status == "partial"
+    assert [f.point_id for f in result.dims["W1"].failed_points] == ["W1-2"]
+    assert not any(r.call.stage == "adjudicate" for r in log.records)
+
+
+def test_overall_feedback_allows_two_validation_retries() -> None:
+    attempts = 0
+
+    def respond(call: LLMCall):
+        nonlocal attempts
+        if call.stage == "overall_feedback":
+            attempts += 1
+            out = overall_response(call)
+            if attempts <= 2:
+                out["next_steps"][0]["related_points"] = ["bad-ref"]
+            return out
+        return responder(call)
+
+    result = Engine.from_configs("configs", models=scripted_models(respond, CallLog())).run(
+        request()
+    )
+    assert result.status == "completed"
+    assert attempts == 3
+    assert result.stage_traces[0].llm_calls == 3
+    assert result.overall_feedback is not None

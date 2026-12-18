@@ -129,12 +129,14 @@ def build_rater_scoring_prompt(
 def build_adjudication_prompt(
     target: PromptTarget,
     chain_a: RaterChainResult,
-    chain_b: RaterChainResult,
+    chain_b: RaterChainResult | None,
     *,
     template: ChatPromptTemplate,
 ) -> ChatPromptValue:
     """提供全文和匿名引用并集，隐藏原评分、身份和理由。"""
-    cited = set(chain_a.decision.supporting_unit_ids) | set(chain_b.decision.supporting_unit_ids)
+    cited = set(chain_a.decision.supporting_unit_ids)
+    if chain_b is not None:
+        cited |= set(chain_b.decision.supporting_unit_ids)
     return build_adjudication_material_prompt(target, cited, template)
 
 

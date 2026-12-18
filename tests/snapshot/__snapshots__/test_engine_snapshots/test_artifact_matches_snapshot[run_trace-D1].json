@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "run_id": "<run_id>",
-  "configs_ref": "2418496d07d05c05",
+  "configs_ref": "3b5046040143c7ab",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
@@ -24,7 +24,8 @@
   "adjudicated_points": [
     "D1-2",
     "D1-3",
-    "D1-4"
+    "D1-4",
+    "D1-5"
   ],
   "stage_traces": [
     {
@@ -350,13 +351,22 @@
       "llm_calls": 1,
       "tokens": 60,
       "ms": "<ms>"
+    },
+    {
+      "status": "failed",
+      "stage": "adjudicate",
+      "rater": "rater_3",
+      "point_id": "D1-5",
+      "llm_calls": 1,
+      "tokens": 0,
+      "ms": "<ms>"
     }
   ],
   "failed_points": [
     {
       "point_id": "D1-5",
       "code": "EVIDENCE_OUT_OF_BOUNDS",
-      "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+      "error": "rater 'rater_1' extract: unit_ids [6] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。；rater_3 补位复核失败：'D1-5'"
     }
   ],
   "guidance": "本轮实验是单摆测重力加速度。\n\n重点看变量控制是否落到操作层面。",

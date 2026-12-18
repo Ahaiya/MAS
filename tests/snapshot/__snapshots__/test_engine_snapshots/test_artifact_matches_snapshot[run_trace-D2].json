@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "run_id": "<run_id>",
-  "configs_ref": "2418496d07d05c05",
+  "configs_ref": "3b5046040143c7ab",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
@@ -21,7 +21,9 @@
   "dim_id": "D2",
   "total_tokens": 540,
   "total_ms": "<ms>",
-  "adjudicated_points": [],
+  "adjudicated_points": [
+    "D2-1"
+  ],
   "stage_traces": [
     {
       "status": "completed",
@@ -76,13 +78,22 @@
       "llm_calls": 1,
       "tokens": 60,
       "ms": "<ms>"
+    },
+    {
+      "status": "failed",
+      "stage": "adjudicate",
+      "rater": "rater_3",
+      "point_id": "D2-1",
+      "llm_calls": 1,
+      "tokens": 0,
+      "ms": "<ms>"
     }
   ],
   "failed_points": [
     {
       "point_id": "D2-1",
       "code": "EVIDENCE_OUT_OF_BOUNDS",
-      "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。"
+      "error": "rater 'rater_1' score: unit_ids [5] 引用了未展示给模型的单元编号（越界证据引用被拒绝）。；rater_3 补位复核失败：'D2-1'"
     }
   ],
   "guidance": "本轮实验是单摆测重力加速度。",

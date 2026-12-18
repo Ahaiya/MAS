@@ -10,6 +10,7 @@ Engine 用 `build_rater_chain()` 执行评价，CLI `prompt` 命令用 `render_r
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field, replace
 
 from langchain_core.language_models import BaseChatModel
@@ -32,12 +33,19 @@ from src.agents.prompt_builders import (
     build_rater_scoring_prompt,
     build_rater_select_prompt,
 )
-from src.contracts.errors import EvaluationError, StructuredOutputError
+from src.contracts.errors import (
+    DeadlineExceededError,
+    EvaluationCancelledError,
+    EvaluationError,
+    InputRejectedError,
+    StructuredOutputError,
+)
 from src.contracts.package import DataPackage
 from src.contracts.rubric import Dim, Point, Scale
 from src.contracts.scoring import PointScore, RaterChainResult
 from src.policies.admission import estimate_text_tokens
 
+_LOG = logging.getLogger("src.agents.rater")
 DEFAULT_SELECT_PREVIEW_BYTES = 400
 
 
@@ -206,31 +214,61 @@ def build_rater_chain(
         if _skip_select(state, templates):
             mark_skipped(config, stage="select", point_id=state.request.point_id, rater_id=rater_id)
             return _all_candidate_state(state)
-        return call_structured(
-            model,
-            StructuredCall(
-                prompt=_select_prompt(state, templates),
-                output_type=ExcludedUnits,
-                meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
-                validate=lambda output: _filter_selected(state, output),
-            ),
-            config=config,
-        )
+        try:
+            return call_structured(
+                model,
+                StructuredCall(
+                    prompt=_select_prompt(state, templates),
+                    output_type=ExcludedUnits,
+                    meta=CallMeta(
+                        stage="select", point_id=state.request.point_id, rater_id=rater_id
+                    ),
+                    validate=lambda output: _filter_selected(state, output),
+                ),
+                config=config,
+            )
+        except (EvaluationCancelledError, DeadlineExceededError, InputRejectedError):
+            raise
+        except Exception as exc:
+            # 初筛仅用于降噪优化；重试后仍失败时显式回退全包直通，保留 select 失败追踪供审计。
+            _LOG.warning(
+                "select_fallback_all point_id=%s rater=%s code=%s",
+                state.request.point_id,
+                rater_id,
+                getattr(exc, "code", type(exc).__name__),
+                extra={"code": str(getattr(exc, "code", "EVALUATION_ERROR"))},
+            )
+            return _all_candidate_state(state)
 
     async def aselect_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
         if _skip_select(state, templates):
             mark_skipped(config, stage="select", point_id=state.request.point_id, rater_id=rater_id)
             return _all_candidate_state(state)
-        return await acall_structured(
-            model,
-            StructuredCall(
-                prompt=_select_prompt(state, templates),
-                output_type=ExcludedUnits,
-                meta=CallMeta(stage="select", point_id=state.request.point_id, rater_id=rater_id),
-                validate=lambda output: _filter_selected(state, output),
-            ),
-            config=config,
-        )
+        try:
+            return await acall_structured(
+                model,
+                StructuredCall(
+                    prompt=_select_prompt(state, templates),
+                    output_type=ExcludedUnits,
+                    meta=CallMeta(
+                        stage="select", point_id=state.request.point_id, rater_id=rater_id
+                    ),
+                    validate=lambda output: _filter_selected(state, output),
+                ),
+                config=config,
+            )
+        except (EvaluationCancelledError, DeadlineExceededError, InputRejectedError):
+            raise
+        except Exception as exc:
+            # 异步路径执行相同的初筛显式回退规则。
+            _LOG.warning(
+                "select_fallback_all point_id=%s rater=%s code=%s",
+                state.request.point_id,
+                rater_id,
+                getattr(exc, "code", type(exc).__name__),
+                extra={"code": str(getattr(exc, "code", "EVALUATION_ERROR"))},
+            )
+            return _all_candidate_state(state)
 
     def extract_step(state: _ChainState, config: RunnableConfig) -> _ChainState:
         if not state.selected_unit_ids:

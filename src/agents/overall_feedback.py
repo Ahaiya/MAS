@@ -161,6 +161,7 @@ def build_overall_feedback_chain(
                 output_type=OverallFeedbackOutput,
                 meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
                 validate=lambda output: _validate(output, request),
+                validation_retries=2,
             ),
             config=config,
         )
@@ -173,6 +174,7 @@ def build_overall_feedback_chain(
                 output_type=OverallFeedbackOutput,
                 meta=CallMeta(stage="overall_feedback", point_id=None, rater_id="overall_feedback"),
                 validate=lambda output: _validate(output, request),
+                validation_retries=2,
             ),
             config=config,
         )

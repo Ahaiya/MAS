@@ -47,6 +47,14 @@ class AdjudicatorRuntime:
 
 
 @dataclass(frozen=True)
+class SingleChainRecovery:
+    """一条评委链成功、另一条失败时的 rater_3 补位复核输入。"""
+
+    chain: RaterChainResult
+    prior_failure: FailedPoint
+
+
+@dataclass(frozen=True)
 class ReconcileInput:
     """双链比较所需的全部输入。"""
 
@@ -56,6 +64,7 @@ class ReconcileInput:
     dim: Dim
     scale: Scale
     policy: AdjudicationPolicy
+    single_chains: Sequence[SingleChainRecovery] = ()
 
 
 @dataclass(frozen=True)
@@ -72,7 +81,7 @@ def _by_point_id(chains: Sequence[RaterChainResult]) -> dict[str, RaterChainResu
 
 def _partition_points(
     request: ReconcileInput,
-) -> tuple[list[FinalDecision], list[AdjudicationInput]]:
+) -> tuple[list[FinalDecision], list[AdjudicationInput], dict[str, FailedPoint]]:
     by_a = _by_point_id(request.chains_a)
     by_b = _by_point_id(request.chains_b)
     points_a, points_b = set(by_a), set(by_b)
@@ -86,6 +95,7 @@ def _partition_points(
 
     consensus: list[FinalDecision] = []
     pending_adjudications: list[AdjudicationInput] = []
+    prior_failures: dict[str, FailedPoint] = {}
     for point_id in sorted(points_a):
         chain_a = by_a[point_id]
         chain_b = by_b[point_id]
@@ -118,7 +128,24 @@ def _partition_points(
                     chain_b=chain_b,
                 )
             )
-    return consensus, pending_adjudications
+
+    for recovery in sorted(request.single_chains, key=lambda item: item.chain.point_id):
+        point_id = recovery.chain.point_id
+        point = request.dim.get_point(point_id)
+        if point is None:
+            raise EvaluationError(f"观测点 '{point_id}' 不在量规里")
+        pending_adjudications.append(
+            AdjudicationInput(
+                package=request.package,
+                point=point,
+                scale=request.scale,
+                chain_a=recovery.chain,
+                chain_b=None,
+            )
+        )
+        prior_failures[point_id] = recovery.prior_failure
+
+    return consensus, pending_adjudications, prior_failures
 
 
 def _require_runtime(
@@ -137,9 +164,12 @@ def _merge_isolated(
     consensus: list[FinalDecision],
     pending: Sequence[AdjudicationInput],
     results: Sequence[Any],
+    *,
+    prior_failures: dict[str, FailedPoint] | None = None,
 ) -> ReconcileOutcome:
     decisions = list(consensus)
     failed_points: list[FailedPoint] = []
+    priors = prior_failures or {}
     for item, result in zip(pending, results, strict=True):
         if isinstance(result, BaseException):
             # 取消和整体截止时间属于请求级中止信号，不进入单点失败隔离。
@@ -148,13 +178,23 @@ def _merge_isolated(
             ):
                 raise result
             # 失败隔离边界：单观测点仲裁异常不中断同 dim 内其他观测点
-            failed_points.append(
-                FailedPoint(
-                    point_id=item.point.id,
-                    error=str(result),
-                    code=getattr(result, "code", "EVALUATION_ERROR"),
+            prior = priors.get(item.point.id)
+            if prior is not None:
+                failed_points.append(
+                    FailedPoint(
+                        point_id=item.point.id,
+                        code=prior.code,
+                        error=f"{prior.error}；rater_3 补位复核失败：{result}",
+                    )
                 )
-            )
+            else:
+                failed_points.append(
+                    FailedPoint(
+                        point_id=item.point.id,
+                        error=str(result),
+                        code=getattr(result, "code", "EVALUATION_ERROR"),
+                    )
+                )
             continue
         adjudicated_score: PointScore = result
         decisions.append(
@@ -172,7 +212,7 @@ def _merge_isolated(
         )
     return ReconcileOutcome(
         decisions=sorted(decisions, key=lambda d: d.point_id),
-        failed_points=failed_points,
+        failed_points=sorted(failed_points, key=lambda f: f.point_id),
     )
 
 
@@ -197,7 +237,7 @@ def reconcile(
 
     Returns:
         按 `point_id` 排序的 FinalDecision 列表，每个观测点恰好一条。"""
-    consensus, pending = _partition_points(request)
+    consensus, pending, _ = _partition_points(request)
     if not pending:
         return consensus
     runtime = _require_runtime(pending, adjudicator_runtime)
@@ -213,7 +253,7 @@ async def areconcile(
     config: RunnableConfig | None = None,
 ) -> list[FinalDecision]:
     """异步版 `reconcile`：触发仲裁的观测点通过 `.abatch` 并行复议。"""
-    consensus, pending = _partition_points(request)
+    consensus, pending, _ = _partition_points(request)
     if not pending:
         return consensus
     runtime = _require_runtime(pending, adjudicator_runtime)
@@ -229,13 +269,13 @@ def reconcile_with_isolation(
     config: RunnableConfig | None = None,
 ) -> ReconcileOutcome:
     """带单点失败隔离的同步双链比较：仲裁失败的观测点计入 `failed_points`。"""
-    consensus, pending = _partition_points(request)
+    consensus, pending, prior_failures = _partition_points(request)
     if not pending:
         return ReconcileOutcome(decisions=consensus, failed_points=[])
     runtime = _require_runtime(pending, adjudicator_runtime)
     chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
     results = chain.batch(pending, config=config, return_exceptions=True)
-    return _merge_isolated(consensus, pending, results)
+    return _merge_isolated(consensus, pending, results, prior_failures=prior_failures)
 
 
 async def areconcile_with_isolation(
@@ -245,10 +285,10 @@ async def areconcile_with_isolation(
     config: RunnableConfig | None = None,
 ) -> ReconcileOutcome:
     """带单点失败隔离的异步双链比较：仲裁失败的观测点计入 `failed_points`。"""
-    consensus, pending = _partition_points(request)
+    consensus, pending, prior_failures = _partition_points(request)
     if not pending:
         return ReconcileOutcome(decisions=consensus, failed_points=[])
     runtime = _require_runtime(pending, adjudicator_runtime)
     chain = adjudicator.build_adjudicator_chain(runtime.model, runtime.template)
     results = await chain.abatch(pending, config=config, return_exceptions=True)
-    return _merge_isolated(consensus, pending, results)
+    return _merge_isolated(consensus, pending, results, prior_failures=prior_failures)

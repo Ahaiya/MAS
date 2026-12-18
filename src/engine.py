@@ -70,7 +70,7 @@ from src.agents.prompt_builders import (
     build_rater_select_prompt,
 )
 from src.agents.rater import RaterInput, RaterTemplates
-from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput
+from src.agents.reconcile import AdjudicatorRuntime, ReconcileInput, SingleChainRecovery
 from src.agents.tracing import CallTraceCollector, HooksCallbackHandler
 from src.artifacts import ArtifactSink
 from src.config.compiler import (
@@ -370,13 +370,18 @@ class Engine:
             for point in dim.points
         ]
 
-    @staticmethod
     def _collect_point_results(
-        dim: Dim, batch_results: Sequence[Any]
-    ) -> tuple[list[RaterChainResult], list[RaterChainResult], list[FailedPoint]]:
+        self, dim: Dim, batch_results: Sequence[Any]
+    ) -> tuple[
+        list[RaterChainResult],
+        list[RaterChainResult],
+        list[FailedPoint],
+        list[SingleChainRecovery],
+    ]:
         chains_a: list[RaterChainResult] = []
         chains_b: list[RaterChainResult] = []
         failed_points: list[FailedPoint] = []
+        recoveries: list[SingleChainRecovery] = []
         for point, item in zip(dim.points, batch_results, strict=True):
             if isinstance(item, BaseException):
                 # 取消和整体截止时间属于请求级中止信号，不进入单点失败隔离。
@@ -393,22 +398,26 @@ class Engine:
                     )
                 )
                 continue
-            failures = []
+            failures: list[Exception] = []
+            succeeded: list[RaterChainResult] = []
             for role, target in (("rater_1", chains_a), ("rater_2", chains_b)):
                 outcome = item[role]
                 if isinstance(outcome, Exception):
                     failures.append(outcome)
                 else:
                     target.append(outcome)
+                    succeeded.append(outcome)
             if failures:
-                failed_points.append(
-                    FailedPoint(
-                        point_id=point.id,
-                        code=getattr(failures[0], "code", "EVALUATION_ERROR"),
-                        error="；".join(str(f) for f in failures),
-                    )
+                prior = FailedPoint(
+                    point_id=point.id,
+                    code=getattr(failures[0], "code", "EVALUATION_ERROR"),
+                    error="；".join(str(f) for f in failures),
                 )
-        return chains_a, chains_b, failed_points
+                if len(succeeded) == 1 and self._runtime.single_rater_fallback:
+                    recoveries.append(SingleChainRecovery(chain=succeeded[0], prior_failure=prior))
+                else:
+                    failed_points.append(prior)
+        return chains_a, chains_b, failed_points, recoveries
 
     @property
     def meta(self) -> EvaluationMeta:
@@ -691,9 +700,11 @@ class Engine:
         batch_results = self._dual_rater.batch(
             point_inputs, config=run_config, return_exceptions=True
         )
-        chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
+        chains_a, chains_b, failed_points, recoveries = self._collect_point_results(
+            dim, batch_results
+        )
         paired_ids = {c.point_id for c in chains_a} & {c.point_id for c in chains_b}
-        if not paired_ids:
+        if not paired_ids and not recoveries:
             dim_result = self._empty_dim_result(
                 request,
                 rubric,
@@ -726,6 +737,7 @@ class Engine:
                 dim=dim,
                 scale=scale,
                 policy=self._policy,
+                single_chains=recoveries,
             ),
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,
@@ -814,9 +826,11 @@ class Engine:
         batch_results = await self._dual_rater.abatch(
             point_inputs, config=run_config, return_exceptions=True
         )
-        chains_a, chains_b, failed_points = self._collect_point_results(dim, batch_results)
+        chains_a, chains_b, failed_points, recoveries = self._collect_point_results(
+            dim, batch_results
+        )
         paired_ids = {c.point_id for c in chains_a} & {c.point_id for c in chains_b}
-        if not paired_ids:
+        if not paired_ids and not recoveries:
             dim_result = self._empty_dim_result(
                 request,
                 rubric,
@@ -849,6 +863,7 @@ class Engine:
                 dim=dim,
                 scale=scale,
                 policy=self._policy,
+                single_chains=recoveries,
             ),
             adjudicator_runtime=self._adjudicator_runtime(),
             config=run_config,

@@ -52,6 +52,7 @@ class RuntimeConfig(BaseModel):
     timeout_seconds: float = Field(default=60.0, gt=0)
     max_retries: int = Field(default=3, ge=0)
     validation_retries: int = Field(default=1, ge=0)
+    single_rater_fallback: bool = Field(default=True)
     context_budget_tokens: int = Field(default=48000, ge=1)
     max_units: int = Field(default=2000, ge=1)
 

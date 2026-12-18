@@ -1201,7 +1201,7 @@ def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: P
     def respond(call: LLMCall) -> dict[str, Any] | str | Exception:
         if call.stage == "overall_feedback":
             return overall_response(call)
-        if call.point_id == "D2-1" and call.rater == "rater_1":
+        if call.stage == "extract" and call.point_id == "D2-1":
             return RuntimeError("d2 boom")
         if call.stage == "select":
             return {"excluded_unit_ids": []}
@@ -1245,11 +1245,12 @@ def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: P
     }
     assert any(e.stage == "select" and e.tokens == 10 for e in stage_ends)
     assert len(stage_starts) == len(stage_ends) + len(stage_errors)
-    assert len(stage_errors) == 1
-    assert stage_errors[0].dim_id == "D2"
-    assert stage_errors[0].point_id == "D2-1"
-    assert stage_errors[0].error is not None
-    assert "d2 boom" in stage_errors[0].error
+    assert len(stage_errors) == 2
+    assert {(e.dim_id, e.stage, e.point_id, e.rater) for e in stage_errors} == {
+        ("D2", "extract", "D2-1", "rater_1"),
+        ("D2", "extract", "D2-1", "rater_2"),
+    }
+    assert all(e.error is not None and "d2 boom" in e.error for e in stage_errors)
 
 
 def test_cancel_token_aborts_before_start_and_mid_flight(configs_root: Path) -> None:

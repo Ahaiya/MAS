@@ -34,7 +34,7 @@ class AdjudicationInput:
     point: Point
     scale: Scale
     chain_a: RaterChainResult
-    chain_b: RaterChainResult
+    chain_b: RaterChainResult | None = None
 
 
 def _prompt_text(request: AdjudicationInput, template: ChatPromptTemplate) -> ChatPromptValue:

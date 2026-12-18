@@ -117,6 +117,7 @@ class StructuredCall(Generic[_Output, _Validated]):
     output_type: type[_Output]
     meta: CallMeta
     validate: Callable[[_Output], _Validated] | None = None
+    validation_retries: int | None = None
 
 
 def _configurable_value(config: RunnableConfig | None, key: str) -> object:
@@ -138,11 +139,16 @@ def _control_from_config(config: RunnableConfig | None) -> ExecutionControl | No
     return control if isinstance(control, ExecutionControl) else None
 
 
-def _validation_retries(config: RunnableConfig | None) -> int:
+def _validation_retries(config: RunnableConfig | None, *, override: int | None = None) -> int:
     value = _configurable_value(config, VALIDATION_RETRIES_KEY)
-    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
-        return value
-    return _DEFAULT_VALIDATION_RETRIES
+    base = (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        else _DEFAULT_VALIDATION_RETRIES
+    )
+    if base == 0 or override is None:
+        return base
+    return max(base, override)
 
 
 def _check_control(control: ExecutionControl | None) -> None:
@@ -294,7 +300,7 @@ def call_structured(
     )
     call_cfg = _call_config(request.meta, config)
     gate = _gate_from_config(config)
-    retries = _validation_retries(config)
+    retries = _validation_retries(config, override=request.validation_retries)
     max_attempts = retries + 1
     current_prompt = request.prompt
 
@@ -350,7 +356,7 @@ async def acall_structured(
     )
     call_cfg = _call_config(request.meta, config)
     gate = _gate_from_config(config)
-    retries = _validation_retries(config)
+    retries = _validation_retries(config, override=request.validation_retries)
     max_attempts = retries + 1
     current_prompt = request.prompt
 
