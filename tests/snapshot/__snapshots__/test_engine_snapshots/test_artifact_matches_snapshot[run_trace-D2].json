@@ -1,7 +1,7 @@
 {
   "schema_version": 3,
   "run_id": "<run_id>",
-  "configs_ref": "3b5046040143c7ab",
+  "configs_ref": "7a005afa8b4b5961",
   "engine_version": "0.0.1",
   "models": {
     "feedback": "scripted",
@@ -11,11 +11,11 @@
     "rater_3": "scripted"
   },
   "prompt_fingerprints": {
-    "adjudication": "836e6d43082ac1c1",
-    "extraction": "f4c4596ed9bae091",
+    "adjudication": "863a68debaa95223",
+    "extraction": "1461a5a6ab245f4c",
     "feedback": "ab7a314863221391",
     "overall_feedback": "0965bd03b5691cf1",
-    "scoring": "56e8dd26165ffdd2",
+    "scoring": "9ac4a0ed665305b7",
     "select": "f688de7cdfc2f85b"
   },
   "dim_id": "D2",

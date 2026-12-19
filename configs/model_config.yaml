@@ -33,7 +33,7 @@ providers:
   # 仲裁评委：启动时必须配置，只在双链分歧或单链补位时调用；选用与 rater_1/rater_2 不同的第三模型家族。
   rater_3:
     client: openai          # 百炼走 OpenAI 兼容模式
-    model: "kimi-k2.6"
+    model: "glm-5.2"
     api_base: "https://llm-ryjhh5iaibhbu5ad.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
     api_key_env: "DASHSCOPE_API_KEY"
     params:

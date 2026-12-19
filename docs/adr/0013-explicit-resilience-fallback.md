@@ -18,4 +18,4 @@
 ## 后果
 
 - 局部格式抖动、残缺工具 JSON、初筛失败和单侧评委偶发故障不再轻易导致观测点或整体反馈丢失；所有修复、重试、回退与单链补位均可在 `stage_traces`、`audit.rater_chains` 和服务端日志中完整回查。
-- 三个评委角色可绑定不同模型家族（如 `deepseek-chat`、`qwen-plus`、`kimi-k2.6`），既避免单一模型解码缺陷集中在仲裁环节，也使单链补位继续保持跨模型复核；对严格双链准入有硬性要求时可设 `runtime.single_rater_fallback: false`。
+- 三个评委角色可绑定不同模型家族（如 `deepseek-chat`、`qwen-plus`、`glm-5.2`），既避免单一模型解码缺陷集中在仲裁环节，也使单链补位继续保持跨模型复核；对严格双链准入有硬性要求时可设 `runtime.single_rater_fallback: false`。
