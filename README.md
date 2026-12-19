@@ -87,7 +87,7 @@ uv run scripts/cli.py prompt --task experiment --submission 2025213223 --dim D1 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `max_workers`、`timeout_seconds`、`max_retries` | `8`、`60`、`3` | 全局并发上限、单次调用超时与网络层重试（连接错误/429/5xx） |
-| `validation_retries` | `1` | 结构化或领域校验失败时的纠错重试次数；非零时 `overall_feedback` 最多重试 2 次，`0` 表示关闭 |
+| `validation_retries` | `1` | 结构化或领域校验失败时的纠错重试次数；非零时 `adjudicate` 与 `overall_feedback` 最多重试 2 次，`0` 表示关闭 |
 | `single_rater_fallback` | `true` | 单条评委链失败时是否交由 `rater_3` 补位复核并在审计链留痕，见 [ADR-0013](docs/adr/0013-explicit-resilience-fallback.md) |
 | `select_skip_tokens`、`select_preview_bytes` | `24000`、`400` | 中短包跳过 `select` 直通 `extract`（`0` 表示始终筛选）；截断预览单元不可被排除 |
 | `context_budget_tokens`、`output_reserve_tokens`、`max_units` | `48000`、`4096`、`2000` | 输入准入预算、输出预留（同时作为默认 `max_tokens` 上限，显式配置不得超过它）与最大单元数 |

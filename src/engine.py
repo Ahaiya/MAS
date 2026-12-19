@@ -394,7 +394,7 @@ class Engine:
                     FailedPoint(
                         point_id=point.id,
                         error=str(item),
-                        code=getattr(item, "code", "EVALUATION_ERROR"),
+                        code=str(getattr(item, "code", None) or "EVALUATION_ERROR"),
                     )
                 )
                 continue
@@ -410,7 +410,7 @@ class Engine:
             if failures:
                 prior = FailedPoint(
                     point_id=point.id,
-                    code=getattr(failures[0], "code", "EVALUATION_ERROR"),
+                    code=str(getattr(failures[0], "code", None) or "EVALUATION_ERROR"),
                     error="；".join(str(f) for f in failures),
                 )
                 if len(succeeded) == 1 and self._runtime.single_rater_fallback:

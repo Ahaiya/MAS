@@ -192,7 +192,7 @@ def _merge_isolated(
                     FailedPoint(
                         point_id=item.point.id,
                         error=str(result),
-                        code=getattr(result, "code", "EVALUATION_ERROR"),
+                        code=str(getattr(result, "code", None) or "EVALUATION_ERROR"),
                     )
                 )
             continue

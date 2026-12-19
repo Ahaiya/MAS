@@ -30,14 +30,16 @@ providers:
       extra_body:
           enable_thinking: false
 
-  # 仲裁评委：启动时必须配置，只在双链分歧时调用。
+  # 仲裁评委：启动时必须配置，只在双链分歧或单链补位时调用；选用与 rater_1/rater_2 不同的第三模型家族。
   rater_3:
-    client: deepseek
-    model: "deepseek-chat"
-    api_base: "https://api.deepseek.com/v1"
-    api_key_env: "DEEPSEEK_API_KEY"
+    client: openai          # 百炼走 OpenAI 兼容模式
+    model: "kimi-k2.6"
+    api_base: "https://llm-ryjhh5iaibhbu5ad.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
+    api_key_env: "DASHSCOPE_API_KEY"
     params:
       temperature: 0.0
+      extra_body:
+        enable_thinking: false
 
   # 生成给学生看的文字反馈，温度略高以免措辞呆板。
   feedback:

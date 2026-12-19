@@ -82,6 +82,7 @@ def build_adjudicator_chain(
                 output_type=AdjudicatedScore,
                 meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
                 validate=lambda output: _validate_and_build(request, output, rater_id=rater_id),
+                validation_retries=2,
             ),
             config=config,
         )
@@ -94,6 +95,7 @@ def build_adjudicator_chain(
                 output_type=AdjudicatedScore,
                 meta=CallMeta(stage="adjudicate", point_id=request.point.id, rater_id=rater_id),
                 validate=lambda output: _validate_and_build(request, output, rater_id=rater_id),
+                validation_retries=2,
             ),
             config=config,
         )

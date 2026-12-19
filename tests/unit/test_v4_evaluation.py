@@ -562,3 +562,188 @@ def test_overall_feedback_allows_two_validation_retries() -> None:
     assert attempts == 3
     assert result.stage_traces[0].llm_calls == 3
     assert result.overall_feedback is not None
+
+
+@pytest.mark.parametrize(
+    "raw_args",
+    [
+        '{"assessment_status": "scored", "proposed_score": 2, "supporting_unit_ids": 0], '
+        '"rationale": "有效事实。", "evidence_gap": null}',
+        '{"assessment_status": "scored", "proposed_score": 2, "supporting_unit_ids": 0, '
+        '"rationale": "有效事实。", "evidence_gap": null}',
+    ],
+)
+def test_invalid_tool_call_json_syntax_is_repaired_and_validated(raw_args: str) -> None:
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from tests.support.fake_llm import ScriptedChatModel
+
+    class BrokenJsonModel(ScriptedChatModel):
+        def _build_result(self, call, result, **kwargs):
+            if call.stage == "score" and call.point_id == "W1-1":
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[],
+                    invalid_tool_calls=[
+                        {
+                            "type": "invalid_tool_call",
+                            "id": "call_bad",
+                            "name": "RaterScore",
+                            "args": raw_args,
+                            "error": "invalid json",
+                        }
+                    ],
+                )
+                return ChatResult(generations=[ChatGeneration(message=msg)])
+            return super()._build_result(call, result, **kwargs)
+
+    log = CallLog()
+    models = scripted_models(responder, log)
+    models["rater_1"] = BrokenJsonModel(responder=responder, role="rater_1", log=log)
+    result = Engine.from_configs("configs", models=models).run(request())
+    assert result.status == "completed"
+    assert result.dims["W1"].points["W1-1"].score == 2
+    assert result.dims["W1"].points["W1-1"].unit_ids == [0]
+    score_trace = next(
+        t
+        for t in result.dims["W1"].trace.stage_traces
+        if t.stage == "score" and t.point_id == "W1-1" and t.rater == "rater_1"
+    )
+    assert score_trace.llm_calls == 1
+
+
+def test_repaired_json_still_enforces_domain_redlines() -> None:
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    from tests.support.fake_llm import ScriptedChatModel
+
+    broken_oob = (
+        '{"assessment_status": "scored", "proposed_score": 2, '
+        '"supporting_unit_ids": 99], "rationale": "越界引用。", "evidence_gap": null}'
+    )
+
+    class OobJsonModel(ScriptedChatModel):
+        def _build_result(self, call, result, **kwargs):
+            if call.stage == "score" and call.point_id == "W1-1":
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[],
+                    invalid_tool_calls=[
+                        {
+                            "type": "invalid_tool_call",
+                            "id": "call_oob",
+                            "name": "RaterScore",
+                            "args": broken_oob,
+                            "error": "invalid json",
+                        }
+                    ],
+                )
+                return ChatResult(generations=[ChatGeneration(message=msg)])
+            return super()._build_result(call, result, **kwargs)
+
+    log = CallLog()
+    models = scripted_models(responder, log)
+    models["rater_1"] = OobJsonModel(responder=responder, role="rater_1", log=log)
+    models["rater_2"] = OobJsonModel(responder=responder, role="rater_2", log=log)
+    result = Engine.from_configs("configs", models=models).run(request())
+    assert result.status == "partial"
+    assert result.dims["W1"].failed_points[0].point_id == "W1-1"
+    assert result.dims["W1"].failed_points[0].code == "EVIDENCE_OUT_OF_BOUNDS"
+
+
+def test_unrepairable_tool_json_falls_back_to_json_mode_on_retry() -> None:
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    from langchain_core.runnables import RunnableLambda
+
+    from tests.support.fake_llm import ScriptedChatModel
+
+    seen_methods: list[str] = []
+
+    class JsonModeCapableModel(ScriptedChatModel):
+        def with_structured_output(self, schema, *, method="function_calling", include_raw=False):
+            seen_methods.append(method)
+            if method == "json_mode":
+
+                def invoke_json(prompt, config=None):
+                    assert "JSON Schema" in prompt.messages[0].content
+                    return {
+                        "raw": AIMessage(content="{}"),
+                        "parsed": schema.model_validate(assessment(2)),
+                        "parsing_error": None,
+                    }
+
+                return RunnableLambda(invoke_json)
+            return super().with_structured_output(schema, method=method, include_raw=include_raw)
+
+        def _build_result(self, call, result, **kwargs):
+            if call.stage == "adjudicate":
+                msg = AIMessage(
+                    content="",
+                    tool_calls=[],
+                    invalid_tool_calls=[
+                        {
+                            "type": "invalid_tool_call",
+                            "id": "call_unrepairable",
+                            "name": "AdjudicatedScore",
+                            "args": "not-an-object",
+                            "error": "invalid json",
+                        }
+                    ],
+                )
+                return ChatResult(generations=[ChatGeneration(message=msg)])
+            return super()._build_result(call, result, **kwargs)
+
+    def disagree_responder(call: LLMCall):
+        if call.stage == "score":
+            return assessment(1 if call.rater == "rater_1" else 2)
+        if call.stage == "adjudicate":
+            return assessment(2)
+        return responder(call)
+
+    log = CallLog()
+    models = scripted_models(disagree_responder, log)
+    models["rater_3"] = JsonModeCapableModel(responder=disagree_responder, role="rater_3", log=log)
+    result = Engine.from_configs("configs", models=models).run(request())
+    assert result.status == "completed"
+    assert "json_mode" in seen_methods
+
+
+def test_adjudicate_allows_two_validation_retries() -> None:
+    attempts = 0
+
+    def respond(call: LLMCall):
+        nonlocal attempts
+        if call.stage == "score" and call.point_id == "W1-1":
+            return assessment(1 if call.rater == "rater_1" else 2)
+        if call.stage == "adjudicate" and call.point_id == "W1-1":
+            attempts += 1
+            if attempts <= 2:
+                return {**assessment(2), "evidence_gap": "不该填"}
+            return assessment(2)
+        return responder(call)
+
+    result = Engine.from_configs("configs", models=scripted_models(respond, CallLog())).run(
+        request()
+    )
+    assert result.status == "completed"
+    assert attempts == 3
+
+
+def test_exception_with_none_code_attribute_is_isolated_cleanly() -> None:
+    class UpstreamError(RuntimeError):
+        code = None
+
+    def respond(call: LLMCall):
+        if call.stage == "extract" and call.point_id == "W1-2":
+            return UpstreamError("connection reset")
+        return responder(call)
+
+    result = Engine.from_configs("configs", models=scripted_models(respond, CallLog())).run(
+        request()
+    )
+    assert result.status == "partial"
+    assert len(result.dims["W1"].failed_points) == 1
+    assert result.dims["W1"].failed_points[0].code == "EVALUATION_ERROR"
