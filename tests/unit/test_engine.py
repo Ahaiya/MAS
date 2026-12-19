@@ -1231,8 +1231,8 @@ def test_evaluation_hooks_receive_dim_and_stage_lifecycle_events(configs_root: P
     assert result.status == "partial"
     assert result.summary.completed_dims == 1
     assert result.summary.failed_dims == 1
-    assert dim_starts == ["D1", "D2"]
-    assert dim_ends == ["D1", "D2"]
+    assert set(dim_starts) == {"D1", "D2"}
+    assert set(dim_ends) == {"D1", "D2"}
     d1_end_stages = {(e.stage, e.rater, e.point_id) for e in stage_ends if e.dim_id == "D1"}
     assert d1_end_stages == {
         ("select", "rater_1", "D1-1"),
@@ -1661,3 +1661,84 @@ def test_default_rubric_used_when_omitted_and_overridden_when_provided(
     without_default = Engine.from_configs(configs_root, models=models)
     with pytest.raises(EngineConfigError, match="未提供量规"):
         without_default.run(EvaluationRequest(subject_id="stu-1", package=_package()))
+
+
+# ── 跨二级指标并发 ───────────────────────────────────────────────────────────
+
+
+def test_run_executes_multiple_dims_concurrently_within_global_gate(configs_root: Path) -> None:
+    """多二级指标在同步 run 中跨指标并发执行，共享全局并发闸门并保留量规顺序。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "select":
+            return {"excluded_unit_ids": []}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
+
+    log = CallLog()
+    engine = Engine.from_configs(
+        configs_root,
+        models=scripted_models(respond, log, delay_seconds=0.06),
+        max_workers=4,
+    )
+    rubric = load_rubric(configs_root, "testtask")
+
+    result = engine.run(EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric))
+
+    assert result.status == "completed"
+    assert list(result.dims) == ["D1", "D2"]
+    # 单指标仅 1 个观测点（最多 2 路并发），并发度达到 3~4 说明两个二级指标真正并行推进。
+    assert 3 <= log.max_in_flight <= 4
+
+
+def test_run_cancels_parallel_dims_cleanly(configs_root: Path) -> None:
+    """多二级指标并行时触发截止时间应干净中止并抛出 DeadlineExceededError。"""
+    from src.config.compiler import load_rubric
+    from src.contracts.errors import DeadlineExceededError, ErrorCode
+    from src.contracts.evaluation import EvaluationRequest
+    from tests.support.fake_llm import scripted_models
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "select":
+            return {"excluded_unit_ids": []}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
+
+    engine = Engine.from_configs(
+        configs_root,
+        models=scripted_models(respond, CallLog(), delay_seconds=0.12),
+        max_workers=4,
+    )
+    rubric = load_rubric(configs_root, "testtask")
+
+    with pytest.raises(DeadlineExceededError) as exc_info:
+        engine.run(
+            EvaluationRequest(subject_id="student1", package=_package(), rubric=rubric),
+            timeout_seconds=0.04,
+        )
+    assert exc_info.value.code == ErrorCode.DEADLINE_EXCEEDED

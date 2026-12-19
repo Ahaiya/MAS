@@ -346,3 +346,74 @@ def test_areconcile_runs_adjudication_asynchronously(tmp_path: Path) -> None:
         ("D1-1", ScoreSource.ADJUDICATED, 3),
         ("D1-2", ScoreSource.CONSENSUS, 4),
     ]
+
+
+def test_arun_executes_multiple_dims_concurrently_within_global_gate(tmp_path: Path) -> None:
+    """多二级指标在异步 arun 中跨指标并发执行，共享全局并发闸门并保留量规顺序。"""
+    configs = _setup_configs(tmp_path, [("D1", ["D1-1"]), ("D2", ["D2-1"])])
+    rubric = load_rubric(configs, "testtask")
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "select":
+            return {"excluded_unit_ids": []}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
+
+    log = CallLog()
+    engine = Engine.from_configs(
+        configs,
+        models=scripted_models(respond, log, delay_seconds=0.06),
+        max_workers=4,
+    )
+    req = EvaluationRequest(subject_id="s1", package=_package(), rubric=rubric)
+    result = asyncio.run(engine.arun(req))
+
+    assert result.status == "completed"
+    assert list(result.dims) == ["D1", "D2"]
+    assert 3 <= log.max_in_flight <= 4
+
+
+def test_arun_cancels_parallel_dims_cleanly(tmp_path: Path) -> None:
+    """异步多二级指标并行时触发截止时间应取消其余指标任务并抛出 DeadlineExceededError。"""
+    configs = _setup_configs(tmp_path, [("D1", ["D1-1"]), ("D2", ["D2-1"])])
+    rubric = load_rubric(configs, "testtask")
+
+    def respond(call: LLMCall) -> dict[str, Any] | str:
+        if call.stage == "overall_feedback":
+            return overall_response(call)
+        if call.stage == "select":
+            return {"excluded_unit_ids": []}
+        if call.stage == "extract":
+            return {"evidence_unit_ids": [0]}
+        if call.stage == "score":
+            return {
+                "assessment_status": "scored",
+                "evidence_gap": None,
+                "proposed_score": 3,
+                "supporting_unit_ids": [0],
+                "rationale": "ok",
+            }
+        return {"feedback": "反馈"}
+
+    engine = Engine.from_configs(
+        configs,
+        models=scripted_models(respond, CallLog(), delay_seconds=0.4),
+        max_workers=4,
+    )
+    req = EvaluationRequest(subject_id="s1", package=_package(), rubric=rubric)
+    started = time.perf_counter()
+    with pytest.raises(DeadlineExceededError) as exc_info:
+        asyncio.run(engine.arun(req, timeout_seconds=0.06))
+    assert exc_info.value.code == ErrorCode.DEADLINE_EXCEEDED
+    assert time.perf_counter() - started < 0.35

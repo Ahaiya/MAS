@@ -30,9 +30,11 @@ run_trace 里），同样不抛异常。
 
 from __future__ import annotations
 
+import asyncio
 import time
 import uuid
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -987,6 +989,74 @@ class Engine:
         """按实际评价的准入条件校验请求，不触发模型调用。"""
         self._admit_request(request)
 
+    def _run_dims(
+        self,
+        request: EvaluationRequest,
+        rubric: Rubric,
+        targets: Sequence[tuple[Domain, Dim]],
+        *,
+        hooks: EvaluationHooks | None = None,
+        control: ExecutionControl | None = None,
+    ) -> dict[str, DimResult]:
+        if len(targets) <= 1 or self._max_workers == 1:
+            return {
+                dim.id: self._evaluate_dim(
+                    request, rubric, domain, dim, hooks=hooks, control=control
+                )
+                for domain, dim in targets
+            }
+        pool_size = min(len(targets), self._max_workers)
+        executor = ThreadPoolExecutor(max_workers=pool_size)
+        futures = [
+            executor.submit(
+                self._evaluate_dim, request, rubric, domain, dim, hooks=hooks, control=control
+            )
+            for domain, dim in targets
+        ]
+        try:
+            dim_results = [future.result() for future in futures]
+        except BaseException:
+            executor.shutdown(wait=True, cancel_futures=True)
+            raise
+        executor.shutdown(wait=True)
+        return {
+            dim.id: dim_result for (_, dim), dim_result in zip(targets, dim_results, strict=True)
+        }
+
+    async def _arun_dims(
+        self,
+        request: EvaluationRequest,
+        rubric: Rubric,
+        targets: Sequence[tuple[Domain, Dim]],
+        *,
+        hooks: EvaluationHooks | None = None,
+        control: ExecutionControl | None = None,
+    ) -> dict[str, DimResult]:
+        if len(targets) <= 1 or self._max_workers == 1:
+            return {
+                dim.id: await self._aevaluate_dim(
+                    request, rubric, domain, dim, hooks=hooks, control=control
+                )
+                for domain, dim in targets
+            }
+        tasks = [
+            asyncio.create_task(
+                self._aevaluate_dim(request, rubric, domain, dim, hooks=hooks, control=control)
+            )
+            for domain, dim in targets
+        ]
+        try:
+            dim_results = await asyncio.gather(*tasks)
+        except BaseException:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        return {
+            dim.id: dim_result for (_, dim), dim_result in zip(targets, dim_results, strict=True)
+        }
+
     def run(
         self,
         request: EvaluationRequest,
@@ -1013,10 +1083,7 @@ class Engine:
         if control is not None:
             control.check()
         rubric, targets = self._admit_request(request)
-        results = {
-            dim.id: self._evaluate_dim(request, rubric, domain, dim, hooks=hooks, control=control)
-            for domain, dim in targets
-        }
+        results = self._run_dims(request, rubric, targets, hooks=hooks, control=control)
         result = self._assemble_evaluation_result(request, rubric, results)
         collector = CallTraceCollector()
         output = None
@@ -1047,11 +1114,7 @@ class Engine:
         if control is not None:
             control.check()
         rubric, targets = self._admit_request(request)
-        results: dict[str, DimResult] = {}
-        for domain, dim in targets:
-            results[dim.id] = await self._aevaluate_dim(
-                request, rubric, domain, dim, hooks=hooks, control=control
-            )
+        results = await self._arun_dims(request, rubric, targets, hooks=hooks, control=control)
         result = self._assemble_evaluation_result(request, rubric, results)
         collector = CallTraceCollector()
         output = None

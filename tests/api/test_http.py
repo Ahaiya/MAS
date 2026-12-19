@@ -553,3 +553,53 @@ async def test_overall_error_is_sanitized_at_http_boundary() -> None:
         assert result["overall_feedback_error"] == "整体反馈生成失败。"
         assert "sensitive-value" not in response.text
         assert result["dims"]["D1"]["points"]
+
+
+def test_job_tracks_active_dims_across_concurrent_dim_callbacks() -> None:
+    """跨二级指标并发时，current_dim 维持剩余活跃指标直到全部结束或任务失败。"""
+    from src.api.schemas import ErrorDetail
+    from src.api.store import Job
+    from src.contracts.evaluation import (
+        DimAudit,
+        DimFingerprints,
+        DimResult,
+        DimTrace,
+        EvaluationRequest,
+        EvaluationStatus,
+    )
+
+    req = EvaluationRequest.model_validate(BODY)
+    job = Job(req, "fp-1", total_dims=2)
+
+    def _dim_result(dim_id: str) -> DimResult:
+        return DimResult(
+            dim_id=dim_id,
+            dim_name=dim_id,
+            domain_id="D",
+            domain_name="测试域",
+            status=EvaluationStatus.COMPLETED,
+            score=3.0,
+            points={},
+            failed_points=[],
+            fingerprints=DimFingerprints(rubric="r", score="s", guidance="g"),
+            audit=DimAudit(),
+            trace=DimTrace(run_id="run-1", total_tokens=0, total_ms=1.0),
+        )
+
+    job._dim_start("D1")
+    job._dim_start("D2")
+    assert job.state.progress.current_dim == "D1"
+
+    job._dim_end(_dim_result("D1"))
+    assert job.state.progress.current_dim == "D2"
+    assert job.state.progress.completed_dims == 1
+
+    job._dim_end(_dim_result("D2"))
+    assert job.state.progress.current_dim is None
+    assert job.state.progress.completed_dims == 2
+
+    job._dim_start("D3")
+    assert job.state.progress.current_dim == "D3"
+    job.fail(ErrorDetail(code="CANCELLED", message="cancelled"))
+    assert job.state.progress.current_dim is None
+    assert job.state.status == "cancelled"

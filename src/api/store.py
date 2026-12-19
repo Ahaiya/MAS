@@ -45,6 +45,7 @@ class Job:
         self.fingerprint = fingerprint
         self.events = EventStream()
         self.token = CancelToken()
+        self._active_dims: list[str] = []
         self.state = JobStatusResponse(
             request_id=request.request_id,
             subject_id=request.subject_id,
@@ -74,11 +75,18 @@ class Job:
         self.state = self.state.model_copy(update={"progress": progress})
 
     def _dim_start(self, dim_id: str) -> None:
-        self._progress(current_dim=dim_id)
+        if dim_id not in self._active_dims:
+            self._active_dims.append(dim_id)
+        self._progress(current_dim=self._active_dims[0])
         self.events.publish("dim_start", {"dim_id": dim_id})
 
     def _dim_end(self, dim: DimResult) -> None:
-        self._progress(current_dim=None, completed_dims=self.state.progress.completed_dims + 1)
+        if dim.dim_id in self._active_dims:
+            self._active_dims.remove(dim.dim_id)
+        self._progress(
+            current_dim=self._active_dims[0] if self._active_dims else None,
+            completed_dims=self.state.progress.completed_dims + 1,
+        )
         self.events.publish(
             "dim_end",
             {
@@ -101,6 +109,7 @@ class Job:
 
     def fail(self, error: ErrorDetail) -> None:
         """标记未能返回评价结果的异常终态。"""
+        self._active_dims.clear()
         self._progress(current_dim=None)
         status = {"CANCELLED": "cancelled", "DEADLINE_EXCEEDED": "timeout"}.get(error.code, "error")
         self.state = self.state.model_copy(
